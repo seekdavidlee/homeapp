@@ -97,6 +97,47 @@ To print the device report instead of starting the dashboard, run:
 docker run --rm --env-file .env homeapp --report
 ```
 
+## Upload recordings to Azure Blob Storage
+
+Create a private Blob container and generate a container-scoped SAS with
+**Create** and **Write** permissions. HomeApp does not need List, Read, or
+Delete permissions. In the protected `.env` file passed to Docker, set
+`HOMEAPP_BLOB_SAS_URL` to the full **Blob SAS URL**, including the `?` and
+query string. Do not put the SAS in Git or share it in logs. Users with
+Docker access can inspect container environment variables.
+
+Run Docker with `--env-file .env` and the persistent `/data` volume shown
+above. HomeApp sends finalized MP4s directly to the container over HTTPS
+(outbound TCP 443). No interactive sign-in, SMB mount, or separate uploader
+is needed. Browser snapshots are not uploaded.
+
+HomeApp deletes a local MP4 only after Azure confirms the upload. If
+uploads fail, HomeApp leaves finalized files on the volume, including files
+older than seven days, and retries about every 30 seconds. Keeping the same
+volume lets it retry after a container restart. Watch available disk space
+during outages. Replace an expired SAS in `.env`, then recreate the
+container with the same volume to resume uploads.
+
+If you omit `HOMEAPP_BLOB_SAS_URL`, HomeApp keeps the original seven-day
+local retention policy. That policy also applies to any backlog left on
+the volume if you disable uploads. Set an Azure Blob lifecycle rule if
+you want cloud copies to expire automatically.
+
+## Run automated tests
+
+Put new external services behind interfaces and inject them into the
+code that owns the business rules. Test those rules with fake
+implementations. The recording upload tests do not need Azure credentials
+or a network connection.
+
+```powershell
+dotnet test .\tests\HomeApp.Tests.csproj
+```
+
+GitHub Actions runs the unit tests on every branch push. Release Promotion
+runs the same tests against the merged commit and requires them to pass
+before tagging the release or building its container image.
+
 ## Commit changes and open a pull request
 
 These skills run PowerShell 7.4+ scripts. Pull requests also require

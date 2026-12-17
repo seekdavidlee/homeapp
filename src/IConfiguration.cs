@@ -7,4 +7,5 @@ internal interface IConfiguration
     bool DashboardBindAll { get; }
     string? DashboardHost { get; }
     string RecordingsRoot { get; }
+    Uri? BlobSasUri { get; }
 }

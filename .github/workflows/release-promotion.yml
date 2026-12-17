@@ -9,11 +9,17 @@ permissions:
   contents: read
 
 jobs:
-  publish-release:
+  unit-tests:
     if: >-
       github.event.pull_request.merged == true &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'release/')
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+  publish-release:
+    needs: unit-tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

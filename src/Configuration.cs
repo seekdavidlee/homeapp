@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
 
@@ -26,6 +27,7 @@ internal sealed class Configuration : IConfiguration
         RecordingsRoot = DoorbellEndpoint.IsLoopback ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
             Environment.GetEnvironmentVariable("HOMEAPP_RECORDINGS_ROOT") ??
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
+        BlobSasUri = dashboard ? ReadBlobSasUri() : null;
     }
 
     public Uri DoorbellEndpoint { get; }
@@ -33,6 +35,25 @@ internal sealed class Configuration : IConfiguration
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
     public string RecordingsRoot { get; }
+    public Uri? BlobSasUri { get; }
+
+    private static Uri? ReadBlobSasUri()
+    {
+        var value = Environment.GetEnvironmentVariable("HOMEAPP_BLOB_SAS_URL");
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+            uri.HostNameType == UriHostNameType.Dns && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 &&
+            uri.AbsolutePath.Trim('/') is { Length: > 0 } container && !container.Contains('/'))
+        {
+            var query = QueryHelpers.ParseQuery(uri.Query);
+            if (query.TryGetValue("sr", out var resource) && resource.Count == 1 && resource[0] == "c" &&
+                query.TryGetValue("sig", out var signature) && signature.Count == 1 && !string.IsNullOrWhiteSpace(signature[0]))
+                return uri;
+        }
+
+        throw new InvalidDataException("Set HOMEAPP_BLOB_SAS_URL to a full HTTPS Blob container SAS URL, or unset it for local-only recording.");
+    }
 
     private static Uri ReadDoorbellEndpoint()
     {
