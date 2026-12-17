@@ -16,6 +16,7 @@
         <section>
             <div class="monitor">
                 <canvas @ref="screen" aria-label="Front door video"></canvas>
+                <video @ref="player" aria-label="Front door video" muted playsinline hidden></video>
                 @if (!live)
                 {
                     <div class="overlay">

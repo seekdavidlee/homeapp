@@ -87,9 +87,12 @@ docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
   -p 192.0.2.10:5180:5180 -v homeapp-recordings:/data homeapp
 ```
 
-Open `http://<docker-host-ip>:5180/`. The dashboard has no login and HTTP
-is unencrypted. Only expose the port to trusted clients, and do not forward
-it from the internet.
+Open `http://<docker-host-ip>:5180/` for live video and **Save snapshot**.
+For HTTP on the LAN, use a browser that supports H.264 playback through
+Media Source Extensions. Playback may start a few seconds behind live
+while the browser buffers video. Snapshots download as JPEGs to the viewing
+device. The dashboard has no login and HTTP is unencrypted. Only expose
+the port to trusted clients, and do not forward it from the internet.
 
 To print the device report instead of starting the dashboard, run:
 
