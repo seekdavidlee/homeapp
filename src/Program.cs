@@ -66,8 +66,14 @@ if (dashboard)
     builder.Services.AddSingleton(provider => new HomeApp.MotionRecorder(
         provider.GetRequiredService<OnvifClient>(), provider.GetRequiredService<HomeApp.DoorbellMonitor>(),
         provider.GetRequiredService<ILogger<HomeApp.MotionRecorder>>(),
-        configuration.RecordingsRoot));
+        configuration.RecordingsRoot, configuration.BlobSasUri != null));
     builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.MotionRecorder>());
+    if (configuration.BlobSasUri is { } blobSasUri)
+        builder.Services.AddSingleton<IRecordingUploadClient>(_ => new AzureBlobRecordingClient(blobSasUri));
+    builder.Services.AddSingleton(provider => new BlobRecordingUploader(
+        provider.GetRequiredService<MotionRecorder>().Folder, provider.GetRequiredService<ILogger<BlobRecordingUploader>>(),
+        provider.GetService<IRecordingUploadClient>()));
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<BlobRecordingUploader>());
     builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
         options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));
     var app = builder.Build();

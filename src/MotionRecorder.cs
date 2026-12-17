@@ -9,7 +9,7 @@ using SharpMP4.Tracks;
 namespace HomeApp;
 
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
-    ILogger<MotionRecorder> logger, string videos) : BackgroundService
+    ILogger<MotionRecorder> logger, string videos, bool uploadEnabled) : BackgroundService
 {
     private readonly List<(DateTimeOffset Received, byte[] Data)> frames = [];
     private long motionTicks;
@@ -194,13 +194,23 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
 
     private void RemoveExpired(DateTime cutoff)
     {
-        if (!Directory.Exists(Folder)) return;
-        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-        foreach (var file in new DirectoryInfo(Folder).EnumerateFiles("HomeApp-*", options))
-        {
+        foreach (var file in EnumerateRecordings(Folder, includePartial: true))
             if (file.LastWriteTimeUtc < cutoff &&
-                Regex.IsMatch(file.Name, @"^HomeApp-\d{8}-\d{6}-[a-f0-9]{32}-part\d{3,}\.mp4(\.partial)?$"))
+                (!uploadEnabled || file.Name.EndsWith(".partial", StringComparison.Ordinal)))
                 file.Delete();
+    }
+
+    internal static IEnumerable<FileInfo> EnumerateRecordings(string folder, bool includePartial)
+    {
+        if (!Directory.Exists(folder)) yield break;
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("HomeApp-*", options))
+        {
+            var name = file.Name;
+            if (includePartial && name.EndsWith(".partial", StringComparison.Ordinal))
+                name = name[..^".partial".Length];
+            if (Regex.IsMatch(name, @"\AHomeApp-\d{8}-\d{6}-[a-f0-9]{32}-part\d{3,}\.mp4\z"))
+                yield return file;
         }
     }
 }

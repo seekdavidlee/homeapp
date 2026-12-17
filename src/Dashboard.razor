@@ -3,6 +3,7 @@
 @inject OnvifClient Camera
 @inject DoorbellMonitor Monitor
 @inject MotionRecorder Recorder
+@inject BlobRecordingUploader BlobUploader
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -41,7 +42,19 @@
             <section class="panel">
                 <h2>Motion recordings</h2>
                 <p role="status">@Recorder.Status</p>
-                <p>Video only. Stops after 30 quiet seconds. Kept for 7 days.</p>
+                @if (BlobUploader.Enabled)
+                {
+                    <p>Video only. Stops after 30 quiet seconds. Kept locally until uploaded to Azure Blob.</p>
+                    <p role="status">@BlobUploader.Status</p>
+                    @if (BlobUploader.Error is { } uploadError)
+                    {
+                        <p role="alert" class="warning">@uploadError</p>
+                    }
+                }
+                else
+                {
+                    <p>Video only. Stops after 30 quiet seconds. Kept for 7 days.</p>
+                }
                 <code style="overflow-wrap:anywhere">@Recorder.Folder</code>
                 @if (Recorder.LastSaved != null)
                 {
