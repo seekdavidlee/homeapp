@@ -101,7 +101,7 @@ target `main`. PR creation requires separate approval and does not merge.
 
 In Copilot, run `/create-release 1.2.3` to preview and prepare a release
 branch, or `/create-release patch` to bump the latest stable tag. After
-confirmation, the skill commits the version to `VERSION` and pushes the
+confirmation, the skill commits the version to `VERSION.txt` and pushes the
 branch without opening a pull request.
 
 Run `/create-pull-request` to open a pull request from a branch in this

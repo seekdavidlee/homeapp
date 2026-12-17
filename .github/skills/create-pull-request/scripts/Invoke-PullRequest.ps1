@@ -90,12 +90,12 @@ try {
     $files = @(Invoke-WorkflowGit @('diff', '--name-status', $range, '--'))
     if (-not $files.Count) { throw 'No changes remain against the selected base.' }
     if ($releaseVersion) {
-        $blob = "$($context.Head):VERSION"
+        $blob = "$($context.Head):VERSION.txt"
         $versionLines = @(Invoke-WorkflowGit @('show', $blob))
         $size = Invoke-WorkflowGit @('cat-file', '-s', $blob)
         if ($versionLines.Count -ne 1 -or $versionLines[0] -cne $releaseVersion -or
             [int]$size -notin @((1 + $releaseVersion.Length), (2 + $releaseVersion.Length))) {
-            throw "Published VERSION must match $releaseVersion and end with a newline."
+            throw "Published VERSION.txt must match $releaseVersion and end with a newline."
         }
     }
 

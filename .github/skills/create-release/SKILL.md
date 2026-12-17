@@ -38,17 +38,17 @@ request omits the version or bump, ask for one before proceeding.
    tag exists, ask for an explicit first version. Reject a version that is
    not greater than the highest stable tag or that already has a local or
    remote tag or a `release/<version>` branch.
-3. Check `VERSION` at the chosen base commit. The release commit must add or
+3. Check `VERSION.txt` at the chosen base commit. The release commit must add or
    update this root file so it contains only the resolved version followed by
    a newline. If the file already has that exact content, stop instead of
    creating an empty commit.
-4. Preview the version, base commit, branch, planned `VERSION` change, and
+4. Preview the version, base commit, branch, planned `VERSION.txt` change, and
    push destination. For a preview request, stop here. Otherwise, obtain
    confirmation before committing or pushing, then recheck the working tree,
    remote base commit, and version collisions. If the preview is stale,
    stop and present a new preview before making changes.
 5. Create and switch to the new branch at the previewed commit. Write
-   `VERSION`, stage only that file, and confirm the staged diff contains
+   `VERSION.txt`, stage only that file, and confirm the staged diff contains
    only the intended change. Commit it using the repository's commit
    conventions, then push the new branch to `origin` with upstream tracking.
    Do not force-push or push `main`, and do not open a PR, create a milestone
