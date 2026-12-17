@@ -83,6 +83,20 @@ To print the device report instead of starting the dashboard, run:
 docker run --rm --env-file .env homeapp --report
 ```
 
+## Commit changes and open a pull request
+
+These skills run PowerShell 7.4+ scripts. Pull requests also require
+authenticated GitHub CLI (`gh`).
+
+In Copilot, run `/commit-and-push` to review selected task files, preview the
+commit and destination, and commit and push after approval. Unrelated changes
+stay local.
+
+Run `/create-pull-request` to preview and open a PR from the published branch,
+or reuse its existing PR. Feature work targets the active release branch;
+if the base is ambiguous, the skill asks you to choose. Release branches
+target `main`. PR creation requires separate approval and does not merge.
+
 ## Publish a release
 
 In Copilot, run `/create-release 1.2.3` to preview and prepare a release
@@ -90,8 +104,8 @@ branch, or `/create-release patch` to bump the latest stable tag. After
 confirmation, the skill commits the version to `VERSION` and pushes the
 branch without opening a pull request.
 
-Open a pull request from a branch in this repository named
-`release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging
+Run `/create-pull-request` to open a pull request from a branch in this
+repository named `release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging
 it runs Release Promotion. The workflow builds and smoke-tests the Docker
 image from the merged commit, publishes it to GitHub Container Registry as
 `ghcr.io/<owner>/<repository>:1.2.3`, and creates the GitHub Release `1.2.3`.
