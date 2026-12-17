@@ -12,11 +12,11 @@ param(
     [string]$ApprovedFingerprint,
     [switch]$CommitAuthorized,
     [switch]$PushAuthorized,
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..\..\..\..')
+    [string]$RepoRoot = (Join-Path $PSScriptRoot '..' '..' '..' '..')
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '..\..\_shared\GitWorkflow.ps1')
+. (Join-Path $PSScriptRoot '..' '..' '_shared' 'GitWorkflow.ps1')
 
 function Get-SelectedTree {
     param([string[]]$Paths, [string]$Head)
@@ -149,9 +149,10 @@ try {
     try {
         $current = Get-WorkflowContext -VerifyPush
         $remoteBeforePush = Invoke-WorkflowGit @('ls-remote', '--heads', 'origin', $ref)
+        $remoteHead = if ($remoteBeforePush) { ($remoteBeforePush -split "`t")[0] } else { $null }
         if ($current.Branch -cne $context.Branch -or $current.Head -cne $commit -or
             $current.PushUrl -cne $context.PushUrl -or $current.FetchUrl -cne $context.FetchUrl -or
-            ($remoteBeforePush -split "`t")[0] -cne $destination) {
+            $remoteHead -cne $destination) {
             throw 'Branch, HEAD, or destination changed after approval. No push was attempted.'
         }
         $null = Invoke-WorkflowGit @('-c', 'remote.origin.mirror=false', 'push', '--porcelain', '--no-follow-tags',

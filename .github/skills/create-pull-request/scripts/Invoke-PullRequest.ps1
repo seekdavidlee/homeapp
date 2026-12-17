@@ -10,11 +10,11 @@ param(
     [ValidateRange(0, [int]::MaxValue)][int]$IssueNumber,
     [string]$ApprovedFingerprint,
     [switch]$CreateAuthorized,
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..\..\..\..')
+    [string]$RepoRoot = (Join-Path $PSScriptRoot '..' '..' '..' '..')
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '..\..\_shared\GitWorkflow.ps1')
+. (Join-Path $PSScriptRoot '..' '..' '_shared' 'GitWorkflow.ps1')
 
 function Get-MatchingPullRequests {
     param([string]$Source, [string]$Target)
@@ -126,7 +126,7 @@ try {
         Commits = @(Invoke-WorkflowGit @('log', '--format=%h %s', "$($snapshot.BaseHead)..$($snapshot.Head)", '--'))
     }
     # Hash a fixed field order, independent of how PowerShell enumerates the note properties.
-    $fingerprint = Get-WorkflowFingerprint @($snapshot.Repository, $source, $Base, $snapshot.Head,
+    $fingerprint = Get-WorkflowFingerprint -Snapshot @($snapshot.Repository, $source, $Base, $snapshot.Head,
         $snapshot.BaseHead, $Title, $Body, [bool]$Draft)
     $snapshot | Add-Member -NotePropertyName Fingerprint -NotePropertyValue $fingerprint
     if ($Action -eq 'Preview') { return $snapshot }
