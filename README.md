@@ -71,11 +71,25 @@ docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/da
 ```
 
 The container starts the dashboard by default. Open <http://localhost:5180>
-on the Docker host. Keep the port published to `127.0.0.1`: the dashboard
-has no login. The container needs network access to the doorbell's ONVIF
+on the Docker host. Keep the port published to `127.0.0.1` unless you need
+LAN access. The container needs network access to the doorbell's ONVIF
 and RTSP services. The named volume keeps recordings in `/data/HomeApp`
 when the container is removed. The Windows PC chime is not available in
 the Linux container.
+
+For LAN access, publish the port on the Docker host's LAN IP and set
+`HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
+your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
+host's LAN IP, not the doorbell's `DEVICE_IP`:
+
+```bash
+docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+  -p 192.0.2.10:5180:5180 -v homeapp-recordings:/data homeapp
+```
+
+Open `http://<docker-host-ip>:5180/`. The dashboard has no login and HTTP
+is unencrypted. Only expose the port to trusted clients, and do not forward
+it from the internet.
 
 To print the device report instead of starting the dashboard, run:
 
