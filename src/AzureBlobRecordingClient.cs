@@ -1,0 +1,45 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace HomeApp;
+
+internal sealed class AzureBlobRecordingClient(Uri containerSasUri) : IRecordingUploadClient, IDisposable
+{
+    private readonly HttpClient client = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(15),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    }) { Timeout = TimeSpan.FromMinutes(5) };
+
+    public async Task UploadAsync(string name, Stream content, CancellationToken cancellation)
+    {
+        var destination = new UriBuilder(containerSasUri)
+        {
+            Path = $"{containerSasUri.AbsolutePath.TrimEnd('/')}/{Uri.EscapeDataString(name)}"
+        }.Uri;
+        using var request = new HttpRequestMessage(HttpMethod.Put, destination) { Content = new StreamContent(content) };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
+        request.Headers.Add("x-ms-blob-type", "BlockBlob");
+        request.Headers.Add("x-ms-date", DateTimeOffset.UtcNow.ToString("R", CultureInfo.InvariantCulture));
+        request.Headers.Add("x-ms-version", "2023-11-03");
+
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            if (response.StatusCode != HttpStatusCode.Created)
+                throw new RecordingUploadException($"Azure Blob returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (HttpRequestException ex) when (!cancellation.IsCancellationRequested)
+        {
+            throw new RecordingUploadException($"Could not upload to Azure Blob ({ex.HttpRequestError}).");
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            throw new RecordingUploadException("Azure Blob upload timed out.");
+        }
+    }
+
+    public void Dispose() => client.Dispose();
+}

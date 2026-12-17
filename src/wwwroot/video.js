@@ -1,13 +1,24 @@
 window.doorVideo = (() => {
-    let decoder, canvas, drawn, error, started;
-    function reset(target) {
-        if (decoder && decoder.state !== "closed") decoder.close();
-        canvas = target;
-        drawn = 0;
-        error = null;
-        started = performance.now();
+    let active;
+    function reset(canvas, video) {
+        if (active) {
+            active.lifetime.abort();
+            if (active.decoder && active.decoder.state !== "closed") active.decoder.close();
+            if (active.url) {
+                active.video.removeAttribute("src");
+                active.video.load();
+                URL.revokeObjectURL(active.url);
+            }
+        }
+        const session = active = { canvas, video, drawn: 0, started: performance.now(), lifetime: new AbortController() };
+        const webCodecs = typeof VideoDecoder === "function";
+        canvas.hidden = !webCodecs;
+        video.hidden = webCodecs;
+        if (!webCodecs)
+            return window.MediaSource || window.ManagedMediaSource ? "media-source" : "unsupported";
+
         const context = canvas.getContext("2d");
-        decoder = new VideoDecoder({
+        session.decoder = new VideoDecoder({
             output(frame) {
                 if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
                     canvas.width = frame.displayWidth;
@@ -15,13 +26,15 @@ window.doorVideo = (() => {
                 }
                 context.drawImage(frame, 0, 0);
                 frame.close();
-                drawn = Date.now();
+                session.drawn = Date.now();
             },
-            error(reason) { error = reason; }
+            error(reason) { session.error = reason; }
         });
+        return "webcodecs";
     }
 
     function push(key, bytes) {
+        const { decoder, drawn, error, started } = active;
         if (error) throw error;
         if (drawn ? Date.now() - drawn > 6000 : performance.now() - started > 20000) return -1;
         if (decoder.state === "unconfigured") {
@@ -41,11 +54,84 @@ window.doorVideo = (() => {
         return drawn;
     }
 
+    function mediaOperation(session, target, success, failures, action) {
+        return new Promise((resolve, reject) => {
+            const listeners = new AbortController();
+            const signal = session.lifetime.signal;
+            function complete(error) {
+                listeners.abort();
+                signal.removeEventListener("abort", aborted);
+                if (error) reject(error);
+                else resolve();
+            }
+            const aborted = () => complete(signal.reason);
+            if (signal.aborted) return aborted();
+            signal.addEventListener("abort", aborted, { once: true });
+            target.addEventListener(success, () => complete(), { signal: listeners.signal });
+            for (const event of failures)
+                target.addEventListener(event, () => complete(new Error(`Video operation failed: ${event}`)),
+                    { signal: listeners.signal });
+            try { action(); }
+            catch (reason) { complete(reason); }
+        });
+    }
+
+    async function pushMp4(codec, bytes) {
+        const session = active;
+        const { video } = session;
+        if (session.error || video.error) throw session.error ?? new Error(video.error.message);
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime > 0 &&
+            video.currentTime !== session.lastTime) {
+            session.lastTime = video.currentTime;
+            session.drawn = Date.now();
+        }
+        if (session.drawn ? Date.now() - session.drawn > 12000 : performance.now() - session.started > 20000)
+            return -1;
+        if (!session.buffer) {
+            const mime = `video/mp4; codecs="${codec}"`;
+            const Source = [window.MediaSource, window.ManagedMediaSource]
+                .find(type => type?.isTypeSupported(mime));
+            if (!Source) return -2;
+            const source = new Source();
+            video.disableRemotePlayback = true;
+            session.url = URL.createObjectURL(source);
+            await mediaOperation(session, source, "sourceopen", ["sourceclose"], () => { video.src = session.url; });
+            source.duration = Infinity;
+            session.buffer = source.addSourceBuffer(mime);
+        }
+
+        const buffer = session.buffer;
+        await mediaOperation(session, buffer, "updateend", ["error", "abort"], () => buffer.appendBuffer(bytes));
+        if (buffer.buffered.length) {
+            const start = buffer.buffered.start(0);
+            const end = buffer.buffered.end(buffer.buffered.length - 1);
+            if (video.currentTime < start) video.currentTime = start;
+            if (end - video.currentTime > 12) video.currentTime = end - 3;
+            if (video.currentTime - start > 30)
+                await mediaOperation(session, buffer, "updateend", ["error", "abort"],
+                    () => buffer.remove(start, video.currentTime - 15));
+        }
+        if (!session.playRequested) {
+            session.playRequested = true;
+            video.play().catch(reason => { session.error = reason; });
+        }
+        return session.drawn;
+    }
+
     function capture() {
         const alert = document.getElementById("capture-error");
         alert.hidden = true;
         try {
-            if (!drawn) throw new Error("No frame available");
+            if (!active?.drawn) throw new Error("No frame available");
+            let { canvas } = active;
+            if (!active.decoder) {
+                const { video } = active;
+                if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) throw new Error("No frame available");
+                canvas = document.createElement("canvas");
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext("2d").drawImage(video, 0, 0);
+            }
             const link = document.createElement("a");
             link.download = `front-door-${new Date().toISOString().replace(/:/g, "-")}.jpg`;
             link.href = canvas.toDataURL("image/jpeg", 0.95);
@@ -58,5 +144,5 @@ window.doorVideo = (() => {
             console.error(reason);
         }
     }
-    return { reset, push, capture, supported: () => typeof VideoDecoder === "function" };
+    return { reset, push, pushMp4, capture };
 })();

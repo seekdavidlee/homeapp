@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Authentication;
 using System.Threading.Channels;
 using System.Xml;
@@ -19,6 +20,7 @@ public partial class Dashboard
     private const int EventLimit = 100;
     private CancellationTokenSource? playback;
     private ElementReference screen;
+    private ElementReference player;
     private XElement? capabilities;
     private Profile[] profiles = [];
     private string selected = "", model = "-", firmware = "-";
@@ -116,12 +118,13 @@ public partial class Dashboard
                 await StreamAsync(token, cancellation);
             }
             catch (Exception ex) when (CameraError(ex) || ex is RtspClientException or InvalidCredentialException
-                or JSException or ChannelClosedException or TimeoutException)
+                or JSException or ChannelClosedException or TimeoutException or NotSupportedException or IOException)
             {
                 if (cancellation.IsCancellationRequested) return;
                 var reason = ex switch
                 {
-                    JSException => "Browser decoder error",
+                    JSException => "Browser playback error",
+                    NotSupportedException => "H.264 playback unavailable. Try a browser with H.264 video support.",
                     TimeoutException or OperationCanceledException => "Video stalled",
                     InvalidCredentialException => "Video authentication failed",
                     _ => "Video disconnected"
@@ -130,15 +133,16 @@ public partial class Dashboard
                 interrupted = true;
                 live = false;
                 failed = true;
-                if (ex is InvalidCredentialException || ex is JSException && !await JS.InvokeAsync<bool>("doorVideo.supported", cancellation))
+                if (ex is InvalidCredentialException or NotSupportedException)
                 {
-                    status = ex is JSException ? "H.264 unavailable. Try desktop Edge or Chrome." : reason;
+                    status = reason;
                     StateHasChanged();
                     return;
                 }
                 status = $"{reason}. Retrying in 5 seconds";
                 StateHasChanged();
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellation);
+                try { await Task.Delay(TimeSpan.FromSeconds(5), cancellation); }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
                 status = "Reconnecting video";
                 StateHasChanged();
             }
@@ -147,15 +151,37 @@ public partial class Dashboard
 
     private async Task StreamAsync(string token, CancellationToken cancellation)
     {
-        await JS.InvokeVoidAsync("doorVideo.reset", cancellation, screen);
+        var mode = await JS.InvokeAsync<string>("doorVideo.reset", cancellation, screen, player);
+        using var mp4 = mode == "media-source" ? new LiveMp4() : null;
+        if (mode is not ("webcodecs" or "media-source")) throw new NotSupportedException();
         var connection = await Camera.GetVideoConnectionAsync(capabilities!, token);
         cancellation.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var fragmentReceived = Stopwatch.GetTimestamp();
         await foreach (var frame in VideoFrame.ReadAsync(connection, cancellation))
         {
-            timeout.CancelAfter(TimeSpan.FromSeconds(live ? 6 : 12));
-            var drawn = await JS.InvokeAsync<long>("doorVideo.push", timeout.Token, frame.Key, frame.Data);
+            long drawn;
+            if (mp4 != null)
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (mp4.Push(frame, now) is not { } segment)
+                {
+                    if (Stopwatch.GetElapsedTime(fragmentReceived, now) > TimeSpan.FromSeconds(15))
+                        throw new TimeoutException("No live MP4 fragments.");
+                    continue;
+                }
+                fragmentReceived = now;
+                timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                drawn = await JS.InvokeAsync<long>("doorVideo.pushMp4", timeout.Token, mp4.Codec, segment);
+            }
+            else
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(live ? 6 : 12));
+                drawn = await JS.InvokeAsync<long>("doorVideo.push", timeout.Token, frame.Key, frame.Data);
+            }
+            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
             cancellation.ThrowIfCancellationRequested();
+            if (drawn == -2) throw new NotSupportedException();
             if (drawn < 0) throw new TimeoutException("No decoded frames.");
             if (drawn == 0) continue;
             var previous = lastFrame;

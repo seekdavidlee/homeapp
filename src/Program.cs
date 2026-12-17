@@ -1,43 +1,32 @@
-using System.Net;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using HomeApp;
 
-Uri? endpoint = null;
+Uri? simulatorEndpoint = null;
 var dashboard = args is ["--dashboard", ..];
 if (dashboard) args = args[1..];
 else if (args is ["--report"]) args = [];
 if (args is [var simulator] && Uri.TryCreate(simulator, UriKind.Absolute, out var local)
     && local.IsLoopback && local.Scheme == Uri.UriSchemeHttp)
-    endpoint = local;
+    simulatorEndpoint = local;
 else if (args.Length > 0)
 {
     Console.Error.WriteLine("Usage: HomeApp [--dashboard] [loopback HTTP simulator URL] | HomeApp --report");
     return 1;
 }
-var password = Environment.GetEnvironmentVariable("HOMEAPP_DOORBELL_PASSWORD");
-if (endpoint is null)
+HomeApp.IConfiguration configuration;
+try
 {
-    try
-    {
-        var deviceIp = Environment.GetEnvironmentVariable("DEVICE_IP");
-        if (string.IsNullOrWhiteSpace(deviceIp))
-            deviceIp = ReadEnvValue("DEVICE_IP");
-        if (!IPAddress.TryParse(deviceIp, out var address))
-            throw new InvalidDataException("Set DEVICE_IP to a valid IP address in the environment or .env.");
-
-        endpoint = new UriBuilder(Uri.UriSchemeHttp, address.ToString()) { Path = "/onvif/device_service" }.Uri;
-        if (string.IsNullOrWhiteSpace(password))
-            password = Environment.GetEnvironmentVariable("VERIFICATION_CODE");
-        if (string.IsNullOrWhiteSpace(password))
-            password = ReadEnvValue("VERIFICATION_CODE");
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-    {
-        Console.Error.WriteLine($"Cannot load doorbell configuration: {ex.Message}");
-        return 1;
-    }
+    configuration = new Configuration(simulatorEndpoint, dashboard);
 }
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+{
+    Console.Error.WriteLine($"Cannot load HomeApp configuration: {ex.Message}");
+    return 1;
+}
+var endpoint = configuration.DoorbellEndpoint;
+var password = configuration.DoorbellPassword;
 if (string.IsNullOrWhiteSpace(password) && !Console.IsInputRedirected)
 {
     Console.Write($"Doorbell verification code for admin at {endpoint.Host} (hidden): ");
@@ -62,12 +51,11 @@ if (string.IsNullOrWhiteSpace(password))
 if (dashboard)
 {
     var builder = WebApplication.CreateBuilder();
+    builder.Services.AddSingleton(configuration);
     builder.WebHost.UseStaticWebAssets();
-    var bindAll = string.Equals(Environment.GetEnvironmentVariable("HOMEAPP_DASHBOARD_BIND_ALL"),
-        "true", StringComparison.OrdinalIgnoreCase);
     builder.WebHost.ConfigureKestrel(options =>
     {
-        if (bindAll)
+        if (configuration.DashboardBindAll)
             options.ListenAnyIP(5180);
         else
             options.ListenLocalhost(5180);
@@ -78,17 +66,24 @@ if (dashboard)
     builder.Services.AddSingleton(provider => new HomeApp.MotionRecorder(
         provider.GetRequiredService<OnvifClient>(), provider.GetRequiredService<HomeApp.DoorbellMonitor>(),
         provider.GetRequiredService<ILogger<HomeApp.MotionRecorder>>(),
-        endpoint.IsLoopback ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
-            Environment.GetEnvironmentVariable("HOMEAPP_RECORDINGS_ROOT") ??
-            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify)));
+        configuration.RecordingsRoot, configuration.BlobSasUri != null));
     builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.MotionRecorder>());
+    if (configuration.BlobSasUri is { } blobSasUri)
+        builder.Services.AddSingleton<IRecordingUploadClient>(_ => new AzureBlobRecordingClient(blobSasUri));
+    builder.Services.AddSingleton(provider => new BlobRecordingUploader(
+        provider.GetRequiredService<MotionRecorder>().Folder, provider.GetRequiredService<ILogger<BlobRecordingUploader>>(),
+        provider.GetService<IRecordingUploadClient>()));
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<BlobRecordingUploader>());
     builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
         options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));
     var app = builder.Build();
     app.Use(async (context, next) =>
     {
         var request = context.Request;
-        if (request.Host.Host is not ("localhost" or "127.0.0.1" or "::1" or "[::1]") ||
+        var host = request.Host.Host;
+        var allowedHost = host is "localhost" or "127.0.0.1" or "::1" or "[::1]" ||
+            string.Equals(host, configuration.DashboardHost, StringComparison.OrdinalIgnoreCase);
+        if (!allowedHost ||
             (request.Headers.TryGetValue("Origin", out var origin) && origin != $"http://{request.Host}"))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -210,35 +205,6 @@ catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or
 {
     Console.Error.WriteLine($"Doorbell request failed: {ex.Message}");
     return 1;
-}
-
-static string? ReadEnvValue(string key)
-{
-    var directory = new DirectoryInfo(Environment.CurrentDirectory);
-    var path = Path.Combine(directory.FullName, ".env");
-    if (!File.Exists(path) && directory.Parent != null &&
-        File.Exists(Path.Combine(directory.FullName, "HomeApp.csproj")))
-        path = Path.Combine(directory.Parent.FullName, ".env");
-
-    if (!File.Exists(path)) return null;
-
-    foreach (var line in File.ReadLines(path))
-    {
-        var separator = line.IndexOf('=');
-        if (separator < 0 || line[..separator].Trim() != key) continue;
-
-        var value = line[(separator + 1)..].Trim();
-        if (value.StartsWith('"') || value.StartsWith('\''))
-        {
-            if (value.Length < 2 || value[^1] != value[0])
-                throw new InvalidDataException($"Unmatched quote in {key} in .env.");
-            value = value[1..^1];
-        }
-        if (string.IsNullOrWhiteSpace(value))
-            throw new InvalidDataException($"{key} is empty in .env.");
-        return value;
-    }
-    return null;
 }
 
 static void PrintSettings(XElement settings)

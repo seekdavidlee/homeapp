@@ -71,17 +71,75 @@ docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/da
 ```
 
 The container starts the dashboard by default. Open <http://localhost:5180>
-on the Docker host. Keep the port published to `127.0.0.1`: the dashboard
-has no login. The container needs network access to the doorbell's ONVIF
+on the Docker host. Keep the port published to `127.0.0.1` unless you need
+LAN access. The container needs network access to the doorbell's ONVIF
 and RTSP services. The named volume keeps recordings in `/data/HomeApp`
 when the container is removed. The Windows PC chime is not available in
 the Linux container.
+
+For LAN access, publish the port on the Docker host's LAN IP and set
+`HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
+your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
+host's LAN IP, not the doorbell's `DEVICE_IP`:
+
+```bash
+docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+  -p 192.0.2.10:5180:5180 -v homeapp-recordings:/data homeapp
+```
+
+Open `http://<docker-host-ip>:5180/` for live video and **Save snapshot**.
+For HTTP on the LAN, use a browser that supports H.264 playback through
+Media Source Extensions. Playback may start a few seconds behind live
+while the browser buffers video. Snapshots download as JPEGs to the viewing
+device. The dashboard has no login and HTTP is unencrypted. Only expose
+the port to trusted clients, and do not forward it from the internet.
 
 To print the device report instead of starting the dashboard, run:
 
 ```powershell
 docker run --rm --env-file .env homeapp --report
 ```
+
+## Upload recordings to Azure Blob Storage
+
+Create a private Blob container and generate a container-scoped SAS with
+**Create** and **Write** permissions. HomeApp does not need List, Read, or
+Delete permissions. In the protected `.env` file passed to Docker, set
+`HOMEAPP_BLOB_SAS_URL` to the full **Blob SAS URL**, including the `?` and
+query string. Do not put the SAS in Git or share it in logs. Users with
+Docker access can inspect container environment variables.
+
+Run Docker with `--env-file .env` and the persistent `/data` volume shown
+above. HomeApp sends finalized MP4s directly to the container over HTTPS
+(outbound TCP 443). No interactive sign-in, SMB mount, or separate uploader
+is needed. Browser snapshots are not uploaded.
+
+HomeApp deletes a local MP4 only after Azure confirms the upload. If
+uploads fail, HomeApp leaves finalized files on the volume, including files
+older than seven days, and retries about every 30 seconds. Keeping the same
+volume lets it retry after a container restart. Watch available disk space
+during outages. Replace an expired SAS in `.env`, then recreate the
+container with the same volume to resume uploads.
+
+If you omit `HOMEAPP_BLOB_SAS_URL`, HomeApp keeps the original seven-day
+local retention policy. That policy also applies to any backlog left on
+the volume if you disable uploads. Set an Azure Blob lifecycle rule if
+you want cloud copies to expire automatically.
+
+## Run automated tests
+
+Put new external services behind interfaces and inject them into the
+code that owns the business rules. Test those rules with fake
+implementations. The recording upload tests do not need Azure credentials
+or a network connection.
+
+```powershell
+dotnet test .\tests\HomeApp.Tests.csproj
+```
+
+GitHub Actions runs the unit tests on every branch push. Release Promotion
+runs the same tests against the merged commit and requires them to pass
+before tagging the release or building its container image.
 
 ## Commit changes and open a pull request
 
