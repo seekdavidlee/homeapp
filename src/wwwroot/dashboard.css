@@ -1,0 +1,38 @@
+:root { color-scheme: dark; font: 16px/1.5 "Segoe UI", sans-serif; color: #edf5f5; background: #0b1116; }
+* { box-sizing: border-box; }
+body, h1, h2, ol, dl, dd { margin: 0; }
+main { width: min(1180px, 94%); margin: 4vh auto; }
+header, footer, li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+header { margin-bottom: 24px; }
+small { letter-spacing: .18em; color: #62dfbd; font-weight: 700; font-size: .73rem; }
+h1 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.04em; }
+h2 { font-size: 1.2rem; }
+.badge { padding: 6px 14px; background: #30291d; color: #ffcf82; border-radius: 24px; }
+.active { background: #12352e; color: #77f5d0; }
+.warning { color: #ffb19f; }
+.badge::before { content: ""; display: inline-block; height: 8px; width: 8px; border-radius: 50%; background: currentColor; margin-right: 8px; }
+.grid, aside { display: grid; gap: 20px; align-content: start; }
+.grid { grid-template-columns: minmax(0, 2.35fr) minmax(315px, 1fr); align-items: start; }
+section { border: 1px solid #293640; background: #131d25; border-radius: 16px; overflow: hidden; }
+.monitor { position: relative; aspect-ratio: 4/3; background: #030709; }
+canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: #060d12; }
+footer, .panel { padding: 20px; }
+select, button { border-radius: 8px; font: inherit; max-width: 100%; padding: 10px 14px; cursor: pointer; }
+select { border: 1px solid #384b58; background: #0e151b; }
+button { background: #72ebc8; color: #072920; font-weight: 600; border: none; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+ol { list-style: none; padding: 0; }
+li { padding: 10px 0; border-top: 1px solid #293640; }
+dt, time, p { color: #a3b7c6; }
+time { font-variant-numeric: tabular-nums; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 12px; margin-top: 16px; }
+dd { text-align: right; overflow-wrap: anywhere; }
+.diagnostics { margin-top: 20px; }
+.diagnostics header { margin: 0; }
+.diagnostics ol { max-height: 360px; overflow: auto; }
+.diagnostics li { align-items: start; justify-content: start; }
+.diagnostics li div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.diagnostics strong { color: #72ebc8; }
+.diagnostics code { display: block; margin-top: 4px; color: #c4d2de; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }

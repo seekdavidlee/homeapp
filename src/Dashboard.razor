@@ -1,0 +1,135 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject OnvifClient Camera
+@inject DoorbellMonitor Monitor
+@inject MotionRecorder Recorder
+@inject IJSRuntime JS
+@implements IDisposable
+
+<main>
+    <header>
+        <div><small>HOMEAPP / DOORBELL</small><h1>Front door</h1></div>
+        <span class="badge @(live ? "active" : "")">@(live ? "Live" : status)</span>
+    </header>
+    <div class="grid">
+        <section>
+            <div class="monitor">
+                <canvas @ref="screen" aria-label="Front door video"></canvas>
+                @if (!live)
+                {
+                    <div class="overlay">
+                        <p role="status">@status</p>
+                        @if (failed)
+                        {
+                            <button @onclick="ConnectAsync">Reconnect</button>
+                        }
+                    </div>
+                }
+            </div>
+            <footer>
+                <select aria-label="Stream quality" value="@selected" @onchange="ChangeProfile" disabled="@(profiles.Length == 0)">
+                    @foreach (var p in profiles)
+                    {
+                        <option value="@p.Token" selected="@(p.Token == selected)">@p.Name &middot; @p.Size</option>
+                    }
+                </select>
+                <button disabled="@(!live)" onclick="doorVideo.capture()">Save snapshot</button>
+            </footer>
+            <p id="capture-error" role="alert" hidden>Could not save the current frame.</p>
+        </section>
+        <aside>
+            <section class="panel">
+                <h2>Motion recordings</h2>
+                <p role="status">@Recorder.Status</p>
+                <p>Video only. Stops after 30 quiet seconds. Kept for 7 days.</p>
+                <code style="overflow-wrap:anywhere">@Recorder.Folder</code>
+                @if (Recorder.LastSaved != null)
+                {
+                    <p style="overflow-wrap:anywhere">Last saved: @Recorder.LastSaved</p>
+                }
+                @if (Recorder.StorageError != null)
+                {
+                    <p role="alert" class="warning">@Recorder.StorageError</p>
+                }
+            </section>
+            <section class="panel">
+                <h2>PC doorbell chime</h2>
+                <p role="status">@Monitor.ChimeStatus</p>
+                <button disabled="@testing" @onclick="TestChimeAsync">@(testing ? "Playing..." : "Test chime")</button>
+                @if (testResult != null) { <p role="status">@testResult</p> }
+            </section>
+            <section class="panel">
+                <h2>Connection monitor</h2>
+                <p role="status" class="@(Monitor.CheckFailed ? "warning" : "")">
+                    @(Monitor.CheckFailed ? "Camera check failed" : Monitor.LastCheck == null ? "Waiting for camera" : "Camera responding")
+                </p>
+                <dl>
+                    <dt>Last video frame</dt><dd>@Clock(lastFrame)</dd>
+                    <dt>Last camera check</dt><dd>@Clock(Monitor.LastCheck)</dd>
+                    <dt>Last event response</dt><dd>@Clock(Monitor.LastPull)</dd>
+                </dl>
+            </section>
+            <section class="panel">
+                <h2>Motion activity</h2>
+                <p role="status">@Monitor.EventStatus</p>
+                <ol aria-live="polite">
+                    @foreach (var entry in history)
+                    {
+                        <li><time>@entry.Time.ToLocalTime().ToString("HH:mm:ss")</time>@entry.Label</li>
+                    }
+                </ol>
+            </section>
+            <section class="panel">
+                <h2>Camera</h2>
+                <dl>
+                    <dt>Model</dt><dd>@model</dd>
+                    <dt>Firmware</dt><dd>@firmware</dd>
+                    @if (profiles.FirstOrDefault(p => p.Token == selected) is { } profile)
+                    {
+                        <dt>Video</dt><dd>@profile.Size</dd>
+                        <dt>Encoder</dt><dd>@profile.Encoding</dd>
+                    }
+                </dl>
+            </section>
+        </aside>
+    </div>
+    <section class="panel diagnostics" aria-labelledby="connections-title">
+        <header>
+            <h2 id="connections-title">Connection history</h2>
+            <button disabled="@(connections.Count == 0)" @onclick="connections.Clear">Clear history</button>
+        </header>
+        <p>Camera checks run every 5 seconds. Event responses include empty polls. Interruptions do not confirm a reboot.</p>
+        <ol aria-live="polite">
+            @foreach (var entry in connections)
+            {
+                <li><time>@Clock(entry.Time)</time><div>@entry.Label</div></li>
+            }
+        </ol>
+    </section>
+    <section class="panel diagnostics" aria-labelledby="events-title">
+        <header>
+            <h2 id="events-title">ONVIF event diagnostics</h2>
+            <button disabled="@(events.Count == 0)" @onclick="events.Clear">Clear events</button>
+        </header>
+        <p>@Monitor.EventStatus. Showing the latest @EventLimit notifications, newest first. Times are local receipt times.</p>
+        @if (events.Count == 0)
+        {
+            <p>No events yet. Walk past the camera, then press the doorbell and compare the topics and values.</p>
+        }
+        else
+        {
+            <ol tabindex="0" aria-label="Camera event log">
+                @foreach (var entry in events)
+                {
+                    <li>
+                        <time>@entry.Received.ToString("HH:mm:ss.fff")</time>
+                        <div>
+                            <strong>@entry.Topic</strong> @entry.Operation
+                            <code>@entry.Details</code>
+                        </div>
+                    </li>
+                }
+            </ol>
+        }
+    </section>
+</main>

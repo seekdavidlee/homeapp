@@ -1,0 +1,103 @@
+---
+title: HomeApp
+description: Connect to an ONVIF doorbell, inspect its device details, and monitor it from a local dashboard.
+---
+
+HomeApp is a .NET 10 app that connects to an ONVIF doorbell on your local
+network. Use the command line to inspect the device or open the local
+dashboard for live video, snapshots, motion-triggered recordings, and a
+Windows PC chime.
+
+## Set up the connection
+
+Install the .NET 10 SDK and make sure your computer can reach the doorbell.
+Enable ONVIF on the device if it isn't already enabled. In the project root,
+set these values in `.env`, replacing the examples with your own:
+
+```dotenv
+DEVICE_IP=192.0.2.10
+VERIFICATION_CODE=replace-with-your-device-code
+```
+
+HomeApp uses the `admin` account and connects over HTTP at
+`/onvif/device_service`. You can set the `HOMEAPP_DOORBELL_PASSWORD`
+environment variable to override the verification code in `.env`. Keep
+`.env` out of version control.
+
+## Identify the connected device
+
+From the project root, run:
+
+```powershell
+dotnet run --project .\src\HomeApp.csproj
+```
+
+Look for `Device:` (manufacturer and model) and `Firmware:` in the output.
+HomeApp reads these values from the connected doorbell using ONVIF
+`GetDeviceInformation`; it does not hard-code a manufacturer or model.
+The report also queries service capabilities, media profiles, event topics,
+stream and snapshot addresses, and imaging and encoder settings.
+
+## Open the dashboard
+
+```powershell
+dotnet run --project .\src\HomeApp.csproj -- --dashboard
+```
+
+Open <http://localhost:5180> on the same computer. The **Camera** panel
+shows the model, firmware, and selected video profile details. Live video
+requires an H.264 RTSP profile. Motion recording also requires ONVIF motion
+events and saves video-only MP4 files to the `HomeApp` folder inside your
+Windows Videos folder.
+
+## Run with Docker
+
+Build the Linux container image from the project root using Docker in Linux
+container mode:
+
+```powershell
+docker build -t homeapp .
+```
+
+Pass `DEVICE_IP` and `VERIFICATION_CODE` when creating the container, not
+when building the image. `--env-file .env` passes the values as environment
+variables without copying the file into the image. For Docker, use unquoted
+`KEY=value` entries. You can also use `--env DEVICE_IP --env VERIFICATION_CODE`
+to pass variables already set in your shell. `HOMEAPP_DOORBELL_PASSWORD`, if
+passed, takes priority over `VERIFICATION_CODE`.
+
+```powershell
+docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/data homeapp
+```
+
+The container starts the dashboard by default. Open <http://localhost:5180>
+on the Docker host. Keep the port published to `127.0.0.1`: the dashboard
+has no login. The container needs network access to the doorbell's ONVIF
+and RTSP services. The named volume keeps recordings in `/data/HomeApp`
+when the container is removed. The Windows PC chime is not available in
+the Linux container.
+
+To print the device report instead of starting the dashboard, run:
+
+```powershell
+docker run --rm --env-file .env homeapp --report
+```
+
+## Publish a release
+
+In Copilot, run `/create-release 1.2.3` to preview and prepare a release
+branch, or `/create-release patch` to bump the latest stable tag. After
+confirmation, the skill commits the version to `VERSION` and pushes the
+branch without opening a pull request.
+
+Open a pull request from a branch in this repository named
+`release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging
+it runs Release Promotion. The workflow builds and smoke-tests the Docker
+image from the merged commit, publishes it to GitHub Container Registry as
+`ghcr.io/<owner>/<repository>:1.2.3`, and creates the GitHub Release `1.2.3`.
+The release includes a `deployment-manifest.json` with the exact image digest.
+
+The workflow uses the built-in `GITHUB_TOKEN` to publish the release and
+container package. No doorbell credentials are needed in GitHub Actions.
+When running a published image, pass the same runtime variables as for a
+local image.

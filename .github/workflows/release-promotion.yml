@@ -1,0 +1,123 @@
+name: Release Promotion
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-release:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: release-promotion-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    env:
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - name: Resolve release version
+        id: release
+        env:
+          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_BRANCH" =~ ^release/((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
+            echo '::error::Release branches must use release/MAJOR.MINOR.PATCH.'
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the merged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Verify or create the release tag
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag_ref="refs/tags/$VERSION"
+          existing_tag=$(git ls-remote --refs origin "$tag_ref")
+          if [[ -n "$existing_tag" ]]; then
+            git fetch --no-tags origin "$tag_ref"
+            if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$MERGE_SHA" ]]; then
+              echo "::error::Release tag $VERSION points to a different commit."
+              exit 1
+            fi
+          else
+            git push origin "$MERGE_SHA:$tag_ref"
+          fi
+
+      - name: Build, smoke-test, and publish the image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          versioned_image="$image:$VERSION"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+          if pull_output=$(docker pull "$versioned_image" 2>&1); then
+            revision=$(docker image inspect "$versioned_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
+            if [[ "$revision" != "$MERGE_SHA" ]]; then
+              echo "::error::Release image $versioned_image belongs to a different commit."
+              exit 1
+            fi
+          elif [[ "$pull_output" == *"manifest unknown"* || "$pull_output" == *"name unknown"* || "$pull_output" == *"$versioned_image: not found"* ]]; then
+            docker build --tag "$versioned_image" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$MERGE_SHA" .
+            docker run --detach --rm --name homeapp-release-smoke \
+              --publish 127.0.0.1::5180 \
+              --env DEVICE_IP=127.0.0.1 --env VERIFICATION_CODE=smoke-test \
+              "$versioned_image"
+            trap 'docker stop homeapp-release-smoke >/dev/null' EXIT
+            binding=$(docker port homeapp-release-smoke 5180/tcp)
+            curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
+              --max-time 5 "http://$binding/" --output "$RUNNER_TEMP/homeapp-dashboard.html"
+            grep -q 'Front door' "$RUNNER_TEMP/homeapp-dashboard.html"
+            docker push "$versioned_image"
+          else
+            printf '%s\n' "$pull_output" >&2
+            exit 1
+          fi
+
+          digest=$(docker buildx imagetools inspect "$versioned_image" --format '{{.Manifest.Digest}}')
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo '::error::The published image digest is unavailable.'
+            exit 1
+          fi
+          echo "reference=$image@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          IMAGE_REFERENCE: ${{ steps.image.outputs.reference }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            | jq -r --arg version "$VERSION" '.[] | select(.tag_name == $version) | .html_url')
+          if [[ -n "$existing" ]]; then
+            echo "Release already exists: $existing"
+            exit 0
+          fi
+          manifest="$RUNNER_TEMP/deployment-manifest.json"
+          jq -n --arg version "$VERSION" --arg image "$IMAGE_REFERENCE" \
+            '{version: $version, image: $image}' > "$manifest"
+          gh release create "$VERSION" "$manifest" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$VERSION" --generate-notes \
+            --notes "Container image: \`$IMAGE_REFERENCE\`"
