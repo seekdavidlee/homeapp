@@ -29,12 +29,18 @@ using `--env-file .env`. Keep `.env` out of version control.
 | Setting                      | Purpose                                                                        |
 |------------------------------|--------------------------------------------------------------------------------|
 | `DEVICE_IP`                  | Doorbell IP address.                                                           |
-| `VERIFICATION_CODE`          | Doorbell verification code. HomeApp prompts if no password is configured.     |
+| `VERIFICATION_CODE`          | Doorbell verification code. Omit the entry to be prompted in a local terminal. |
 | `HOMEAPP_DOORBELL_PASSWORD`  | Optional password override for `VERIFICATION_CODE`.                           |
 | `HOMEAPP_BLOB_SAS_URL`        | Optional HTTPS container SAS URL for motion recordings.                       |
 | `HOMEAPP_RECORDINGS_ROOT`    | Optional directory for the `HomeApp` recordings folder.                       |
 | `HOMEAPP_DASHBOARD_HOST`     | Optional hostname or IPv4 address to allow for dashboard requests.            |
 | `HOMEAPP_DASHBOARD_BIND_ALL`  | Set to `true` to listen beyond localhost. Leave unset for same-PC direct use.  |
+
+To enter the verification code at startup, leave both password settings unset
+in the process environment and omit them from `.env`. Do not add a blank
+`VERIFICATION_CODE=` entry to `.env`; HomeApp treats it as a configuration error.
+HomeApp prompts only in an interactive terminal; if input is redirected,
+provide a password before starting the app.
 
 For direct LAN access, set `HOMEAPP_DASHBOARD_BIND_ALL=true` and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you use in the browser.
