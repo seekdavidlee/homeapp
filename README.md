@@ -20,16 +20,41 @@ VERIFICATION_CODE=replace-with-your-device-code
 ```
 
 HomeApp uses the `admin` account and connects over HTTP at
-`/onvif/device_service`. You can set the `HOMEAPP_DOORBELL_PASSWORD`
-environment variable to override the verification code in `.env`. Keep
-`.env` out of version control.
+`/onvif/device_service`. For `dotnet run`, HomeApp reads the settings below
+from the root `.env` file. A process environment variable takes priority over
+the `.env` entry for the same key; blank `DEVICE_IP` and `VERIFICATION_CODE`
+environment variables fall back to `.env`. With Docker, pass the same file
+using `--env-file .env`. Keep `.env` out of version control.
+
+| Setting                      | Purpose                                                                        |
+|------------------------------|--------------------------------------------------------------------------------|
+| `DEVICE_IP`                  | Doorbell IP address.                                                           |
+| `VERIFICATION_CODE`          | Doorbell verification code. HomeApp prompts if no password is configured.     |
+| `HOMEAPP_DOORBELL_PASSWORD`  | Optional password override for `VERIFICATION_CODE`.                           |
+| `HOMEAPP_BLOB_SAS_URL`        | Optional HTTPS container SAS URL for motion recordings.                       |
+| `HOMEAPP_RECORDINGS_ROOT`    | Optional directory for the `HomeApp` recordings folder.                       |
+| `HOMEAPP_DASHBOARD_HOST`     | Optional hostname or IPv4 address to allow for dashboard requests.            |
+| `HOMEAPP_DASHBOARD_BIND_ALL`  | Set to `true` to listen beyond localhost. Leave unset for same-PC direct use.  |
+
+For direct LAN access, set `HOMEAPP_DASHBOARD_BIND_ALL=true` and set
+`HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you use in the browser.
+Only enable LAN access for trusted clients.
+
+## Run locally with .NET
+
+The local commands below include `-p:EnableSourceLink=false` because the
+GitHub SourceLink task in .NET SDK `10.0.405` rejects 64-character commit
+IDs in SHA-256 Git checkouts. If you see `SourceRoot.RevisionId` reported
+as an invalid commit hash, use the commands as shown. The flag only disables
+SourceLink debug metadata for that build; it does not affect the app or
+its `.env` settings. You can omit it if your build works without it.
 
 ## Identify the connected device
 
 From the project root, run:
 
 ```powershell
-dotnet run --project .\src\HomeApp.csproj
+dotnet run --project .\src\HomeApp.csproj -p:EnableSourceLink=false
 ```
 
 Look for `Device:` (manufacturer and model) and `Firmware:` in the output.
@@ -41,7 +66,7 @@ stream and snapshot addresses, and imaging and encoder settings.
 ## Open the dashboard
 
 ```powershell
-dotnet run --project .\src\HomeApp.csproj -- --dashboard
+dotnet run --project .\src\HomeApp.csproj -p:EnableSourceLink=false -- --dashboard
 ```
 
 Open <http://localhost:5180> on the same computer. The **Camera** panel
@@ -104,13 +129,14 @@ docker run --rm --env-file .env homeapp --report
 
 Create a private Blob container and generate a container-scoped SAS with
 **Create** and **Write** permissions. HomeApp does not need List, Read, or
-Delete permissions. In the protected `.env` file passed to Docker, set
+Delete permissions. In your protected `.env` file, set
 `HOMEAPP_BLOB_SAS_URL` to the full **Blob SAS URL**, including the `?` and
 query string. Do not put the SAS in Git or share it in logs. Users with
 Docker access can inspect container environment variables.
 
-Run Docker with `--env-file .env` and the persistent `/data` volume shown
-above. HomeApp sends finalized MP4s directly to the container over HTTPS
+Start the dashboard to enable uploads. If you use Docker, include
+`--env-file .env` and the persistent `/data` volume shown above.
+HomeApp sends finalized MP4s directly to Azure Blob Storage over HTTPS
 (outbound TCP 443). No interactive sign-in, SMB mount, or separate uploader
 is needed. Browser snapshots are not uploaded.
 
@@ -118,8 +144,8 @@ HomeApp deletes a local MP4 only after Azure confirms the upload. If
 uploads fail, HomeApp leaves finalized files on the volume, including files
 older than seven days, and retries about every 30 seconds. Keeping the same
 volume lets it retry after a container restart. Watch available disk space
-during outages. Replace an expired SAS in `.env`, then recreate the
-container with the same volume to resume uploads.
+during outages. Replace an expired SAS in `.env`, then restart the dashboard
+or recreate the Docker container with the same volume to resume uploads.
 
 If you omit `HOMEAPP_BLOB_SAS_URL`, HomeApp keeps the original seven-day
 local retention policy. That policy also applies to any backlog left on
@@ -134,7 +160,7 @@ implementations. The recording upload tests do not need Azure credentials
 or a network connection.
 
 ```powershell
-dotnet test .\tests\HomeApp.Tests.csproj
+dotnet test .\tests\HomeApp.Tests.csproj -p:EnableSourceLink=false
 ```
 
 GitHub Actions runs the unit tests on every branch push. Release Promotion
