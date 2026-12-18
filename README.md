@@ -55,6 +55,27 @@ as an invalid commit hash, use the commands as shown. The flag only disables
 SourceLink debug metadata for that build; it does not affect the app or
 its `.env` settings. You can omit it if your build works without it.
 
+## Load settings from Azure Blob Storage
+
+Instead of listing application settings in `.env`, you can put them in a
+private Azure blob as a `.env` file. Use the same `KEY=value` syntax:
+
+```dotenv
+DEVICE_IP=192.0.2.10
+VERIFICATION_CODE=replace-with-your-code
+```
+
+Generate a read-only SAS URL for that blob and set `CONFIG_FILE` in `.env`
+to the full HTTPS URL, including its query string. Run HomeApp locally with
+`dotnet run` as usual, or pass `--env-file .env` to Docker. Do not commit the
+URL or the configuration file.
+
+For each setting, the process environment takes precedence over `.env`, and
+`.env` takes precedence over the blob. Docker image defaults, including the
+dashboard bind setting and recordings path, are process environment values.
+HomeApp fetches the file once at startup and stops if the download or `.env`
+validation fails. The file can be up to 64 KiB.
+
 ## Identify the connected device
 
 From the project root, run:
@@ -90,7 +111,7 @@ container mode:
 docker build -t homeapp .
 ```
 
-Pass `DEVICE_IP` and `VERIFICATION_CODE` when creating the container, not
+Pass `DEVICE_IP` and `VERIFICATION_CODE` (or `CONFIG_FILE`) when creating the container, not
 when building the image. `--env-file .env` passes the values as environment
 variables without copying the file into the image. For Docker, use unquoted
 `KEY=value` entries. You can also use `--env DEVICE_IP --env VERIFICATION_CODE`
