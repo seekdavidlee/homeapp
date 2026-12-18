@@ -5,29 +5,45 @@ namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
+    /// <summary>Loads HomeApp settings from the process environment and local .env file.</summary>
+    /// <param name="simulatorEndpoint">The optional loopback endpoint to use instead of the doorbell.</param>
+    /// <param name="dashboard">Whether to validate dashboard settings.</param>
     public Configuration(Uri? simulatorEndpoint, bool dashboard)
+        : this(simulatorEndpoint, dashboard, FindEnvFile(), Environment.GetEnvironmentVariable)
     {
-        var password = Environment.GetEnvironmentVariable("HOMEAPP_DOORBELL_PASSWORD");
-        DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint();
-        if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
+    }
+
+    internal Configuration(Uri? simulatorEndpoint, bool dashboard, string envPath, Func<string, string?> readEnvironment)
+    {
+        string[]? envLines = null;
+
+        string? ReadSetting(string key, bool requireNonBlank = false)
         {
-            password = Environment.GetEnvironmentVariable("VERIFICATION_CODE");
-            if (string.IsNullOrWhiteSpace(password))
-                password = ReadEnvValue("VERIFICATION_CODE");
+            var value = readEnvironment(key);
+            if (value is not null && (!requireNonBlank || !string.IsNullOrWhiteSpace(value)))
+                return value;
+
+            envLines ??= File.Exists(envPath) ? File.ReadAllLines(envPath) : [];
+            return ReadEnvValue(envLines, key, requireNonBlank);
         }
+
+        var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
+        DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint(ReadSetting("DEVICE_IP", requireNonBlank: true));
+        if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
+            password = ReadSetting("VERIFICATION_CODE", requireNonBlank: true);
         DoorbellPassword = password;
 
-        DashboardHost = Environment.GetEnvironmentVariable("HOMEAPP_DASHBOARD_HOST")?.Trim();
+        DashboardHost = ReadSetting("HOMEAPP_DASHBOARD_HOST")?.Trim();
         if (dashboard && !string.IsNullOrEmpty(DashboardHost) &&
             Uri.CheckHostName(DashboardHost) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
             throw new InvalidDataException("Set HOMEAPP_DASHBOARD_HOST to a single hostname or IPv4 address without a scheme, port, or path.");
 
-        DashboardBindAll = string.Equals(Environment.GetEnvironmentVariable("HOMEAPP_DASHBOARD_BIND_ALL"),
+        DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
         RecordingsRoot = DoorbellEndpoint.IsLoopback ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
-            Environment.GetEnvironmentVariable("HOMEAPP_RECORDINGS_ROOT") ??
+            ReadSetting("HOMEAPP_RECORDINGS_ROOT") ??
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
-        BlobSasUri = dashboard ? ReadBlobSasUri() : null;
+        BlobSasUri = dashboard ? ReadBlobSasUri(ReadSetting("HOMEAPP_BLOB_SAS_URL")) : null;
     }
 
     public Uri DoorbellEndpoint { get; }
@@ -37,9 +53,8 @@ internal sealed class Configuration : IConfiguration
     public string RecordingsRoot { get; }
     public Uri? BlobSasUri { get; }
 
-    private static Uri? ReadBlobSasUri()
+    private static Uri? ReadBlobSasUri(string? value)
     {
-        var value = Environment.GetEnvironmentVariable("HOMEAPP_BLOB_SAS_URL");
         if (string.IsNullOrWhiteSpace(value)) return null;
 
         if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
@@ -55,18 +70,15 @@ internal sealed class Configuration : IConfiguration
         throw new InvalidDataException("Set HOMEAPP_BLOB_SAS_URL to a full HTTPS Blob container SAS URL, or unset it for local-only recording.");
     }
 
-    private static Uri ReadDoorbellEndpoint()
+    private static Uri ReadDoorbellEndpoint(string? deviceIp)
     {
-        var deviceIp = Environment.GetEnvironmentVariable("DEVICE_IP");
-        if (string.IsNullOrWhiteSpace(deviceIp))
-            deviceIp = ReadEnvValue("DEVICE_IP");
         if (!IPAddress.TryParse(deviceIp, out var address))
             throw new InvalidDataException("Set DEVICE_IP to a valid IP address in the environment or .env.");
 
         return new UriBuilder(Uri.UriSchemeHttp, address.ToString()) { Path = "/onvif/device_service" }.Uri;
     }
 
-    private static string? ReadEnvValue(string key)
+    private static string FindEnvFile()
     {
         var directory = new DirectoryInfo(Environment.CurrentDirectory);
         var path = Path.Combine(directory.FullName, ".env");
@@ -74,9 +86,12 @@ internal sealed class Configuration : IConfiguration
             File.Exists(Path.Combine(directory.FullName, "HomeApp.csproj")))
             path = Path.Combine(directory.Parent.FullName, ".env");
 
-        if (!File.Exists(path)) return null;
+        return path;
+    }
 
-        foreach (var line in File.ReadLines(path))
+    private static string? ReadEnvValue(string[] lines, string key, bool requireNonBlank)
+    {
+        foreach (var line in lines)
         {
             var separator = line.IndexOf('=');
             if (separator < 0 || line[..separator].Trim() != key) continue;
@@ -88,9 +103,11 @@ internal sealed class Configuration : IConfiguration
                     throw new InvalidDataException($"Unmatched quote in {key} in .env.");
                 value = value[1..^1];
             }
-            if (string.IsNullOrWhiteSpace(value))
+            if (!string.IsNullOrWhiteSpace(value))
+                return value;
+            if (requireNonBlank)
                 throw new InvalidDataException($"{key} is empty in .env.");
-            return value;
+            return null;
         }
         return null;
     }
