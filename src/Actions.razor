@@ -1,0 +1,109 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+
+<main class="integrations" data-enhance-nav="false">
+    <nav aria-label="Actions navigation">
+        <a href="/">&#8592; Dashboard</a>
+        <a href="/integrations">Device integrations</a>
+        <a href="/database">Database</a>
+        <a href="/actions" aria-current="page">Actions</a>
+    </nav>
+    <div>
+        <header>
+            <div><small>HOMEAPP / ACTIONS</small><h1>Actions</h1></div>
+            @if (!editing) { <button @onclick="Add">Add Save to Blob action</button> }
+        </header>
+        <p>Configure a destination here, then choose which event triggers it on a saved ONVIF device in
+            <a href="/integrations">Device integrations</a>.</p>
+        @if (error != null) { <p class="warning" role="alert">@error</p> }
+        @if (notice != null) { <p role="status">@notice</p> }
+        @if (editing)
+        {
+            <section class="panel">
+                <h2>@(selected == null ? "Add Save to Blob" : "Edit Save to Blob")</h2>
+                <form @onsubmit="Save" @onsubmit:preventDefault>
+                    <label>Action name<input required maxlength="100" @bind="name" placeholder="Front door archive" /></label>
+                    <label>Container SAS URL
+                        <input type="password" autocomplete="new-password" @bind="sas" required="@(selected == null)"
+                               placeholder="@(selected == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
+                    </label>
+                    <p>Use a private Azure Blob container and a SAS with Create and Write permissions.</p>
+                    <label>Blob prefix (optional)
+                        <input @bind="prefix" maxlength="512" placeholder="cameras/front-door" />
+                    </label>
+                    @if (selected != null)
+                    {
+                        <p>Pending clips use the saved destination when retried.</p>
+                    }
+                    <div><button type="submit">Save action</button> <button type="button" @onclick="Cancel">Cancel</button></div>
+                </form>
+            </section>
+        }
+        @if (actions.Count == 0 && !editing) { <p>No actions configured yet.</p> }
+        @foreach (var action in actions)
+        {
+            <section class="panel" @key="action.Id">
+                <header>
+                    <div><small>SAVE TO BLOB</small><h2>@action.Name</h2></div>
+                    <button @onclick="() => Edit(action)">Edit action</button>
+                </header>
+                <p>Blob prefix: @(action.Prefix.Length == 0 ? "Container root" : action.Prefix)</p>
+            </section>
+        }
+    </div>
+</main>
+
+@code {
+    private List<RecordingAction> actions = [];
+    private Guid? selected;
+    private bool editing;
+    private string name = "", sas = "", prefix = "";
+    private string? error, notice;
+
+    protected override void OnInitialized() => Load();
+
+    private void Load()
+    {
+        try { actions = Store.RecordingActions(); }
+        catch (SqliteException) { error = "Could not load recording actions. Check database storage."; }
+    }
+
+    private void Add()
+    {
+        Cancel();
+        editing = true;
+    }
+
+    private void Edit(RecordingAction action)
+    {
+        Cancel();
+        selected = action.Id;
+        name = action.Name;
+        prefix = action.Prefix.TrimEnd('/');
+        editing = true;
+    }
+
+    private void Cancel()
+    {
+        selected = null;
+        editing = false;
+        name = sas = prefix = "";
+        error = notice = null;
+    }
+
+    private void Save()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveRecordingAction(selected, name, sas, prefix);
+            Cancel();
+            notice = "Recording action saved.";
+            Load();
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (System.Security.Cryptography.CryptographicException) { error = "Could not protect the SAS. Check the key directory."; }
+        catch (SqliteException) { error = "Could not save this action. Check database storage."; }
+    }
+}

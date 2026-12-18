@@ -17,10 +17,16 @@ HomeApp doesn't import its credentials or browser-local history.
   descending log ID supports per-device history. Each insert and its pruning
   run in one transaction. Limits are 40 connection entries, 8 motion entries
   and 100 ONVIF notifications per device. Receipt times use Unix milliseconds.
+* `RecordingActions` stores Save to Blob destinations.
+  `DeviceRecordingActions` links reusable actions to saved devices and stores
+  their triggers. A null topic preserves an existing motion-detection trigger.
+  `DeviceEventTopics` stores the distinct topics reported by each device,
+  independently of the recent diagnostics. The recording queue is on disk,
+  outside the database.
 * `SchemaMigrations` contains one text primary key, `Version`, per applied
   migration. History records order, not script hashes.
 
-ASP.NET Core Data Protection protects password values using the `keys`
+ASP.NET Core Data Protection protects passwords and recording SAS URLs using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,
 usernames, endpoints and diagnostics are readable. Never put secrets in
 stream URLs. Restrict the directory and its backups to the service account:
@@ -78,5 +84,9 @@ For a manual downgrade on a copy, enable foreign keys, begin an immediate
 transaction and run only the latest applied `rollback.sql`. Verify that
 history lost exactly that version and `PRAGMA foreign_key_check` returns
 no rows before committing. Repeat one version at a time if needed. The
-initial rollback drops all devices and logs. Starting a newer build again
-reapplies its pending migrations, not the lost data.
+device-trigger rollback drops the observed-topic catalog and refuses to run if
+an action has different triggers on different devices. Restore a pre-upgrade
+backup rather than trying to force that downgrade. Rolling back the recording
+actions migration drops actions and their assignments. The initial rollback
+drops all devices and logs. Starting a newer build again reapplies its pending
+migrations, not the lost data.

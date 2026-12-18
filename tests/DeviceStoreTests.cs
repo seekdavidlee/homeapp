@@ -43,7 +43,9 @@ public sealed class DeviceStoreTests
 
     /// <summary>Exercises protected upload, list and live recovery through the Azure SDK.</summary>
     [TestMethod]
-    public async Task GivenDatabaseBackup_WhenRestored_ReplacesLiveDataAndRejectsTampering()
+    [DataRow("", "")]
+    [DataRow("/homeapp/primary/", "homeapp/primary/")]
+    public async Task GivenDatabaseBackup_WhenRestored_ReplacesLiveDataAndRejectsTampering(string prefix, string folder)
     {
         var store = Open();
         var id = store.Save(null, "Door", "ONVIF", "192.168.1.20", "admin", "code");
@@ -58,7 +60,7 @@ public sealed class DeviceStoreTests
             await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
                 setup.SaveAsync("http://example.blob.core.windows.net/backups?sig=fake", null));
             await setup.SaveAsync("https://example.blob.core.windows.net/backups?sig=fake", null);
-            await setup.SaveAsync("", new TimeOnly(0, 15));
+            await setup.SaveAsync("", new TimeOnly(0, 15), prefix: prefix);
         }
         Assert.IsFalse(File.ReadAllText(Path.Combine(root.FullName, "database-backup.json")).Contains("sig=fake"));
         using var backups = CreateService();
@@ -67,7 +69,12 @@ public sealed class DeviceStoreTests
         await backups.StopAsync(default);
         await backups.BackupAsync(new DateTimeOffset(2026, 3, 1, 0, 15, 0, TimeSpan.FromHours(5)), default);
         var item = (await backups.ListAsync(default)).Single();
-        StringAssert.StartsWith(item.Name, "2026/03/01/devices-001500-");
+        StringAssert.StartsWith(item.Name, folder + "2026/03/01/devices-001500-");
+        Assert.AreEqual(folder, handler.ListPrefixes.Single());
+        await backups.SaveAsync("", new TimeOnly(0, 15), prefix: "different");
+        Assert.AreEqual(0, (await backups.ListAsync(default)).Count);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => backups.RestoreAsync(item, default));
+        await backups.SaveAsync("", new TimeOnly(0, 15), prefix: prefix);
         store.Clear(id, "Motion");
         store.Save(null, "Side", "RTSP", "rtsp://192.168.1.21/live", "", "");
         var refreshes = 0;
@@ -85,14 +92,16 @@ public sealed class DeviceStoreTests
 
     /// <summary>Verifies the retention cutoff and conditional deletion through the Azure SDK.</summary>
     [TestMethod]
-    public async Task GivenDefaultRetention_WhenBackupExpires_DeletesOnlyTheMatchingBlob()
+    [DataRow("")]
+    [DataRow("homeapp/primary/")]
+    public async Task GivenDefaultRetention_WhenBackupExpires_DeletesOnlyTheMatchingBlob(string folder)
     {
         using var handler = new BlobHandler();
         using var transport = new HttpClientTransport(handler);
         using var backups = new DatabaseBackups(Open(), root.FullName,
             DataProtectionProvider.Create(root).CreateProtector("TestBackups"), NullLogger<DatabaseBackups>.Instance,
             new BlobClientOptions { Transport = transport });
-        await backups.SaveAsync("https://example.blob.core.windows.net/backups?sig=fake", null);
+        await backups.SaveAsync("https://example.blob.core.windows.net/backups?sig=fake", null, prefix: folder);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => backups.SaveAsync("", null, 91));
         var uploaded = new DateTimeOffset(2026, 3, 1, 0, 15, 0, TimeSpan.Zero);
         await backups.BackupAsync(uploaded, default);
@@ -101,6 +110,9 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(0, handler.Deletes);
         await backups.PruneAsync(uploaded.AddDays(60).AddSeconds(1), default);
         Assert.AreEqual(1, handler.Deletes);
+        CollectionAssert.AreEqual(new[] { folder, folder + "2026/", folder + "2026/03/" },
+            handler.HierarchyPrefixes.Distinct().ToArray());
+        Assert.IsTrue(handler.ListPrefixes.All(prefix => prefix == folder + "2026/03/01/devices-"));
     }
 
     private sealed class BlobHandler : HttpMessageHandler
@@ -108,6 +120,8 @@ public sealed class DeviceStoreTests
         private string name = "";
         internal byte[] Content { get; private set; } = [];
         internal int Deletes { get; private set; }
+        internal List<string> ListPrefixes { get; } = [];
+        internal List<string> HierarchyPrefixes { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -123,7 +137,8 @@ public sealed class DeviceStoreTests
             if (query.ContainsKey("delimiter"))
             {
                 var prefix = query["prefix"].ToString();
-                var end = name.IndexOf('/', prefix.Length);
+                HierarchyPrefixes.Add(prefix);
+                var end = name.StartsWith(prefix, StringComparison.Ordinal) ? name.IndexOf('/', prefix.Length) : -1;
                 var entry = end < 0 ? "" : $"<BlobPrefix><Name>{name[..(end + 1)]}</Name></BlobPrefix>";
                 return new(HttpStatusCode.OK)
                 {
@@ -131,15 +146,20 @@ public sealed class DeviceStoreTests
                 };
             }
             if (query.TryGetValue("comp", out var operation) && operation == "list")
+            {
+                var prefix = query["prefix"].ToString();
+                ListPrefixes.Add(prefix);
+                var entry = name.StartsWith(prefix, StringComparison.Ordinal) ? $"""
+                    <Blob><Name>{name}</Name><Properties>
+                    <Last-Modified>Sun, 01 Mar 2026 00:15:00 GMT</Last-Modified>
+                    <Etag>"abc"</Etag><Content-Length>{Content.Length}</Content-Length>
+                    <BlobType>BlockBlob</BlobType></Properties></Blob>
+                    """ : "";
                 return new(HttpStatusCode.OK)
                 {
-                    Content = new StringContent($"""
-                        <EnumerationResults><Blobs><Blob><Name>{name}</Name><Properties>
-                        <Last-Modified>Sun, 01 Mar 2026 00:15:00 GMT</Last-Modified>
-                        <Etag>"abc"</Etag><Content-Length>{Content.Length}</Content-Length>
-                        <BlobType>BlockBlob</BlobType></Properties></Blob></Blobs><NextMarker/></EnumerationResults>
-                        """)
+                    Content = new StringContent($"<EnumerationResults><Blobs>{entry}</Blobs><NextMarker/></EnumerationResults>")
                 };
+            }
             Assert.AreEqual("/backups/" + name, uri.AbsolutePath);
             Assert.AreEqual("\"abc\"", request.Headers.IfMatch.Single().Tag);
             if (request.Method == HttpMethod.Delete)
@@ -151,6 +171,139 @@ public sealed class DeviceStoreTests
         }
     }
 
+    [TestMethod]
+    public void GivenSharedAction_WhenAssigned_UsesEachDevicesObservedTopicAfterReopen()
+    {
+        const string sas = "https://example.blob.core.windows.net/clips?sr=c&sig=fake";
+        var store = Open();
+        var front = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        var back = store.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
+        var rtsp = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.22/live", "", "");
+        const string alarm = "Camera/Alarm", motion = "Camera/Motion";
+        store.Append(front, new("Event", DateTimeOffset.Now, $"{alarm} Changed", Topic: alarm));
+        store.Append(back, new("Event", DateTimeOffset.Now, $"{motion} Changed", Topic: motion));
+        store.SaveRecordingAction(null, "Archive", sas, "");
+        var id = store.RecordingActions().Single().Id;
+        store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [id] = alarm });
+        store.AssignRecordingActions(back, new Dictionary<Guid, string?> { [id] = motion });
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(rtsp, new Dictionary<Guid, string?> { [id] = alarm }));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [id] = motion }));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [Guid.NewGuid()] = alarm }));
+        store.SaveRecordingAction(id, "Archive", "", "/front/archive/");
+
+        var reopened = Open();
+        Assert.AreEqual(new RecordingActionBinding(id, alarm), reopened.RecordingActionBindings(front).Single());
+        Assert.AreEqual(new RecordingActionBinding(id, motion), reopened.RecordingActionBindings(back).Single());
+        var action = reopened.RecordingActions().Single();
+        Assert.AreEqual("front/archive/", action.Prefix);
+        Assert.AreEqual(sas, reopened.ActionSas(action).AbsoluteUri);
+        Assert.IsFalse(action.ProtectedSas.Contains("sig=fake"));
+        reopened.AssignRecordingActions(front, new Dictionary<Guid, string?>());
+        Assert.AreEqual(0, reopened.RecordingActionBindings(front).Count);
+        Assert.AreEqual(motion, reopened.RecordingActionBindings(back).Single().Topic);
+    }
+
+    [TestMethod]
+    public void GivenNotifications_WhenHistoryIsCleared_OnlyDistinctValidTopicsRemainForTheDevice()
+    {
+        var store = Open();
+        var front = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        var back = store.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
+        var result = XElement.Parse("""
+            <Response xmlns:tt="http://www.onvif.org/ver10/schema">
+              <NotificationMessage><Topic>tns1:Camera/Alarm</Topic><tt:Message PropertyOperation="Initialized"/></NotificationMessage>
+              <NotificationMessage><Topic>tns1:Camera/Alarm</Topic><tt:Message PropertyOperation="Changed"/></NotificationMessage>
+              <NotificationMessage><Topic>tns1:Camera/Motion</Topic></NotificationMessage>
+              <NotificationMessage><Topic>http://private-value</Topic></NotificationMessage>
+              <NotificationMessage/>
+            </Response>
+            """);
+        foreach (var log in DeviceMonitoring.Notifications(result)) store.Append(front, log);
+        store.Clear(front, "Event");
+
+        var reopened = Open();
+        Assert.AreEqual(0, reopened.Logs(front).Count(entry => entry.Kind == "Event"));
+        CollectionAssert.AreEqual(new[] { "tns1:Camera/Alarm", "tns1:Camera/Motion" }, reopened.ObservedEventTopics(front));
+        Assert.AreEqual(0, reopened.ObservedEventTopics(back).Count);
+    }
+
+    [TestMethod]
+    public void GivenOldActions_WhenUpgradedAndRolledBack_PreservesAssignedTriggers()
+    {
+        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        var upgrade = Path.Combine(migrations, "20261218205222");
+        var previous = root.CreateSubdirectory("previous");
+        foreach (var path in Directory.GetDirectories(migrations).Where(path => StringComparer.Ordinal.Compare(path, upgrade) < 0))
+        {
+            var destination = previous.CreateSubdirectory(Path.GetFileName(path));
+            foreach (var script in Directory.GetFiles(path))
+                File.Copy(script, Path.Combine(destination.FullName, Path.GetFileName(script)));
+        }
+
+        using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, previous.FullName);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES (1, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Topic)
+            VALUES ('00000000000000000000000000000001', 'Exact', 'protected', '', 'Camera/Alarm'),
+                   ('00000000000000000000000000000002', 'Motion', 'protected', '', NULL);
+            INSERT INTO DeviceRecordingActions (DeviceId, ActionId) SELECT 1, Id FROM RecordingActions;
+            INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
+            VALUES (1, 'Event', 0, 'Camera/Motion Initialized', ''),
+                   (1, 'Event', 0, 'Camera/Motion Changed', ''),
+                   (1, 'Event', 0, '[redacted] Changed', ''), (1, 'Event', 0, 'No topic', '');
+            """;
+        command.ExecuteNonQuery();
+
+        var upgraded = Open();
+        var bindings = upgraded.RecordingActionBindings(1).ToDictionary(binding => binding.ActionId, binding => binding.Topic);
+        CollectionAssert.AreEqual(new string?[] { "Camera/Alarm", null }, bindings.Values.ToArray());
+        CollectionAssert.AreEqual(new[] { "Camera/Motion" }, upgraded.ObservedEventTopics(1));
+        upgraded.AssignRecordingActions(1, bindings);
+
+        var back = upgraded.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
+        upgraded.Append(back, new("Event", DateTimeOffset.Now, "Camera/Motion Changed", Topic: "Camera/Motion"));
+        upgraded.AssignRecordingActions(back, new Dictionary<Guid, string?> { [bindings.Keys.First()] = "Camera/Motion" });
+        var rollback = File.ReadAllText(Path.Combine(upgrade, "rollback.sql"));
+        using (var incompatible = connection.BeginTransaction())
+        {
+            command.Transaction = incompatible;
+            command.CommandText = rollback;
+            Assert.ThrowsExactly<SqliteException>(() => command.ExecuteNonQuery());
+            incompatible.Rollback();
+        }
+        upgraded.AssignRecordingActions(back, new Dictionary<Guid, string?>());
+
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = rollback;
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT Topic FROM RecordingActions WHERE Name = 'Exact'";
+        Assert.AreEqual("Camera/Alarm", command.ExecuteScalar());
+        command.CommandText = "PRAGMA foreign_key_check";
+        Assert.IsNull(command.ExecuteScalar());
+        transaction.Commit();
+        SchemaInitializer.Initialize(connection, migrations);
+        Assert.AreEqual(2, upgraded.RecordingActionBindings(1).Count);
+    }
+
+    [TestMethod]
+    [DataRow("Camera/Alarm", "Changed", true)]
+    [DataRow("Camera/Alarm", "Initialized", false)]
+    [DataRow("Camera/Alarm", "Deleted", false)]
+    [DataRow("Camera/Alarm/Other", "Changed", false)]
+    public void GivenExactTopic_WhenNotificationArrives_MatchesOnlyLiveEvents(string topic, string operation, bool triggers)
+    {
+        var message = new XElement("NotificationMessage", new XElement("Topic", topic),
+            new XElement(OnvifClient.Schema + "Message", new XAttribute("PropertyOperation", operation)));
+        Assert.AreEqual(triggers, DoorbellMonitor.MatchesTopic(message, "Camera/Alarm"));
+    }
     /// <summary>Verifies edits, credential retention and stale edit rejection.</summary>
     [TestMethod]
     public void GivenSavedCamera_WhenReopenedAndRenamed_PreservesIdentityAndCredentials()

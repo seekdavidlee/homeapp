@@ -37,6 +37,10 @@
                         <input type="password" autocomplete="new-password" @bind="url" required="@(Backups.Settings == null)"
                                placeholder="@(Backups.Settings == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
                     </label>
+                    <label>Blob prefix (optional)
+                        <input maxlength="512" @bind="prefix" placeholder="homeapp/backups" />
+                    </label>
+                    <p>Backup, restore, and retention use this folder only. Leave it blank for the container root.</p>
                     <label>Backup frequency
                         <select @bind="frequency">
                             <option value="hourly">Hourly, on the hour</option>
@@ -99,6 +103,7 @@
     [Parameter] public bool RestoreView { get; set; }
     private readonly CancellationTokenSource lifetime = new();
     private string url = "";
+    private string prefix = "";
     private string frequency = "hourly";
     private bool busy;
     private TimeOnly time = new(2, 0);
@@ -110,6 +115,7 @@
     protected override async Task OnInitializedAsync()
     {
         retentionDays = Backups.Settings?.RetentionDays;
+        prefix = Backups.Settings?.Prefix?.TrimEnd('/') ?? "";
         if (Backups.Settings?.DailyAt is { } start)
         {
             frequency = "daily";
@@ -120,8 +126,9 @@
 
     private Task Save() => Run(async () =>
     {
-        await Backups.SaveAsync(url, frequency == "daily" ? time : null, retentionDays);
+        await Backups.SaveAsync(url, frequency == "daily" ? time : null, retentionDays, prefix);
         url = "";
+        prefix = Backups.Settings?.Prefix?.TrimEnd('/') ?? "";
     });
 
     private Task BackupNow() => Run(() => Backups.BackupAsync(DateTimeOffset.Now, lifetime.Token));

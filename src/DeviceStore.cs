@@ -7,9 +7,9 @@ namespace HomeApp;
 internal sealed record Device(long Id, string Name, string Protocol, Uri Endpoint, string Username,
     string ProtectedPassword, long Revision);
 
-internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "");
+internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "", string? Topic = null);
 
-internal sealed class DeviceStore(string file, IDataProtector protector)
+internal sealed partial class DeviceStore(string file, IDataProtector protector)
 {
     private readonly string connectionString = new SqliteConnectionStringBuilder
     {
@@ -61,6 +61,9 @@ internal sealed class DeviceStore(string file, IDataProtector protector)
         check.CommandText = "SELECT ProtectedPassword FROM Devices";
         using (var reader = check.ExecuteReader())
             while (reader.Read()) protector.Unprotect(reader.GetString(0));
+        check.CommandText = "SELECT ProtectedSas FROM RecordingActions";
+        using (var reader = check.ExecuteReader())
+            while (reader.Read()) actionCredentials.Unprotect(reader.GetString(0));
 
         // SQLite commits the destination in one transaction, without replacing open files.
         using var destination = Open();
@@ -157,6 +160,9 @@ internal sealed class DeviceStore(string file, IDataProtector protector)
         command.CommandText = """
             INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
             VALUES ($id, $kind, $time, $label, $details);
+            INSERT INTO DeviceEventTopics (DeviceId, Topic)
+            SELECT $id, $topic WHERE $kind = 'Event' AND $topic IS NOT NULL
+            ON CONFLICT (DeviceId, Topic) DO NOTHING;
             DELETE FROM DeviceLogs WHERE DeviceId=$id AND Kind=$kind AND Id < (
                 SELECT Id FROM DeviceLogs WHERE DeviceId=$id AND Kind=$kind ORDER BY Id DESC LIMIT 1 OFFSET $offset
             );
@@ -166,6 +172,7 @@ internal sealed class DeviceStore(string file, IDataProtector protector)
         command.Parameters.AddWithValue("$time", entry.Received.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("$label", entry.Label);
         command.Parameters.AddWithValue("$details", entry.Details);
+        command.Parameters.AddWithValue("$topic", (object?)entry.Topic ?? DBNull.Value);
         command.Parameters.AddWithValue("$offset", entry.Kind switch { "Connection" => 39, "Motion" => 7, _ => 99 });
         command.ExecuteNonQuery();
         transaction.Commit();

@@ -3,6 +3,7 @@
 @page "/integrations/{DeviceId:long}"
 @page "/database"
 @page "/database/restore"
+@page "/actions"
 @using Microsoft.AspNetCore.Components.Web
 @inject HomeApp.IConfiguration Configuration
 <!DOCTYPE html>
@@ -12,12 +13,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
         Configuration.DoorbellEndpoint != null ? "Front door | HomeApp" : "HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>
-    @if (DatabasePage)
+    @if (ActionsPage)
+    {
+        <Actions @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (DatabasePage)
     {
         <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
                   @rendermode="new InteractiveServerRenderMode(prerender: false)" />
@@ -39,6 +44,7 @@
     [CascadingParameter] private HttpContext Context { get; set; } = default!;
     private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
+    private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
     private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
         ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;
 }

@@ -4,9 +4,9 @@ using System.Net.Http.Headers;
 
 namespace HomeApp;
 
-internal sealed class AzureBlobRecordingClient(Uri containerSasUri) : IRecordingUploadClient, IDisposable
+internal sealed class AzureBlobRecordingClient(Uri containerSasUri, HttpClient? transport = null) : IRecordingUploadClient
 {
-    private readonly HttpClient client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
         ConnectTimeout = TimeSpan.FromSeconds(15),
@@ -17,7 +17,7 @@ internal sealed class AzureBlobRecordingClient(Uri containerSasUri) : IRecording
     {
         var destination = new UriBuilder(containerSasUri)
         {
-            Path = $"{containerSasUri.AbsolutePath.TrimEnd('/')}/{Uri.EscapeDataString(name)}"
+            Path = $"{containerSasUri.AbsolutePath.TrimEnd('/')}/{string.Join('/', name.Split('/').Select(Uri.EscapeDataString))}"
         }.Uri;
         using var request = new HttpRequestMessage(HttpMethod.Put, destination) { Content = new StreamContent(content) };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
@@ -27,7 +27,7 @@ internal sealed class AzureBlobRecordingClient(Uri containerSasUri) : IRecording
 
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            using var response = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
             if (response.StatusCode != HttpStatusCode.Created)
                 throw new RecordingUploadException($"Azure Blob returned HTTP {(int)response.StatusCode}.");
         }
@@ -41,5 +41,4 @@ internal sealed class AzureBlobRecordingClient(Uri containerSasUri) : IRecording
         }
     }
 
-    public void Dispose() => client.Dispose();
 }

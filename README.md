@@ -133,6 +133,31 @@ access to both and back them up together. Anyone with dashboard access can
 change devices. HTTP does not protect passwords in transit. Keep the dashboard
 on localhost or a trusted network. See the [SQLite migration design](docs/database-migrations.md).
 
+## Save ONVIF event recordings to Azure Blob Storage
+
+1. Open [Actions](http://localhost:5180/actions) and select **Add Save to Blob action**.
+   Enter a name, a private Azure Blob container SAS URL with **Create** and
+   **Write** permissions, and an optional folder prefix such as `cameras/front-door`.
+2. Open the saved ONVIF device under **Device integrations**. Under **Recording
+   actions**, choose an event type reported by that device for each action you
+   want to run, then select **Save event triggers**. If the list is empty, make
+   the device generate an event first. Each case-sensitive ONVIF topic is listed
+   once, even if its notifications have different operations. Initialization
+   and deletion notifications don't trigger recordings.
+3. Use **Do not run** to remove a trigger. The same action can use a different
+   trigger on each device, and a device's selected actions share one H.264
+   recording stream. Clearing diagnostics doesn't remove known event types.
+   Existing assignments keep their triggers until you change them.
+
+HomeApp records video-only MP4s and ends a clip after 30 seconds without a
+matching event. Finalized clips are staged under `HOMEAPP_DATA_ROOT/action-recordings`
+until Azure confirms the upload. Failed uploads are retried, even after restart
+or after the action is unassigned. Watch disk space during outages. To rotate
+a SAS, edit its action. Pending clips use the saved destination on retry.
+SAS URLs are protected using the HomeApp keys. Use localhost or a secure
+connection when entering them. This is separate from the legacy front-door
+recording and `HOMEAPP_BLOB_SAS_URL` setting.
+
 ## Back up and restore the database
 
 Open [Database](http://localhost:5180/database) on the trusted dashboard.
@@ -141,13 +166,17 @@ the database. Use a secure connection or localhost when entering secrets.
 Paste a separate HTTPS Azure Blob container SAS URL with read, write, list and
 delete permissions. Use a private container dedicated to this HomeApp instance.
 HomeApp protects the SAS under `HOMEAPP_DATA_ROOT`. Leave the
-field blank to keep it when changing the schedule.
+field blank to keep it when changing the schedule. Optionally enter a **Blob
+prefix** such as `homeapp/backups`. Upload, restore listing, and retention use
+that folder only. Leave it blank for the container root. Changing the prefix
+doesn't move existing backups; switch back to the previous prefix to see them.
 
 Choose hourly on the hour or daily at a server-local time. Check the displayed
 zone, especially in Docker. The dashboard's .NET background service runs only
 while the dashboard is running. Missed times aren't replayed. Use **Back up now**
 to test the saved destination. Backups use `yyyy/MM/dd/devices-HHmmss-<id>.db.protected`
-and contain SQLite devices and logs, not recordings, settings or keys.
+under the selected prefix and contain SQLite devices, logs, recording actions
+and their device assignments, not MP4 recordings, backup settings or keys.
 Protected snapshots are limited to 64 MiB. **Keep backups for (days)** defaults to
 60 when blank and accepts 1–90 days. The background service checks hourly while
 HomeApp is running and deletes matching backup blobs only when their Azure last
@@ -156,7 +185,7 @@ include delete permission. This does not affect the live SQLite database.
 
 Keep a separate secure copy of the full `keys` directory. Without those keys,
 HomeApp can't decrypt backups. To recover on another installation, restore
-the keys before startup and configure the same container. In **Restore**,
+the keys before startup and configure the same container and prefix. In **Restore**,
 select the backup and confirm. HomeApp verifies it before replacing the live
 database and refreshing monitors. Back up current data first to keep a way back.
 

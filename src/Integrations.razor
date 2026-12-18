@@ -8,6 +8,7 @@
     <nav aria-label="Device navigation">
         <a href="/">&#8592; Dashboard</a>
         <a href="/database">Database</a>
+        <a href="/actions">Actions</a>
         <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
         <small>DEVICES</small>
         @foreach (var item in devices)
@@ -82,6 +83,53 @@
         {
             <small>@device.Protocol / @device.Endpoint.Host</small>
             <Dashboard DeviceId="device.Id" />
+            @if (device.Protocol == "ONVIF")
+            {
+                <section class="panel">
+                    <h2>Recording actions</h2>
+                    <p><a href="/actions">Manage Save to Blob actions</a></p>
+                    @if (actions.Count == 0) { <p>No recording actions to select.</p> }
+                    else
+                    {
+                        @if (eventTopics.Count == 0)
+                        {
+                            <p>No ONVIF event types observed yet. Generate an event on this device to make it available here.</p>
+                        }
+                        else
+                        {
+                            <p>Choose an event reported by this device for each action. Initialization and deletion notifications don't trigger recordings.</p>
+                        }
+                        <form @onsubmit="SaveActions" @onsubmit:preventDefault>
+                            @foreach (var action in actions)
+                            {
+                                var hasSavedTrigger = savedTriggers.TryGetValue(action.Id, out var savedTopic);
+                                <label @key="action.Id">
+                                    Event trigger for @action.Name
+                                    <select @bind:get="TriggerValue(action.Id)" @bind:set="value => SelectTrigger(action.Id, value)"
+                                            disabled="@(eventTopics.Count == 0 && !hasSavedTrigger)">
+                                        <option value="">Do not run</option>
+                                        @if (hasSavedTrigger && savedTopic == null)
+                                        {
+                                            <option value="motion">Motion detection (existing trigger)</option>
+                                        }
+                                        else if (savedTopic != null && !eventTopics.Contains(savedTopic))
+                                        {
+                                            <option value="topic:@savedTopic">@savedTopic (existing trigger)</option>
+                                        }
+                                        @foreach (var topic in eventTopics)
+                                        {
+                                            <option @key="topic" value="topic:@topic">@topic</option>
+                                        }
+                                    </select>
+                                </label>
+                            }
+                            <div><button type="submit" disabled="@(eventTopics.Count == 0 && savedTriggers.Count == 0)">Save event triggers</button></div>
+                        </form>
+                    }
+                    @if (actionNotice != null) { <p role="status">@actionNotice</p> }
+                    @if (actionError != null) { <p role="alert" class="warning">@actionError</p> }
+                </section>
+            }
             @foreach (var (kind, title) in logGroups)
             {
                 if (device.Protocol == "RTSP" && kind != "Connection") continue;
@@ -118,10 +166,14 @@
         [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
     private List<Device> devices = [];
     private List<DeviceLog> logs = [];
+    private List<RecordingAction> actions = [];
+    private List<string> eventTopics = [];
+    private Dictionary<Guid, string?> savedTriggers = [], selectedTriggers = [];
     private Device? device;
     private bool editing;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
     private string? error;
+    private string? actionError, actionNotice;
 
     protected override void OnInitialized()
     {
@@ -142,8 +194,51 @@
             }
             Store.LogsChanged += OnLogsChanged;
             logs = Store.Logs(id);
+            if (device.Protocol == "ONVIF")
+            {
+                savedTriggers = Store.RecordingActionBindings(id).ToDictionary(binding => binding.ActionId, binding => binding.Topic);
+                selectedTriggers = new(savedTriggers);
+                eventTopics = Store.ObservedEventTopics(id);
+                actions = Store.RecordingActions();
+            }
         }
         catch (SqliteException) { error = "Could not load device data. Check database storage."; }
+    }
+
+    private string TriggerValue(Guid id) =>
+        !selectedTriggers.TryGetValue(id, out var topic) ? "" : topic == null ? "motion" : $"topic:{topic}";
+
+    private void SelectTrigger(Guid id, string? value)
+    {
+        actionError = actionNotice = null;
+        switch (value)
+        {
+            case "":
+                selectedTriggers.Remove(id);
+                break;
+            case "motion":
+                selectedTriggers[id] = null;
+                break;
+            case string topic when topic.StartsWith("topic:", StringComparison.Ordinal):
+                selectedTriggers[id] = topic["topic:".Length..];
+                break;
+            default:
+                actionError = "Choose a listed ONVIF event.";
+                break;
+        }
+    }
+
+    private void SaveActions()
+    {
+        actionError = actionNotice = null;
+        try
+        {
+            Store.AssignRecordingActions(device!.Id, selectedTriggers);
+            savedTriggers = new(selectedTriggers);
+            actionNotice = "Recording action triggers saved.";
+        }
+        catch (InvalidDataException ex) { actionError = ex.Message; }
+        catch (SqliteException) { actionError = "Could not save action selection. Check database storage."; }
     }
 
     private void OnLogsChanged(long id)
@@ -152,7 +247,11 @@
         _ = InvokeAsync(() =>
         {
             if (editing) return;
-            try { logs = Store.Logs(id); }
+            try
+            {
+                logs = Store.Logs(id);
+                if (device?.Protocol == "ONVIF") eventTopics = Store.ObservedEventTopics(id);
+            }
             catch (SqliteException) { error = "Could not refresh device logs."; }
             StateHasChanged();
         });

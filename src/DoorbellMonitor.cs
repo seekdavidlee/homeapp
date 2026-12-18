@@ -8,6 +8,7 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
     private readonly PressDetector detector = new();
     public event Action<string?, XElement?>? Updated;
     public event Action<DateTimeOffset>? MotionDetected;
+    internal event Action<DateTimeOffset, XElement>? NotificationReceived;
     private long lastCheckTicks, lastPullTicks;
     public DateTimeOffset? LastCheck => LocalTime(Interlocked.Read(ref lastCheckTicks));
     public DateTimeOffset? LastPull => LocalTime(Interlocked.Read(ref lastPullTicks));
@@ -75,6 +76,7 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
                     EventStatus = "Listening for camera events";
                     foreach (var message in Notifications(result))
                     {
+                        NotificationReceived?.Invoke(received, message);
                         if (MotionState(message) != MotionEvent.Active) continue;
                         detector.Motion(received);
                         MotionDetected?.Invoke(received);
@@ -98,11 +100,19 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
     public static IEnumerable<XElement> Notifications(XElement result) =>
         result.Elements().Where(e => e.Name.LocalName == "NotificationMessage");
 
+    internal static string? Topic(XElement message) =>
+        message.Elements().FirstOrDefault(e => e.Name.LocalName == "Topic")?.Value.Trim();
+
+    internal static bool MatchesTopic(XElement message, string topic) =>
+        string.Equals(Topic(message), topic, StringComparison.Ordinal) &&
+        message.Descendants(OnvifClient.Schema + "Message").FirstOrDefault()?.Attribute("PropertyOperation")?.Value
+            is not ("Initialized" or "Deleted");
+
     internal enum MotionEvent { Active, Ended, Update }
 
     public static MotionEvent? MotionState(XElement message)
     {
-        var topic = message.Elements().FirstOrDefault(e => e.Name.LocalName == "Topic")?.Value.Trim();
+        var topic = Topic(message);
         if (topic?.EndsWith("/MotionAlarm") != true && topic?.EndsWith("/Motion") != true) return null;
         var schema = OnvifClient.Schema;
         var data = message.Descendants(schema + "Message").FirstOrDefault();

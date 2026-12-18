@@ -55,9 +55,9 @@ internal sealed class OnvifClient : IDisposable
         return uri;
     }
 
-    public async Task<XElement[]> GetProfilesAsync(XElement capabilities)
+    public async Task<XElement[]> GetProfilesAsync(XElement capabilities, CancellationToken cancellation = default)
     {
-        var response = await SendAsync(Service(capabilities, "Media"), new XElement(Media + "GetProfiles"));
+        var response = await SendAsync(Service(capabilities, "Media"), new XElement(Media + "GetProfiles"), cancellation: cancellation);
         return response.Elements(Media + "Profiles").ToArray();
     }
 
@@ -76,14 +76,14 @@ internal sealed class OnvifClient : IDisposable
             .ToArray();
     }
 
-    public async Task<Uri> GetMediaUriAsync(XElement capabilities, string token, bool snapshot)
+    public async Task<Uri> GetMediaUriAsync(XElement capabilities, string token, bool snapshot, CancellationToken cancellation = default)
     {
         var operation = new XElement(Media + (snapshot ? "GetSnapshotUri" : "GetStreamUri"),
             snapshot ? null : new XElement(Media + "StreamSetup",
                 new XElement(Schema + "Stream", "RTP-Unicast"),
                 new XElement(Schema + "Transport", new XElement(Schema + "Protocol", "RTSP"))),
             new XElement(Media + "ProfileToken", token));
-        var response = await SendAsync(Service(capabilities, "Media"), operation);
+        var response = await SendAsync(Service(capabilities, "Media"), operation, cancellation: cancellation);
         var address = response.Element(Media + "MediaUri")?.Element(Schema + "Uri")?.Value;
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("http" or "https" or "rtsp" or "rtsps") || uri.Host.Length == 0)
@@ -115,9 +115,10 @@ internal sealed class OnvifClient : IDisposable
         return response.Elements(Media + "Configurations").ToArray();
     }
 
-    public async Task<RtspClientSharp.ConnectionParameters> GetVideoConnectionAsync(XElement capabilities, string token)
+    public async Task<RtspClientSharp.ConnectionParameters> GetVideoConnectionAsync(XElement capabilities, string token,
+        CancellationToken cancellation = default)
     {
-        var uri = await GetMediaUriAsync(capabilities, token, snapshot: false);
+        var uri = await GetMediaUriAsync(capabilities, token, snapshot: false, cancellation);
         if (uri.Scheme != "rtsp" || uri.Host != endpoint.Host)
             throw new InvalidDataException("Unexpected video service address.");
         return VideoConnection(uri, credential);

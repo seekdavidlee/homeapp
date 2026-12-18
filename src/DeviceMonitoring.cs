@@ -5,10 +5,17 @@ using Microsoft.Data.Sqlite;
 
 namespace HomeApp;
 
-internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonitor> logger) : BackgroundService
+internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configuration,
+    ILogger<DoorbellMonitor> logger, ILogger<MotionRecorder> recorderLogger) : BackgroundService
 {
+    private sealed record RunningDevice(Device Device, OnvifClient Camera, DoorbellMonitor Monitor)
+    {
+        internal RecordingActionBinding[] Bindings { get; set; } = [];
+        internal MotionRecorder? Recorder { get; set; }
+    }
+
     private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
-    private readonly Dictionary<long, (Device Device, OnvifClient Camera, DoorbellMonitor Monitor)> running = [];
+    private readonly Dictionary<long, RunningDevice> running = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -45,7 +52,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonito
                             }
                             Record(device.Id, label, result);
                         };
-                        running.Add(device.Id, (device, camera, monitor));
+                        running.Add(device.Id, new(device, camera, monitor));
                         await monitor.StartAsync(stoppingToken);
                     }
                     catch (CryptographicException)
@@ -54,6 +61,8 @@ internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonito
                         Record(device.Id, "Credentials unavailable. Edit the device and enter its password again.", null);
                     }
                 }
+                foreach (var device in running.Values)
+                    await RefreshRecordersAsync(device, stoppingToken);
             }
         }
         finally
@@ -67,11 +76,38 @@ internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonito
 
     private async Task StopDeviceAsync(long id)
     {
-        var (_, camera, monitor) = running[id];
+        var device = running[id];
         running.Remove(id);
-        using (camera)
-        using (monitor)
-            await monitor.StopAsync(CancellationToken.None);
+        using (device.Camera)
+        using (device.Monitor)
+        {
+            await device.Monitor.StopAsync(CancellationToken.None);
+            if (device.Recorder != null) await StopRecorderAsync(device.Recorder);
+        }
+    }
+
+    private async Task RefreshRecordersAsync(RunningDevice device, CancellationToken token)
+    {
+        var bindings = store.RecordingActionBindings(device.Device.Id).ToArray();
+        if (bindings.SequenceEqual(device.Bindings)) return;
+        if (device.Recorder != null) await StopRecorderAsync(device.Recorder);
+        device.Recorder = null;
+        device.Bindings = bindings;
+        if (bindings.Length != 0)
+        {
+            var targets = bindings.Select(binding => new RecordingTarget(
+                RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), UploadEnabled: true, binding.Topic)).ToArray();
+            var recorder = new MotionRecorder(device.Camera, device.Monitor, recorderLogger,
+                targets);
+            device.Recorder = recorder;
+            await recorder.StartAsync(token);
+        }
+    }
+
+    private static async Task StopRecorderAsync(MotionRecorder recorder)
+    {
+        using (recorder)
+            await recorder.StopAsync(CancellationToken.None);
     }
 
     private void Record(long id, string? label, XElement? result)
@@ -93,13 +129,15 @@ internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonito
     {
         foreach (var message in DoorbellMonitor.Notifications(result))
         {
-            var topic = message.Elements().FirstOrDefault(e => e.Name.LocalName == "Topic")?.Value.Trim();
+            var topic = DoorbellMonitor.Topic(message);
             var data = message.Descendants(OnvifClient.Schema + "Message").FirstOrDefault();
             var received = DateTimeOffset.Now;
             var operation = data?.Attribute("PropertyOperation")?.Value;
             var label = string.IsNullOrEmpty(topic) ? "No topic" : topic;
             if (label.Contains("://")) label = "[redacted]";
-            yield return new("Event", received, $"{label} {operation}".TrimEnd(), EventDetails(data ?? message));
+            var observedTopic = topic is { Length: > 0 and <= 512 } && !topic.Contains("://") &&
+                !topic.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ? topic : null;
+            yield return new("Event", received, $"{label} {operation}".TrimEnd(), EventDetails(data ?? message), observedTopic);
             var motion = DoorbellMonitor.MotionState(message) switch
             {
                 DoorbellMonitor.MotionEvent.Active => "Motion detected",

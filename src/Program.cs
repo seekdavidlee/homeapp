@@ -64,6 +64,7 @@ if (dashboard)
         protection.CreateProtector("DatabaseBackups.v1"), provider.GetRequiredService<ILogger<DatabaseBackups>>()));
     builder.Services.AddHostedService(provider => provider.GetRequiredService<DatabaseBackups>());
     builder.Services.AddHostedService<DeviceMonitoring>();
+    builder.Services.AddHostedService<RecordingActionUploads>();
     builder.WebHost.UseStaticWebAssets();
     builder.WebHost.ConfigureKestrel(options =>
     {

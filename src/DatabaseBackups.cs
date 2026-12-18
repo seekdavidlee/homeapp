@@ -6,15 +6,15 @@ using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
 
 namespace HomeApp;
 
-internal sealed record BackupSettings(string ProtectedUrl, TimeOnly? DailyAt, int? RetentionDays = null)
+internal sealed record BackupSettings(string ProtectedUrl, TimeOnly? DailyAt, int? RetentionDays = null, string? Prefix = null)
 {
     internal const int DefaultRetentionDays = 60;
     internal int EffectiveRetentionDays => RetentionDays ?? DefaultRetentionDays;
+    internal string Folder => BlobDestination.Prefix(Prefix);
 
     internal void ValidateRetention()
     {
@@ -65,14 +65,14 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
         await base.StartAsync(cancellationToken);
     }
 
-    internal async Task SaveAsync(string url, TimeOnly? dailyAt, int? retentionDays = null)
+    internal async Task SaveAsync(string url, TimeOnly? dailyAt, int? retentionDays = null, string? prefix = null)
     {
         await gate.WaitAsync();
         try
         {
             var secret = string.IsNullOrWhiteSpace(url) ? settings?.ProtectedUrl : credentials.Protect(url.Trim());
             if (string.IsNullOrEmpty(secret)) throw new InvalidDataException("Enter a container SAS URL.");
-            var next = new BackupSettings(secret, dailyAt, retentionDays);
+            var next = new BackupSettings(secret, dailyAt, retentionDays, BlobDestination.Prefix(prefix));
             Container(next);
             await File.WriteAllTextAsync(settingsFile + ".tmp", JsonSerializer.Serialize(next));
             File.Move(settingsFile + ".tmp", settingsFile, overwrite: true);
@@ -85,13 +85,9 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
     private BlobContainerClient Container(BackupSettings current)
     {
         current.ValidateRetention();
-        if (string.IsNullOrEmpty(current.ProtectedUrl) ||
-            !Uri.TryCreate(credentials.Unprotect(current.ProtectedUrl), UriKind.Absolute, out var uri) ||
-            uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
-            !Regex.IsMatch(uri.Host, @"^[a-z0-9]{3,24}\.blob\.core\.windows\.net$") ||
-            !Regex.IsMatch(uri.AbsolutePath, @"^/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/?$") ||
-            string.IsNullOrWhiteSpace(QueryHelpers.ParseQuery(uri.Query)["sig"]))
-            throw new InvalidDataException("Use an HTTPS Azure Blob container SAS URL with a signature.");
+        _ = current.Folder;
+        if (string.IsNullOrEmpty(current.ProtectedUrl)) throw new InvalidDataException("Enter a container SAS URL.");
+        var uri = BlobDestination.ContainerSas(credentials.Unprotect(current.ProtectedUrl));
         return new BlobContainerClient(new Uri(uri.GetLeftPart(UriPartial.Path)),
             new AzureSasCredential(uri.Query[1..]), options ?? new BlobClientOptions());
     }
@@ -100,9 +96,10 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
     {
         var current = settings ?? throw new InvalidDataException("Set up a backup container first.");
         List<DatabaseBackup> results = [];
-        await foreach (var item in Container(current).GetBlobsAsync(cancellationToken: token))
+        var folder = current.Folder;
+        await foreach (var item in Container(current).GetBlobsAsync(BlobTraits.None, BlobStates.None, folder, token))
         {
-            if (BackupName.IsMatch(item.Name) &&
+            if (IsBackup(item.Name, folder) &&
                 item.Properties is { LastModified: { } uploaded, ContentLength: { } size, ETag: { } tag })
                 results.Add(new(item.Name, uploaded.ToLocalTime(), size, tag, current));
         }
@@ -119,19 +116,23 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
             var cutoff = now.ToUniversalTime().AddDays(-current.EffectiveRetentionDays);
             // Folder dates reflect the upload server's local time, not UTC.
             var lastFolderDate = DateOnly.FromDateTime(cutoff.UtcDateTime.AddHours(14));
-            await PrunePrefixesAsync(container, "", 0, lastFolderDate, cutoff, token);
+            await PrunePrefixesAsync(container, current.Folder, "", 0, lastFolderDate, cutoff, token);
         }
         finally { gate.Release(); }
     }
 
-    private async Task PrunePrefixesAsync(BlobContainerClient container, string prefix, int depth,
+    private static bool IsBackup(string name, string folder) =>
+        name.StartsWith(folder, StringComparison.Ordinal) && BackupName.IsMatch(name[folder.Length..]);
+
+    private async Task PrunePrefixesAsync(BlobContainerClient container, string folder, string datePrefix, int depth,
         DateOnly lastFolderDate, DateTimeOffset cutoff, CancellationToken token)
     {
         if (depth == 3)
         {
-            await foreach (var item in container.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix + "devices-", token))
+            await foreach (var item in container.GetBlobsAsync(BlobTraits.None, BlobStates.None, folder + datePrefix + "devices-", token))
             {
-                if (!BackupName.IsMatch(item.Name) ||
+                if (!IsBackup(item.Name, folder) ||
+                    !item.Name.StartsWith(folder + datePrefix, StringComparison.Ordinal) ||
                     item.Properties is not { LastModified: { } modified, ETag: { } tag } || modified >= cutoff)
                     continue;
 
@@ -151,20 +152,22 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
         var dateText = lastFolderDate.ToString("yyyy'/'MM'/'dd'/'", CultureInfo.InvariantCulture);
         var length = depth switch { 0 => 5, 1 => 8, _ => 11 };
         await foreach (var item in container.GetBlobsByHierarchyAsync(BlobTraits.None, BlobStates.None,
-            delimiter: "/", prefix: prefix, cancellationToken: token))
+            delimiter: "/", prefix: folder + datePrefix, cancellationToken: token))
         {
-            if (!item.IsPrefix || item.Prefix.Length != length ||
-                string.CompareOrdinal(item.Prefix, dateText[..length]) > 0)
+            if (!item.IsPrefix || !item.Prefix.StartsWith(folder + datePrefix, StringComparison.Ordinal))
+                continue;
+            var relative = item.Prefix[folder.Length..];
+            if (relative.Length != length || string.CompareOrdinal(relative, dateText[..length]) > 0)
                 continue;
             var firstDay = depth switch
             {
-                0 => item.Prefix + "01/01",
-                1 => item.Prefix + "01",
-                _ => item.Prefix[..^1]
+                0 => relative + "01/01",
+                1 => relative + "01",
+                _ => relative[..^1]
             };
             if (DateOnly.TryParseExact(firstDay, "yyyy'/'MM'/'dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out _))
-                await PrunePrefixesAsync(container, item.Prefix, depth + 1, lastFolderDate, cutoff, token);
+                await PrunePrefixesAsync(container, folder, relative, depth + 1, lastFolderDate, cutoff, token);
         }
     }
 
@@ -200,7 +203,7 @@ internal sealed class DatabaseBackups(DeviceStore store, string root, IDataProte
         try
         {
             var current = settings ?? throw new InvalidDataException("Set up a backup container first.");
-            var name = local.ToString("yyyy'/'MM'/'dd'/devices-'HHmmss", CultureInfo.InvariantCulture)
+            var name = current.Folder + local.ToString("yyyy'/'MM'/'dd'/devices-'HHmmss", CultureInfo.InvariantCulture)
                 + $"-{Guid.NewGuid():N}.db.protected";
             var path = Path.Combine(root, Path.GetRandomFileName());
             byte[] bytes;
