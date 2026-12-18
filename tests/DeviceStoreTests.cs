@@ -184,24 +184,28 @@ public sealed class DeviceStoreTests
         store.Append(back, new("Event", DateTimeOffset.Now, $"{motion} Changed", Topic: motion));
         store.SaveRecordingAction(null, "Archive", sas, "");
         var id = store.RecordingActions().Single().Id;
-        store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [id] = alarm });
-        store.AssignRecordingActions(back, new Dictionary<Guid, string?> { [id] = motion });
+        store.AssignRecordingActions(front, [new(id, alarm, 75)]);
+        store.AssignRecordingActions(back, [new(id, motion)]);
         Assert.ThrowsExactly<InvalidDataException>(() =>
-            store.AssignRecordingActions(rtsp, new Dictionary<Guid, string?> { [id] = alarm }));
+            store.AssignRecordingActions(rtsp, [new(id, alarm)]));
         Assert.ThrowsExactly<InvalidDataException>(() =>
-            store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [id] = motion }));
+            store.AssignRecordingActions(front, [new(id, motion)]));
         Assert.ThrowsExactly<InvalidDataException>(() =>
-            store.AssignRecordingActions(front, new Dictionary<Guid, string?> { [Guid.NewGuid()] = alarm }));
+            store.AssignRecordingActions(front, [new(Guid.NewGuid(), alarm)]));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(front, [new(id, alarm, 0)]));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(front, [new(id, alarm, 3601)]));
         store.SaveRecordingAction(id, "Archive", "", "/front/archive/");
 
         var reopened = Open();
-        Assert.AreEqual(new RecordingActionBinding(id, alarm), reopened.RecordingActionBindings(front).Single());
-        Assert.AreEqual(new RecordingActionBinding(id, motion), reopened.RecordingActionBindings(back).Single());
+        Assert.AreEqual(new RecordingActionBinding(id, alarm, 75), reopened.RecordingActionBindings(front).Single());
+        Assert.AreEqual(new RecordingActionBinding(id, motion, 30), reopened.RecordingActionBindings(back).Single());
         var action = reopened.RecordingActions().Single();
         Assert.AreEqual("front/archive/", action.Prefix);
         Assert.AreEqual(sas, reopened.ActionSas(action).AbsoluteUri);
         Assert.IsFalse(action.ProtectedSas.Contains("sig=fake"));
-        reopened.AssignRecordingActions(front, new Dictionary<Guid, string?>());
+        reopened.AssignRecordingActions(front, []);
         Assert.AreEqual(0, reopened.RecordingActionBindings(front).Count);
         Assert.AreEqual(motion, reopened.RecordingActionBindings(back).Single().Topic);
     }
@@ -243,7 +247,7 @@ public sealed class DeviceStoreTests
                 File.Copy(script, Path.Combine(destination.FullName, Path.GetFileName(script)));
         }
 
-        using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True");
+        using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True;Pooling=False");
         connection.Open();
         SchemaInitializer.Initialize(connection, previous.FullName);
         using var command = connection.CreateCommand();
@@ -262,26 +266,32 @@ public sealed class DeviceStoreTests
         command.ExecuteNonQuery();
 
         var upgraded = Open();
-        var bindings = upgraded.RecordingActionBindings(1).ToDictionary(binding => binding.ActionId, binding => binding.Topic);
-        CollectionAssert.AreEqual(new string?[] { "Camera/Alarm", null }, bindings.Values.ToArray());
+        var bindings = upgraded.RecordingActionBindings(1);
+        CollectionAssert.AreEqual(new string?[] { "Camera/Alarm", null }, bindings.Select(binding => binding.Topic).ToArray());
+        CollectionAssert.AreEqual(new[] { 30, 30 }, bindings.Select(binding => binding.QuietSeconds).ToArray());
         CollectionAssert.AreEqual(new[] { "Camera/Motion" }, upgraded.ObservedEventTopics(1));
         upgraded.AssignRecordingActions(1, bindings);
 
         var back = upgraded.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
         upgraded.Append(back, new("Event", DateTimeOffset.Now, "Camera/Motion Changed", Topic: "Camera/Motion"));
-        upgraded.AssignRecordingActions(back, new Dictionary<Guid, string?> { [bindings.Keys.First()] = "Camera/Motion" });
+        upgraded.AssignRecordingActions(back, [new(bindings[0].ActionId, "Camera/Motion", 60)]);
         var rollback = File.ReadAllText(Path.Combine(upgrade, "rollback.sql"));
+        var quietTimeRollback = File.ReadAllText(Path.Combine(migrations, "20261218222352", "rollback.sql"));
         using (var incompatible = connection.BeginTransaction())
         {
             command.Transaction = incompatible;
+            command.CommandText = quietTimeRollback;
+            command.ExecuteNonQuery();
             command.CommandText = rollback;
             Assert.ThrowsExactly<SqliteException>(() => command.ExecuteNonQuery());
             incompatible.Rollback();
         }
-        upgraded.AssignRecordingActions(back, new Dictionary<Guid, string?>());
+        upgraded.AssignRecordingActions(back, []);
 
         using var transaction = connection.BeginTransaction();
         command.Transaction = transaction;
+        command.CommandText = quietTimeRollback;
+        command.ExecuteNonQuery();
         command.CommandText = rollback;
         command.ExecuteNonQuery();
         command.CommandText = "SELECT Topic FROM RecordingActions WHERE Name = 'Exact'";

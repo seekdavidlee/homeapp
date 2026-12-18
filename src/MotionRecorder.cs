@@ -9,7 +9,8 @@ using SharpMP4.Tracks;
 
 namespace HomeApp;
 
-internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, string? Topic = null);
+internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, string? Topic = null,
+    int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds);
 
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
     ILogger<MotionRecorder> logger, IReadOnlyList<RecordingTarget> targets) : BackgroundService
@@ -100,7 +101,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         }
     }
 
-    private sealed class RecordingClip
+    internal sealed class RecordingClip
     {
         private readonly RecordingTarget target;
         private readonly ILogger<MotionRecorder> logger;
@@ -146,13 +147,13 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
                 visit = $"HomeApp-{motion.ToLocalTime():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
                 part = 0;
             }
-            quietUntil = motion.AddSeconds(30);
+            quietUntil = motion.AddSeconds(target.QuietSeconds);
         }
 
         internal void Accept(VideoFrame frame, DateTimeOffset now, bool firstFrame, int fps)
         {
             ApplyTrigger();
-            if (firstFrame && visit != null) quietUntil = now.AddSeconds(30);
+            if (firstFrame && visit != null) quietUntil = now.AddSeconds(target.QuietSeconds);
             if (visit != null && now >= quietUntil)
             {
                 // A second visit can begin before the next keyframe.
@@ -164,7 +165,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             }
 
             // Keep a decodable pre-roll from the last keyframe. Split long visits only at keyframes.
-            if (frame.Key && (visit == null || now - segmentStart >= TimeSpan.FromMinutes(2)))
+            if (frame.Key && (visit == null || now - segmentStart >= TimeSpan.FromMinutes(5)))
                 FinishPart(fps);
             if (bytes + frame.Data.Length > 64 * 1024 * 1024)
                 FinishPart(fps);

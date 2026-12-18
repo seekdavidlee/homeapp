@@ -97,34 +97,59 @@
                         }
                         else
                         {
-                            <p>Choose an event reported by this device for each action. Initialization and deletion notifications don't trigger recordings.</p>
-                        }
-                        <form @onsubmit="SaveActions" @onsubmit:preventDefault>
-                            @foreach (var action in actions)
-                            {
-                                var hasSavedTrigger = savedTriggers.TryGetValue(action.Id, out var savedTopic);
-                                <label @key="action.Id">
-                                    Event trigger for @action.Name
-                                    <select @bind:get="TriggerValue(action.Id)" @bind:set="value => SelectTrigger(action.Id, value)"
-                                            disabled="@(eventTopics.Count == 0 && !hasSavedTrigger)">
-                                        <option value="">Do not run</option>
-                                        @if (hasSavedTrigger && savedTopic == null)
-                                        {
-                                            <option value="motion">Motion detection (existing trigger)</option>
-                                        }
-                                        else if (savedTopic != null && !eventTopics.Contains(savedTopic))
-                                        {
-                                            <option value="topic:@savedTopic">@savedTopic (existing trigger)</option>
-                                        }
+                            <p>Choose an event reported by this device, then choose an action to run. Initialization and deletion notifications don't trigger recordings.</p>
+                            <form @onsubmit="SaveAction" @onsubmit:preventDefault>
+                                <label>
+                                    Event trigger
+                                    <select @bind="selectedTopic" @bind:after="ResetActionSelection">
+                                        <option value="">Choose an event</option>
                                         @foreach (var topic in eventTopics)
                                         {
-                                            <option @key="topic" value="topic:@topic">@topic</option>
+                                            <option @key="topic" value="@topic">@topic</option>
                                         }
                                     </select>
                                 </label>
-                            }
-                            <div><button type="submit" disabled="@(eventTopics.Count == 0 && savedTriggers.Count == 0)">Save event triggers</button></div>
-                        </form>
+                                <label>
+                                    Action to run
+                                    <select @bind="selectedActionId" @bind:after="LoadQuietTime" disabled="@(selectedTopic.Length == 0)">
+                                        <option value="">Choose a saved action</option>
+                                        @foreach (var action in actions)
+                                        {
+                                            <option @key="action.Id" value="@action.Id">@action.Name</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>
+                                    Quiet time (seconds)
+                                    <input type="number" min="1" max="@RecordingActionBinding.MaxQuietSeconds" step="1" required
+                                           @bind="quietSeconds" @bind:after="ClearActionFeedback" disabled="@(selectedActionId == null)"
+                                           aria-describedby="recording-quiet-time-help" />
+                                </label>
+                                <p id="recording-quiet-time-help">Recording stops after this many seconds without a matching event. Each matching event resets the countdown.</p>
+                                @if (selectedActionId is Guid id && savedTriggers.TryGetValue(id, out var previous) && previous.Topic != selectedTopic)
+                                {
+                                    <p>Saving will replace this action's current trigger on this device: @(previous.Topic ?? "Motion detection (existing trigger)").</p>
+                                }
+                                <div><button type="submit" disabled="@(selectedTopic.Length == 0 || selectedActionId == null)">Save event action</button></div>
+                            </form>
+                        }
+                        @if (savedTriggers.Count != 0)
+                        {
+                            <h3>Saved event actions</h3>
+                            <ul>
+                                @foreach (var action in actions)
+                                {
+                                    @if (savedTriggers.TryGetValue(action.Id, out var binding))
+                                    {
+                                        <li @key="action.Id">
+                                            @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name (@binding.QuietSeconds s quiet time)
+                                            <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
+                                                    @onclick="() => RemoveAction(action.Id)">Remove</button>
+                                        </li>
+                                    }
+                                }
+                            </ul>
+                        }
                     }
                     @if (actionNotice != null) { <p role="status">@actionNotice</p> }
                     @if (actionError != null) { <p role="alert" class="warning">@actionError</p> }
@@ -168,7 +193,10 @@
     private List<DeviceLog> logs = [];
     private List<RecordingAction> actions = [];
     private List<string> eventTopics = [];
-    private Dictionary<Guid, string?> savedTriggers = [], selectedTriggers = [];
+    private Dictionary<Guid, RecordingActionBinding> savedTriggers = [];
+    private string selectedTopic = "";
+    private Guid? selectedActionId;
+    private int? quietSeconds = RecordingActionBinding.DefaultQuietSeconds;
     private Device? device;
     private bool editing;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
@@ -196,8 +224,7 @@
             logs = Store.Logs(id);
             if (device.Protocol == "ONVIF")
             {
-                savedTriggers = Store.RecordingActionBindings(id).ToDictionary(binding => binding.ActionId, binding => binding.Topic);
-                selectedTriggers = new(savedTriggers);
+                savedTriggers = Store.RecordingActionBindings(id).ToDictionary(binding => binding.ActionId);
                 eventTopics = Store.ObservedEventTopics(id);
                 actions = Store.RecordingActions();
             }
@@ -205,37 +232,54 @@
         catch (SqliteException) { error = "Could not load device data. Check database storage."; }
     }
 
-    private string TriggerValue(Guid id) =>
-        !selectedTriggers.TryGetValue(id, out var topic) ? "" : topic == null ? "motion" : $"topic:{topic}";
+    private void ClearActionFeedback() => actionError = actionNotice = null;
 
-    private void SelectTrigger(Guid id, string? value)
+    private void ResetActionSelection()
     {
-        actionError = actionNotice = null;
-        switch (value)
-        {
-            case "":
-                selectedTriggers.Remove(id);
-                break;
-            case "motion":
-                selectedTriggers[id] = null;
-                break;
-            case string topic when topic.StartsWith("topic:", StringComparison.Ordinal):
-                selectedTriggers[id] = topic["topic:".Length..];
-                break;
-            default:
-                actionError = "Choose a listed ONVIF event.";
-                break;
-        }
+        selectedActionId = null;
+        LoadQuietTime();
     }
 
-    private void SaveActions()
+    private void LoadQuietTime()
     {
-        actionError = actionNotice = null;
+        quietSeconds = selectedActionId is Guid id && savedTriggers.TryGetValue(id, out var binding)
+            ? binding.QuietSeconds : RecordingActionBinding.DefaultQuietSeconds;
+        ClearActionFeedback();
+    }
+
+    private void SaveAction()
+    {
+        if (!eventTopics.Contains(selectedTopic) || selectedActionId is not Guid id || !actions.Any(action => action.Id == id))
+        {
+            ClearActionFeedback();
+            actionError = "Choose a listed ONVIF event and a saved action.";
+            return;
+        }
+
+        if (quietSeconds is not int seconds || seconds is < 1 or > RecordingActionBinding.MaxQuietSeconds)
+        {
+            ClearActionFeedback();
+            actionError = $"Enter a quiet time from 1 to {RecordingActionBinding.MaxQuietSeconds} seconds.";
+            return;
+        }
+
+        SaveActions(id, new(id, selectedTopic, seconds));
+    }
+
+    private void RemoveAction(Guid id) => SaveActions(id, null);
+
+    private void SaveActions(Guid id, RecordingActionBinding? assignment)
+    {
+        ClearActionFeedback();
         try
         {
-            Store.AssignRecordingActions(device!.Id, selectedTriggers);
-            savedTriggers = new(selectedTriggers);
-            actionNotice = "Recording action triggers saved.";
+            var bindings = Store.RecordingActionBindings(device!.Id).ToDictionary(binding => binding.ActionId);
+            if (assignment == null) bindings.Remove(id);
+            else bindings[id] = assignment;
+            Store.AssignRecordingActions(device.Id, bindings.Values);
+            savedTriggers = bindings;
+            if (selectedActionId == id) ResetActionSelection();
+            actionNotice = assignment == null ? "Event action removed." : "Event action saved.";
         }
         catch (InvalidDataException ex) { actionError = ex.Message; }
         catch (SqliteException) { actionError = "Could not save action selection. Check database storage."; }

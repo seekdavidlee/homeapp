@@ -139,18 +139,24 @@ on localhost or a trusted network. See the [SQLite migration design](docs/databa
    Enter a name, a private Azure Blob container SAS URL with **Create** and
    **Write** permissions, and an optional folder prefix such as `cameras/front-door`.
 2. Open the saved ONVIF device under **Device integrations**. Under **Recording
-   actions**, choose an event type reported by that device for each action you
-   want to run, then select **Save event triggers**. If the list is empty, make
-   the device generate an event first. Each case-sensitive ONVIF topic is listed
-   once, even if its notifications have different operations. Initialization
-   and deletion notifications don't trigger recordings.
-3. Use **Do not run** to remove a trigger. The same action can use a different
-   trigger on each device, and a device's selected actions share one H.264
-   recording stream. Clearing diagnostics doesn't remove known event types.
-   Existing assignments keep their triggers until you change them.
+   actions**, choose an **Event trigger**, then pick an existing **Action to run**
+   and set **Quiet time (seconds)** before selecting **Save event action**.
+   If no events are listed, make the device generate an event first.
+   Each case-sensitive ONVIF topic is listed once.
+   Initialization and deletion notifications don't trigger recordings.
+3. Repeat to assign more actions, or select **Remove** next to a saved event
+   action to unassign it. Saving an action for another event replaces its trigger
+   on this device only. A device's selected actions share one H.264 recording
+   stream. Clearing diagnostics doesn't remove known event types.
 
-HomeApp records video-only MP4s and ends a clip after 30 seconds without a
-matching event. Finalized clips are staged under `HOMEAPP_DATA_ROOT/action-recordings`
+HomeApp records video-only MP4s. The quiet time defaults to 30 seconds and can
+be set from 1 to 3,600 seconds per assignment. Each matching event resets the
+countdown, so this is not a fixed clip length. To change it later, select the
+same event and action again. The original dashboard still uses 30 quiet seconds.
+Both recorders start a new MP4 at the first keyframe at or after five minutes
+of continuous recording, or split sooner if the recording buffer reaches its
+size limit. This does not reset the quiet-time countdown.
+Finalized clips are staged under `HOMEAPP_DATA_ROOT/action-recordings`
 until Azure confirms the upload. Failed uploads are retried, even after restart
 or after the action is unassigned. Watch disk space during outages. To rotate
 a SAS, edit its action. Pending clips use the saved destination on retry.

@@ -8,7 +8,11 @@ internal sealed record RecordingAction(Guid Id, string Name, string ProtectedSas
         Path.Combine(dataRoot, "action-recordings", id.ToString("N"));
 }
 
-internal sealed record RecordingActionBinding(Guid ActionId, string? Topic);
+internal sealed record RecordingActionBinding(Guid ActionId, string? Topic, int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds)
+{
+    internal const int DefaultQuietSeconds = 30;
+    internal const int MaxQuietSeconds = 3600;
+}
 
 internal sealed partial class DeviceStore
 {
@@ -32,12 +36,14 @@ internal sealed partial class DeviceStore
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT ActionId, Topic FROM DeviceRecordingActions WHERE DeviceId=$device ORDER BY ActionId";
+        command.CommandText = """
+            SELECT ActionId, Topic, QuietSeconds FROM DeviceRecordingActions WHERE DeviceId=$device ORDER BY ActionId
+            """;
         command.Parameters.AddWithValue("$device", deviceId);
         using var reader = command.ExecuteReader();
         List<RecordingActionBinding> bindings = [];
         while (reader.Read())
-            bindings.Add(new(Guid.Parse(reader.GetString(0)), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            bindings.Add(new(Guid.Parse(reader.GetString(0)), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt32(2)));
         return bindings;
     }
 
@@ -83,7 +89,7 @@ internal sealed partial class DeviceStore
         DevicesChanged?.Invoke();
     }
 
-    internal void AssignRecordingActions(long deviceId, IReadOnlyDictionary<Guid, string?> bindings)
+    internal void AssignRecordingActions(long deviceId, IReadOnlyCollection<RecordingActionBinding> bindings)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -102,8 +108,10 @@ internal sealed partial class DeviceStore
                 SELECT 1 FROM DeviceRecordingActions WHERE DeviceId=$device AND ActionId=$action AND Topic IS $topic
             )
             """;
-        foreach (var (id, topic) in bindings)
+        foreach (var (id, topic, quietSeconds) in bindings)
         {
+            if (quietSeconds is < 1 or > RecordingActionBinding.MaxQuietSeconds)
+                throw new InvalidDataException($"Enter a quiet time from 1 to {RecordingActionBinding.MaxQuietSeconds} seconds.");
             actionParameter.Value = id.ToString("N");
             topicParameter.Value = (object?)topic ?? DBNull.Value;
             if (command.ExecuteScalar() is not 1L)
@@ -111,14 +119,16 @@ internal sealed partial class DeviceStore
         }
         command.CommandText = "DELETE FROM DeviceRecordingActions WHERE DeviceId=$device";
         command.ExecuteNonQuery();
+        var quietParameter = command.Parameters.AddWithValue("$quiet", 0);
         command.CommandText = """
-            INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic)
-                SELECT $device, Id, $topic FROM RecordingActions WHERE Id=$action
+            INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic, QuietSeconds)
+                SELECT $device, Id, $topic, $quiet FROM RecordingActions WHERE Id=$action
             """;
-        foreach (var (id, topic) in bindings)
+        foreach (var (id, topic, quietSeconds) in bindings)
         {
             actionParameter.Value = id.ToString("N");
             topicParameter.Value = (object?)topic ?? DBNull.Value;
+            quietParameter.Value = quietSeconds;
             if (command.ExecuteNonQuery() != 1)
                 throw new InvalidDataException("A selected action no longer exists. Reload the device and try again.");
         }

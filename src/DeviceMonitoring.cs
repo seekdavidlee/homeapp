@@ -96,7 +96,8 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
         if (bindings.Length != 0)
         {
             var targets = bindings.Select(binding => new RecordingTarget(
-                RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), UploadEnabled: true, binding.Topic)).ToArray();
+                RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), UploadEnabled: true,
+                binding.Topic, binding.QuietSeconds)).ToArray();
             var recorder = new MotionRecorder(device.Camera, device.Monitor, recorderLogger,
                 targets);
             device.Recorder = recorder;
