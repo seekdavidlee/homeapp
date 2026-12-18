@@ -39,7 +39,11 @@ internal sealed class Configuration : IConfiguration
             if (value is not null && (!requireNonBlank || !string.IsNullOrWhiteSpace(value)))
                 return value;
 
-            return ReadEnvValue(envLines.Value, key, requireNonBlank) ?? remote?.GetValueOrDefault(key);
+            var localValue = ReadEnvValue(envLines.Value, key, requireNonBlank);
+            if (localValue is not null)
+                return string.IsNullOrWhiteSpace(localValue) ? null : localValue;
+
+            return remote?.GetValueOrDefault(key);
         }
 
         var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
@@ -152,7 +156,7 @@ internal sealed class Configuration : IConfiguration
                 return value;
             if (requireNonBlank)
                 throw new InvalidDataException($"{key} is empty in .env.");
-            return null;
+            return value;
         }
         return null;
     }

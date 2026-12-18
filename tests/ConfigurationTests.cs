@@ -60,6 +60,26 @@ public sealed class ConfigurationTests
     }
 
     [TestMethod]
+    public async Task GivenEmptyLocalUploadUrl_WhenRemoteEnablesUploads_UploadsRemainDisabled()
+    {
+        File.WriteAllText(_envPath, """
+            CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example
+            HOMEAPP_BLOB_SAS_URL=
+            """);
+        using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                DEVICE_IP=192.0.2.10
+                HOMEAPP_BLOB_SAS_URL=https://storage.example.test/clips?sr=c&sig=example
+                """)
+        }));
+
+        var config = await Configuration.LoadAsync(null, true, _envPath, _ => null, client);
+
+        Assert.IsNull(config.BlobSasUri);
+    }
+
+    [TestMethod]
     public async Task GivenInvalidRemoteDotEnv_WhenStarted_ErrorOmitsRemoteContentAndUrl()
     {
         File.WriteAllText(_envPath, "CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example-signature");
