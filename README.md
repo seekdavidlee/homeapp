@@ -50,12 +50,18 @@ Only enable LAN access for trusted clients.
 
 ## Run locally with .NET
 
-The local commands below include `-p:EnableSourceLink=false` because the
-GitHub SourceLink task in .NET SDK `10.0.405` rejects 64-character commit
-IDs in SHA-256 Git checkouts. If you see `SourceRoot.RevisionId` reported
-as an invalid commit hash, use the commands as shown. The flag only disables
-SourceLink debug metadata for that build; it does not affect the app or
-its `.env` settings. You can omit it if your build works without it.
+From the project root, run:
+
+```shell
+dotnet run --project src/HomeApp.csproj
+```
+
+Open <http://localhost:5180> on the same computer. No `.env` file or doorbell
+is required. Without a legacy doorbell, the dashboard shows only navigation
+to **Device integrations** and **Database**.
+
+The build automatically disables SourceLink in SHA-256 Git checkouts because
+the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
 ## Load settings from Azure Blob Storage
 
@@ -82,8 +88,8 @@ validation fails. The file can be up to 64 KiB.
 
 From the project root, run:
 
-```powershell
-dotnet run --project .\src\HomeApp.csproj -p:EnableSourceLink=false
+```shell
+dotnet run --project src/HomeApp.csproj -- --report
 ```
 
 Look for `Device:` (manufacturer and model) and `Firmware:` in the output.
@@ -92,13 +98,9 @@ HomeApp reads these values from the connected doorbell using ONVIF
 The report also queries service capabilities, media profiles, event topics,
 stream and snapshot addresses, and imaging and encoder settings.
 
-## Open the dashboard
+## View the legacy doorbell
 
-```powershell
-dotnet run --project .\src\HomeApp.csproj -p:EnableSourceLink=false -- --dashboard
-```
-
-Open <http://localhost:5180> on the same computer. The **Camera** panel
+With a legacy doorbell configured, the dashboard's **Camera** panel
 shows the model, firmware, and selected video profile details. Live video
 requires an H.264 RTSP profile. Motion recording also requires ONVIF motion
 events and saves video-only MP4 files to the `HomeApp` folder inside your
@@ -255,8 +257,8 @@ code that owns the business rules. Test those rules with fake
 implementations. The recording upload tests do not need Azure credentials
 or a network connection.
 
-```powershell
-dotnet test .\tests\HomeApp.Tests.csproj -p:EnableSourceLink=false
+```shell
+dotnet test tests/HomeApp.Tests.csproj
 ```
 
 GitHub Actions runs the unit tests on every branch push. Release Promotion

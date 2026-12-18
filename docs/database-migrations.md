@@ -63,7 +63,7 @@ in PowerShell. Don't edit, rename or reorder published migrations.
 Run the [SQLite tests](../tests/DeviceStoreTests.cs) from the repository root:
 
 ```powershell
-dotnet test .\tests\HomeApp.Tests.csproj -p:EnableSourceLink=false --filter FullyQualifiedName~DeviceStoreTests
+dotnet test ./tests/HomeApp.Tests.csproj --filter FullyQualifiedName~DeviceStoreTests
 ```
 
 ## Recovery and downgrade

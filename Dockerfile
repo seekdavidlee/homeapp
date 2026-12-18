@@ -16,4 +16,3 @@ COPY --from=build /publish/ ./
 USER $APP_UID
 EXPOSE 5180
 ENTRYPOINT ["dotnet", "HomeApp.dll"]
-CMD ["--dashboard"]

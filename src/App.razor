@@ -4,6 +4,7 @@
 @page "/database"
 @page "/database/restore"
 @using Microsoft.AspNetCore.Components.Web
+@inject HomeApp.IConfiguration Configuration
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -11,7 +12,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(DatabasePage ? "Database" : IntegrationsPage ? "Device integrations" : "Front door") | HomeApp</title>
+    <title>@(DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+        Configuration.DoorbellEndpoint != null ? "Front door | HomeApp" : "HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>

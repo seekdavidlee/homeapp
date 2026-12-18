@@ -1,0 +1,9 @@
+<Project>
+  <!-- The SDK's GitHub SourceLink provider only accepts SHA-1 commit IDs. -->
+  <Target Name="DisableSourceLinkForSha256" AfterTargets="InitializeSourceControlInformation"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(SourceRevisionId)', '^[0-9a-fA-F]{64}$'))">
+    <PropertyGroup>
+      <EnableSourceLink>false</EnableSourceLink>
+    </PropertyGroup>
+  </Target>
+</Project>

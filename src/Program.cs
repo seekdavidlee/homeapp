@@ -5,15 +5,15 @@ using HomeApp;
 using Microsoft.AspNetCore.DataProtection;
 
 Uri? simulatorEndpoint = null;
-var dashboard = args is ["--dashboard", ..];
-if (dashboard) args = args[1..];
+var dashboard = args.Length == 0 || args is ["--dashboard", ..];
+if (args is ["--dashboard", ..]) args = args[1..];
 else if (args is ["--report"]) args = [];
 if (args is [var simulator] && Uri.TryCreate(simulator, UriKind.Absolute, out var local)
     && local.IsLoopback && local.Scheme == Uri.UriSchemeHttp)
     simulatorEndpoint = local;
 else if (args.Length > 0)
 {
-    Console.Error.WriteLine("Usage: HomeApp [--dashboard] [loopback HTTP simulator URL] | HomeApp --report");
+    Console.Error.WriteLine("Usage: HomeApp | HomeApp --report | HomeApp [--dashboard] <loopback HTTP simulator URL>");
     return 1;
 }
 HomeApp.IConfiguration configuration;
