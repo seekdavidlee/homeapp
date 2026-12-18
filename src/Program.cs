@@ -18,7 +18,7 @@ else if (args.Length > 0)
 HomeApp.IConfiguration configuration;
 try
 {
-    configuration = new Configuration(simulatorEndpoint, dashboard);
+    configuration = await Configuration.LoadAsync(simulatorEndpoint, dashboard);
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 {
@@ -44,7 +44,7 @@ if (string.IsNullOrWhiteSpace(password) && !Console.IsInputRedirected)
 
 if (string.IsNullOrWhiteSpace(password))
 {
-    Console.Error.WriteLine("Enter a verification code, set HOMEAPP_DOORBELL_PASSWORD, or configure VERIFICATION_CODE in the environment or .env.");
+    Console.Error.WriteLine("Enter a verification code, or set HOMEAPP_DOORBELL_PASSWORD or VERIFICATION_CODE in the environment, .env, or CONFIG_FILE.");
     return 1;
 }
 
