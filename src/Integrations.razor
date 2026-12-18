@@ -5,10 +5,7 @@
 @implements IDisposable
 
 <main class="integrations" data-enhance-nav="false">
-    <nav aria-label="Device navigation">
-        <a href="/">&#8592; Dashboard</a>
-        <a href="/database">Database</a>
-        <a href="/actions">Actions</a>
+    <MainNavigation Current="Devices">
         <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
         <small>DEVICES</small>
         @foreach (var item in devices)
@@ -18,7 +15,7 @@
             </a>
         }
         @if (devices.Count == 0) { <p>No saved devices yet.</p> }
-    </nav>
+    </MainNavigation>
     <div>
         <header>
             <div>
@@ -30,6 +27,7 @@
                 <button @onclick="Edit">Edit device</button>
             }
         </header>
+        <SoundControls />
         @if (error != null) { <p role="alert" class="warning">@error</p> }
         @if (editing)
         {
@@ -86,9 +84,9 @@
             @if (device.Protocol == "ONVIF")
             {
                 <section class="panel">
-                    <h2>Recording actions</h2>
-                    <p><a href="/actions">Manage Save to Blob actions</a></p>
-                    @if (actions.Count == 0) { <p>No recording actions to select.</p> }
+                    <h2>Event actions</h2>
+                    <p><a href="/actions">Manage Save to Blob and Play Sound actions</a></p>
+                    @if (actions.Count == 0) { <p>No actions to select.</p> }
                     else
                     {
                         @if (eventTopics.Count == 0)
@@ -97,7 +95,7 @@
                         }
                         else
                         {
-                            <p>Choose an event reported by this device, then choose an action to run. Initialization and deletion notifications don't trigger recordings.</p>
+                            <p>Save each action separately. The same event can record video and play sound. Initialization and deletion notifications don't trigger actions.</p>
                             <form @onsubmit="SaveAction" @onsubmit:preventDefault>
                                 <label>
                                     Event trigger
@@ -111,21 +109,25 @@
                                 </label>
                                 <label>
                                     Action to run
-                                    <select @bind="selectedActionId" @bind:after="LoadQuietTime" disabled="@(selectedTopic.Length == 0)">
+                                    <select @bind="selectedActionId" @bind:after="LoadTiming" disabled="@(selectedTopic.Length == 0)">
                                         <option value="">Choose a saved action</option>
                                         @foreach (var action in actions)
                                         {
-                                            <option @key="action.Id" value="@action.Id">@action.Name</option>
+                                            <option @key="action.Id" value="@action.Id">@action.Name (@(action.Sound == null ? "Save to Blob" : "Play Sound"))</option>
                                         }
                                     </select>
                                 </label>
-                                <label>
-                                    Quiet time (seconds)
-                                    <input type="number" min="1" max="@RecordingActionBinding.MaxQuietSeconds" step="1" required
-                                           @bind="quietSeconds" @bind:after="ClearActionFeedback" disabled="@(selectedActionId == null)"
-                                           aria-describedby="recording-quiet-time-help" />
-                                </label>
-                                <p id="recording-quiet-time-help">Recording stops after this many seconds without a matching event. Each matching event resets the countdown.</p>
+                                @if (selectedActionId != null)
+                                {
+                                    <label>
+                                        @(IsSound ? "Playback duration (seconds)" : "Quiet time (seconds)")
+                                        <input type="number" min="1" max="@MaxSeconds" step="1" required
+                                               @bind="actionSeconds" @bind:after="ClearActionFeedback" aria-describedby="action-timing-help" />
+                                    </label>
+                                    <p id="action-timing-help">@(IsSound
+                                        ? "Play for 1 to 300 seconds (5 minutes). Short sounds loop. Repeated motion updates do not restart playback."
+                                        : "Recording stops after this many seconds without a matching event. Each matching event resets the countdown.")</p>
+                                }
                                 @if (selectedActionId is Guid id && savedTriggers.TryGetValue(id, out var previous) && previous.Topic != selectedTopic)
                                 {
                                     <p>Saving will replace this action's current trigger on this device: @(previous.Topic ?? "Motion detection (existing trigger)").</p>
@@ -142,7 +144,8 @@
                                     @if (savedTriggers.TryGetValue(action.Id, out var binding))
                                     {
                                         <li @key="action.Id">
-                                            @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name (@binding.QuietSeconds s quiet time)
+                                            @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name
+                                            (@(action.Sound == null ? $"{binding.QuietSeconds} s quiet time" : $"{binding.DurationSeconds} s playback"))
                                             <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
                                                     @onclick="() => RemoveAction(action.Id)">Remove</button>
                                         </li>
@@ -196,7 +199,9 @@
     private Dictionary<Guid, RecordingActionBinding> savedTriggers = [];
     private string selectedTopic = "";
     private Guid? selectedActionId;
-    private int? quietSeconds = RecordingActionBinding.DefaultQuietSeconds;
+    private int? actionSeconds;
+    private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
+    private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
     private bool editing;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
@@ -237,13 +242,14 @@
     private void ResetActionSelection()
     {
         selectedActionId = null;
-        LoadQuietTime();
+        LoadTiming();
     }
 
-    private void LoadQuietTime()
+    private void LoadTiming()
     {
-        quietSeconds = selectedActionId is Guid id && savedTriggers.TryGetValue(id, out var binding)
-            ? binding.QuietSeconds : RecordingActionBinding.DefaultQuietSeconds;
+        var binding = selectedActionId is Guid id ? savedTriggers.GetValueOrDefault(id) : null;
+        actionSeconds = IsSound ? binding?.DurationSeconds ?? RecordingActionBinding.DefaultDurationSeconds
+            : binding?.QuietSeconds ?? RecordingActionBinding.DefaultQuietSeconds;
         ClearActionFeedback();
     }
 
@@ -256,14 +262,14 @@
             return;
         }
 
-        if (quietSeconds is not int seconds || seconds is < 1 or > RecordingActionBinding.MaxQuietSeconds)
+        if (actionSeconds is not int seconds || seconds < 1 || seconds > MaxSeconds)
         {
             ClearActionFeedback();
-            actionError = $"Enter a quiet time from 1 to {RecordingActionBinding.MaxQuietSeconds} seconds.";
+            actionError = $"Enter a {(IsSound ? "playback duration" : "quiet time")} from 1 to {MaxSeconds} seconds.";
             return;
         }
 
-        SaveActions(id, new(id, selectedTopic, seconds));
+        SaveActions(id, IsSound ? new(id, selectedTopic) { DurationSeconds = seconds } : new(id, selectedTopic, seconds));
     }
 
     private void RemoveAction(Guid id) => SaveActions(id, null);

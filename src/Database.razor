@@ -3,12 +3,11 @@
 @implements IDisposable
 
 <main class="integrations" data-enhance-nav="false">
-    <nav aria-label="Database navigation">
-        <a href="/">&#8592; Dashboard</a>
+    <MainNavigation Current="Database">
         <small>DATABASE</small>
         <a href="/database" aria-current="@(!RestoreView ? "page" : null)">Backup setup</a>
         <a href="/database/restore" aria-current="@(RestoreView ? "page" : null)">Restore</a>
-    </nav>
+    </MainNavigation>
     <div>
         <header>
             <div><small>HOMEAPP / DATABASE</small><h1>@(RestoreView ? "Restore" : "Backup setup")</h1></div>
@@ -24,6 +23,7 @@
                 }
             }
         </header>
+        <SoundControls />
         @if (busy) { <p role="status">Working...</p> }
         @if (error != null) { <p class="warning" role="alert">@error</p> }
         @if (!RestoreView)

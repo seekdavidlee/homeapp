@@ -61,7 +61,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         check.CommandText = "SELECT ProtectedPassword FROM Devices";
         using (var reader = check.ExecuteReader())
             while (reader.Read()) protector.Unprotect(reader.GetString(0));
-        check.CommandText = "SELECT ProtectedSas FROM RecordingActions";
+        check.CommandText = "SELECT ProtectedSas FROM RecordingActions WHERE Sound IS NULL";
         using (var reader = check.ExecuteReader())
             while (reader.Read()) actionCredentials.Unprotect(reader.GetString(0));
 

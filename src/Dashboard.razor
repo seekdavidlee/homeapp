@@ -15,14 +15,11 @@ else if (LegacyMonitor is { } monitor)
 {
     var recorder = Services.GetRequiredService<MotionRecorder>();
     var blobUploader = Services.GetRequiredService<BlobRecordingUploader>();
-<main>
     <header>
         <div><small>HOMEAPP / DOORBELL</small><h1>Front door</h1></div>
-        <a href="/integrations" data-enhance-nav="false">Device integrations</a>
-        <a href="/database" data-enhance-nav="false">Database</a>
-        <a href="/actions" data-enhance-nav="false">Actions</a>
         <span class="badge @(live ? "active" : "")">@(live ? "Live" : status)</span>
     </header>
+    <SoundControls />
     <div class="grid">
         @Video
         <aside>
@@ -132,18 +129,11 @@ else if (LegacyMonitor is { } monitor)
             </ol>
         }
     </section>
-</main>
 }
 else
 {
-    <main>
-        <header>
-            <h1>HomeApp</h1>
-            <a href="/integrations" data-enhance-nav="false">Device integrations</a>
-            <a href="/database" data-enhance-nav="false">Database</a>
-            <a href="/actions" data-enhance-nav="false">Actions</a>
-        </header>
-    </main>
+    <header><h1>HomeApp</h1></header>
+    <SoundControls />
 }
 
 @code {

@@ -13,7 +13,7 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
         {
             try
             {
-                await Parallel.ForEachAsync(store.RecordingActions(),
+                await Parallel.ForEachAsync(store.RecordingActions().Where(action => action.Sound == null),
                     new ParallelOptions { CancellationToken = stoppingToken, MaxDegreeOfParallelism = 4 }, UploadAsync);
             }
             catch (SqliteException ex)

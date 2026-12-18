@@ -1,0 +1,16 @@
+<nav aria-label="Main navigation" data-enhance-nav="true">
+    <a href="/" aria-current="@(Current == "Dashboard" ? "page" : null)">Dashboard</a>
+    <a href="/integrations" aria-current="@(Current == "Devices" ? "page" : null)">Device integrations</a>
+    <a href="/database" aria-current="@(Current == "Database" ? "page" : null)">Database</a>
+    <a href="/actions" aria-current="@(Current == "Actions" ? "page" : null)">Actions</a>
+    <a href="/settings" aria-current="@(Current == "Settings" ? "page" : null)">Settings</a>
+    @if (ChildContent != null)
+    {
+        <div role="group" aria-label="@Current">@ChildContent</div>
+    }
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Current { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

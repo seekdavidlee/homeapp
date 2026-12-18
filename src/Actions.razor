@@ -3,38 +3,58 @@
 @inject DeviceStore Store
 
 <main class="integrations" data-enhance-nav="false">
-    <nav aria-label="Actions navigation">
-        <a href="/">&#8592; Dashboard</a>
-        <a href="/integrations">Device integrations</a>
-        <a href="/database">Database</a>
-        <a href="/actions" aria-current="page">Actions</a>
-    </nav>
+    <MainNavigation Current="Actions" />
     <div>
         <header>
             <div><small>HOMEAPP / ACTIONS</small><h1>Actions</h1></div>
-            @if (!editing) { <button @onclick="Add">Add Save to Blob action</button> }
+            @if (!editing)
+            {
+                <button @onclick="() => Add(false)">Add Save to Blob action</button>
+                <button @onclick="() => Add(true)">Add Play Sound action</button>
+            }
         </header>
-        <p>Configure a destination here, then choose which event triggers it on a saved ONVIF device in
+        <SoundControls />
+        <p>Configure an action here, then choose which event triggers it on a saved ONVIF device in
             <a href="/integrations">Device integrations</a>.</p>
         @if (error != null) { <p class="warning" role="alert">@error</p> }
         @if (notice != null) { <p role="status">@notice</p> }
         @if (editing)
         {
             <section class="panel">
-                <h2>@(selected == null ? "Add Save to Blob" : "Edit Save to Blob")</h2>
+                <h2>@(selected == null ? "Add" : "Edit") @(isSound ? "Play Sound" : "Save to Blob")</h2>
                 <form @onsubmit="Save" @onsubmit:preventDefault>
-                    <label>Action name<input required maxlength="100" @bind="name" placeholder="Front door archive" /></label>
-                    <label>Container SAS URL
-                        <input type="password" autocomplete="new-password" @bind="sas" required="@(selected == null)"
-                               placeholder="@(selected == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
-                    </label>
-                    <p>Use a private Azure Blob container and a SAS with Create and Write permissions.</p>
-                    <label>Blob prefix (optional)
-                        <input @bind="prefix" maxlength="512" placeholder="cameras/front-door" />
-                    </label>
-                    @if (selected != null)
+                    <label>Action name<input required maxlength="100" @bind="name" placeholder="@(isSound ? "Front door chime" : "Front door archive")" /></label>
+                    @if (isSound)
                     {
-                        <p>Pending clips use the saved destination when retried.</p>
+                        <label>Sound
+                            <select @bind="soundKey">
+                                @foreach (var sound in sounds)
+                                {
+                                    <option value="@sound.Key">@sound.Value</option>
+                                }
+                            </select>
+                        </label>
+                        <label>Volume (%)<input type="number" required min="1" max="100" @bind="volume" @bind:event="oninput" /></label>
+                        <div>
+                            <button type="button" data-test-sound="@soundKey" data-volume="@volume">Test sound</button>
+                            <span role="status" data-sound-status></span>
+                        </div>
+                        <p>Sound is on by default. Keep HomeApp open and connected. You can mute alerts in Settings.</p>
+                    }
+                    else
+                    {
+                        <label>Container SAS URL
+                            <input type="password" autocomplete="new-password" @bind="sas" required="@(selected == null)"
+                                   placeholder="@(selected == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
+                        </label>
+                        <p>Use a private Azure Blob container and a SAS with Create and Write permissions.</p>
+                        <label>Blob prefix (optional)
+                            <input @bind="prefix" maxlength="512" placeholder="cameras/front-door" />
+                        </label>
+                        @if (selected != null)
+                        {
+                            <p>Pending clips use the saved destination when retried.</p>
+                        }
                     }
                     <div><button type="submit">Save action</button> <button type="button" @onclick="Cancel">Cancel</button></div>
                 </form>
@@ -45,10 +65,17 @@
         {
             <section class="panel" @key="action.Id">
                 <header>
-                    <div><small>SAVE TO BLOB</small><h2>@action.Name</h2></div>
+                    <div><small>@(action.Sound == null ? "SAVE TO BLOB" : "PLAY SOUND")</small><h2>@action.Name</h2></div>
                     <button @onclick="() => Edit(action)">Edit action</button>
                 </header>
-                <p>Blob prefix: @(action.Prefix.Length == 0 ? "Container root" : action.Prefix)</p>
+                @if (action.Sound is { } sound)
+                {
+                    <p>Browser: @sounds[sound.Key] at @sound.Volume%</p>
+                }
+                else
+                {
+                    <p>Blob prefix: @(action.Prefix.Length == 0 ? "Container root" : action.Prefix)</p>
+                }
             </section>
         }
     </div>
@@ -56,6 +83,14 @@
 
 @code {
     private List<RecordingAction> actions = [];
+    private static readonly Dictionary<string, string> sounds = new()
+    {
+        ["classic"] = "Classic ding-dong",
+        ["doorbell"] = "Doorbell by frosty ham (CC0)"
+    };
+    private bool isSound;
+    private string soundKey = "classic";
+    private int volume = 80;
     private Guid? selected;
     private bool editing;
     private string name = "", sas = "", prefix = "";
@@ -66,22 +101,29 @@
     private void Load()
     {
         try { actions = Store.RecordingActions(); }
-        catch (SqliteException) { error = "Could not load recording actions. Check database storage."; }
+        catch (SqliteException) { error = "Could not load actions. Check database storage."; }
     }
 
-    private void Add()
+    private void Add(bool playSound)
     {
         Cancel();
+        isSound = playSound;
+        soundKey = "classic";
+        volume = 80;
         editing = true;
     }
 
     private void Edit(RecordingAction action)
     {
-        Cancel();
+        Add(action.Sound != null);
+        if (action.Sound is { } sound)
+        {
+            soundKey = sound.Key;
+            volume = sound.Volume;
+        }
         selected = action.Id;
         name = action.Name;
         prefix = action.Prefix.TrimEnd('/');
-        editing = true;
     }
 
     private void Cancel()
@@ -97,9 +139,9 @@
         error = notice = null;
         try
         {
-            Store.SaveRecordingAction(selected, name, sas, prefix);
+            Store.SaveRecordingAction(selected, name, sas, prefix, isSound ? new BrowserSound(soundKey, volume) : null);
             Cancel();
-            notice = "Recording action saved.";
+            notice = "Action saved.";
             Load();
         }
         catch (InvalidDataException ex) { error = ex.Message; }

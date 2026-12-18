@@ -63,7 +63,8 @@ if (dashboard)
     builder.Services.AddSingleton(provider => new DatabaseBackups(devices, dataRoot,
         protection.CreateProtector("DatabaseBackups.v1"), provider.GetRequiredService<ILogger<DatabaseBackups>>()));
     builder.Services.AddHostedService(provider => provider.GetRequiredService<DatabaseBackups>());
-    builder.Services.AddHostedService<DeviceMonitoring>();
+    builder.Services.AddSingleton<DeviceMonitoring>();
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<DeviceMonitoring>());
     builder.Services.AddHostedService<RecordingActionUploads>();
     builder.WebHost.UseStaticWebAssets();
     builder.WebHost.ConfigureKestrel(options =>
@@ -110,6 +111,7 @@ if (dashboard)
     });
     app.UseAntiforgery();
     app.MapStaticAssets();
+    app.MapGet("/classic.wav", () => Results.File(DoorbellChime.Melody, "audio/wav"));
     app.MapRazorComponents<HomeApp.App>().AddInteractiveServerRenderMode();
     await app.RunAsync();
     return 0;

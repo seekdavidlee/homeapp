@@ -4,7 +4,7 @@ namespace HomeApp;
 
 internal static class DoorbellChime
 {
-    private static readonly byte[] Melody = CreateMelody();
+    internal static readonly byte[] Melody = CreateMelody();
 
     [DllImport("winmm.dll", EntryPoint = "PlaySoundW", ExactSpelling = true)]
     private static extern bool PlaySound(byte[] sound, IntPtr module, uint flags);

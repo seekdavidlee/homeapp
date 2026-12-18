@@ -58,7 +58,7 @@ dotnet run --project src/HomeApp.csproj
 
 Open <http://localhost:5180> on the same computer. No `.env` file or doorbell
 is required. Without a legacy doorbell, the dashboard shows only navigation
-to **Device integrations** and **Database**.
+to **Device integrations**, **Database**, **Actions** and **Settings**.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
@@ -133,12 +133,38 @@ access to both and back them up together. Anyone with dashboard access can
 change devices. HTTP does not protect passwords in transit. Keep the dashboard
 on localhost or a trusted network. See the [SQLite migration design](docs/database-migrations.md).
 
+## Play a sound and record the same ONVIF event
+
+1. Open [Actions](http://localhost:5180/actions), select **Add Play Sound action**,
+   name it, choose a chime and volume, then **Test sound** and **Save action**.
+2. In **Device integrations**, open the saved ONVIF device. Under **Event actions**,
+   select its motion topic and the sound action. Set **Playback duration (seconds)**
+   from 1 to 300 (default 2) and select **Save event action**. Repeat with the
+   same topic and a **Save to Blob** action to record video too. Recording
+   quiet time is independent of sound duration.
+3. Keep HomeApp open and connected on your laptop. Sound is on by default.
+   If the browser blocks autoplay, click anywhere or press a key in HomeApp
+   to allow future alerts. [Settings](http://localhost:5180/settings) remembers
+   your choice across tabs and browser restarts for this site. Each open tab
+   can play alerts, so keep one open to avoid duplicates. Recording continues
+   without a browser.
+
+The browser loops or cuts the sound to the selected duration. Motion updates
+don't extend it. A motion-end notification rearms the next alert without
+stopping playback. A new motion event restarts that sound rather than
+overlapping it. Until the camera reports its first motion end, a 30-second
+gap between motion notifications also rearms the alert. Initialization and
+deletion notifications don't play a sound. Linux Docker needs no audio
+device. The classic chime uses HomeApp's generated WAV. The bundled
+[Doorbell by frosty ham](https://opengameart.org/content/doorbell) is
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/). Both work offline.
+
 ## Save ONVIF event recordings to Azure Blob Storage
 
 1. Open [Actions](http://localhost:5180/actions) and select **Add Save to Blob action**.
    Enter a name, a private Azure Blob container SAS URL with **Create** and
    **Write** permissions, and an optional folder prefix such as `cameras/front-door`.
-2. Open the saved ONVIF device under **Device integrations**. Under **Recording
+2. Open the saved ONVIF device under **Device integrations**. Under **Event
    actions**, choose an **Event trigger**, then pick an existing **Action to run**
    and set **Quiet time (seconds)** before selecting **Save event action**.
    If no events are listed, make the device generate an event first.

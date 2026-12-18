@@ -10,9 +10,36 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
 {
     private sealed record RunningDevice(Device Device, OnvifClient Camera, DoorbellMonitor Monitor)
     {
+        internal volatile SoundTrigger[] Sounds = [];
         internal RecordingActionBinding[] Bindings { get; set; } = [];
         internal MotionRecorder? Recorder { get; set; }
     }
+
+    internal sealed class SoundTrigger(RecordingActionBinding binding)
+    {
+        internal RecordingActionBinding Binding { get; } = binding;
+        private DateTimeOffset? lastMotion;
+        private bool reportsMotionEnd;
+
+        internal bool ShouldPlay(DateTimeOffset received, XElement message)
+        {
+            if (Binding.Topic == null || !DoorbellMonitor.MatchesTopic(message, Binding.Topic)) return false;
+            var motion = DoorbellMonitor.MotionState(message);
+            if (motion == null) return true;
+            if (motion == DoorbellMonitor.MotionEvent.Ended)
+            {
+                reportsMotionEnd = true;
+                lastMotion = null;
+                return false;
+            }
+            // Some cameras send only active notifications, without an end transition.
+            var play = lastMotion == null || (!reportsMotionEnd && received - lastMotion >= TimeSpan.FromSeconds(30));
+            lastMotion = received;
+            return play;
+        }
+    }
+
+    internal event Action<long, RecordingActionBinding>? SoundRequested;
 
     private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
     private readonly Dictionary<long, RunningDevice> running = [];
@@ -29,6 +56,9 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                 foreach (var pair in running.ToArray())
                     if (devices.GetValueOrDefault(pair.Key) != pair.Value.Device)
                         await StopDeviceAsync(pair.Key);
+
+                foreach (var device in running.Values)
+                    await RefreshRecordersAsync(device, stoppingToken);
 
                 foreach (var device in devices.Values.Where(d => !running.ContainsKey(d.Id)))
                 {
@@ -52,7 +82,15 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                             }
                             Record(device.Id, label, result);
                         };
-                        running.Add(device.Id, new(device, camera, monitor));
+                        var current = new RunningDevice(device, camera, monitor);
+                        running.Add(device.Id, current);
+                        monitor.NotificationReceived += (received, message) =>
+                        {
+                            foreach (var trigger in current.Sounds)
+                                if (trigger.ShouldPlay(received, message))
+                                    SoundRequested?.Invoke(device.Id, trigger.Binding);
+                        };
+                        await RefreshRecordersAsync(current, stoppingToken);
                         await monitor.StartAsync(stoppingToken);
                     }
                     catch (CryptographicException)
@@ -61,8 +99,6 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                         Record(device.Id, "Credentials unavailable. Edit the device and enter its password again.", null);
                     }
                 }
-                foreach (var device in running.Values)
-                    await RefreshRecordersAsync(device, stoppingToken);
             }
         }
         finally
@@ -88,7 +124,12 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
 
     private async Task RefreshRecordersAsync(RunningDevice device, CancellationToken token)
     {
-        var bindings = store.RecordingActionBindings(device.Device.Id).ToArray();
+        var actions = store.RecordingActionBindings(device.Device.Id);
+        var previous = device.Sounds;
+        device.Sounds = actions.Where(action => action.Sound != null)
+            .Select(action => previous.FirstOrDefault(trigger => trigger.Binding == action) ?? new SoundTrigger(action))
+            .ToArray();
+        var bindings = actions.Where(action => action.Sound == null).ToArray();
         if (bindings.SequenceEqual(device.Bindings)) return;
         if (device.Recorder != null) await StopRecorderAsync(device.Recorder);
         device.Recorder = null;

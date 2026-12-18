@@ -17,9 +17,13 @@ HomeApp doesn't import its credentials or browser-local history.
   descending log ID supports per-device history. Each insert and its pruning
   run in one transaction. Limits are 40 connection entries, 8 motion entries
   and 100 ONVIF notifications per device. Receipt times use Unix milliseconds.
-* `RecordingActions` stores Save to Blob destinations.
+* `RecordingActions` stores Save to Blob destinations when `Sound` is null.
+  Play Sound actions store a sound key and volume, not audio or credentials.
+  Rolling back `20261218230521` removes sound actions and their assignments.
   `DeviceRecordingActions` links reusable actions to saved devices and stores
-  their triggers and quiet times. Existing assignments default to 30 seconds.
+  their triggers, recording quiet times (default 30 seconds) and sound playback
+  durations (1 to 300 seconds). Migration `20261218232549` defaults playback to
+  2 seconds for existing assignments. Rolling it back discards custom durations.
   A null topic preserves an existing motion-detection trigger.
   `DeviceEventTopics` stores the distinct topics reported by each device,
   independently of the recent diagnostics. The recording queue is on disk,

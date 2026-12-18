@@ -171,6 +171,63 @@ public sealed class DeviceStoreTests
         }
     }
 
+    /// <summary>Checks that one motion topic can drive independent recording and browser actions.</summary>
+    [TestMethod]
+    public void GivenMotion_WhenSoundAndRecordingAreAssigned_BothSurviveReopenAndSoundCanBeRemoved()
+    {
+        var store = Open();
+        var device = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        const string topic = "Camera/Motion";
+        store.Append(device, new("Event", DateTimeOffset.Now, "Motion", Topic: topic));
+        store.SaveRecordingAction(null, "Video", "https://example.blob.core.windows.net/clips?sr=c&sig=fake", "");
+        store.SaveRecordingAction(null, "Chime", "", "", new("classic", 80));
+        var actions = store.RecordingActions();
+        var video = actions.Single(a => a.Name == "Video");
+        var chime = actions.Single(a => a.Name == "Chime");
+        var playback = new RecordingActionBinding(chime.Id, topic) { DurationSeconds = 300 };
+        store.AssignRecordingActions(device, [new(video.Id, topic, 60), playback]);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(device, [playback with { DurationSeconds = 301 }]));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(device, [playback with { DurationSeconds = 0 }]));
+        var sound = new BrowserSound("doorbell", 35);
+        store.SaveRecordingAction(chime.Id, "Bell", "", "", sound);
+
+        var reopened = Open();
+        var bindings = reopened.RecordingActionBindings(device);
+        Assert.AreEqual(playback with { Sound = sound }, bindings.Single(b => b.Sound != null));
+        var recording = bindings.Single(b => b.Sound == null);
+        Assert.AreEqual(new RecordingActionBinding(video.Id, topic, 60), recording);
+        reopened.AssignRecordingActions(device, [recording]);
+        Assert.AreEqual(recording, reopened.RecordingActionBindings(device).Single());
+    }
+
+    /// <summary>Motion end rearms the alert immediately, with a fallback for active-only cameras.</summary>
+    [TestMethod]
+    public void GivenMotionBurst_WhenEventsRepeat_PlaysOnceUntilEndOrMissingEndTimeout()
+    {
+        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+            { Sound = new("classic", 80), DurationSeconds = 1 });
+        var now = DateTimeOffset.UtcNow;
+        var message = XElement.Parse("""
+            <NotificationMessage xmlns:tt="http://www.onvif.org/ver10/schema">
+              <Topic>Camera/Motion</Topic>
+              <tt:Message PropertyOperation="Initialized"><tt:Data><tt:SimpleItem Name="IsMotion" Value="true"/></tt:Data></tt:Message>
+            </NotificationMessage>
+            """);
+        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        message.Descendants(OnvifClient.Schema + "Message").Single().SetAttributeValue("PropertyOperation", "Changed");
+        Assert.IsTrue(trigger.ShouldPlay(now, message));
+        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(29), message));
+        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(59), message));
+        var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
+        state.SetAttributeValue("Value", "false");
+        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(60), message));
+        state.SetAttributeValue("Value", "true");
+        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(61), message));
+        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(120), message));
+    }
+
     [TestMethod]
     public void GivenSharedAction_WhenAssigned_UsesEachDevicesObservedTopicAfterReopen()
     {
@@ -275,12 +332,18 @@ public sealed class DeviceStoreTests
         var back = upgraded.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
         upgraded.Append(back, new("Event", DateTimeOffset.Now, "Camera/Motion Changed", Topic: "Camera/Motion"));
         upgraded.AssignRecordingActions(back, [new(bindings[0].ActionId, "Camera/Motion", 60)]);
+        // Reload the schema upgraded by DeviceStore on a separate connection before running DDL.
+        connection.Close();
+        connection.Open();
         var rollback = File.ReadAllText(Path.Combine(upgrade, "rollback.sql"));
-        var quietTimeRollback = File.ReadAllText(Path.Combine(migrations, "20261218222352", "rollback.sql"));
+        var laterRollbacks = string.Join(Environment.NewLine, Directory.GetDirectories(migrations)
+            .Where(path => StringComparer.Ordinal.Compare(path, upgrade) > 0)
+            .OrderDescending(StringComparer.Ordinal)
+            .Select(path => File.ReadAllText(Path.Combine(path, "rollback.sql"))));
         using (var incompatible = connection.BeginTransaction())
         {
             command.Transaction = incompatible;
-            command.CommandText = quietTimeRollback;
+            command.CommandText = laterRollbacks;
             command.ExecuteNonQuery();
             command.CommandText = rollback;
             Assert.ThrowsExactly<SqliteException>(() => command.ExecuteNonQuery());
@@ -290,7 +353,7 @@ public sealed class DeviceStoreTests
 
         using var transaction = connection.BeginTransaction();
         command.Transaction = transaction;
-        command.CommandText = quietTimeRollback;
+        command.CommandText = laterRollbacks;
         command.ExecuteNonQuery();
         command.CommandText = rollback;
         command.ExecuteNonQuery();
