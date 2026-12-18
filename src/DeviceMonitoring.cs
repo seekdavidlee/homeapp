@@ -1,0 +1,129 @@
+using System.Security.Cryptography;
+using System.Threading.Channels;
+using System.Xml.Linq;
+using Microsoft.Data.Sqlite;
+
+namespace HomeApp;
+
+internal sealed class DeviceMonitoring(DeviceStore store, ILogger<DoorbellMonitor> logger) : BackgroundService
+{
+    private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
+    private readonly Dictionary<long, (Device Device, OnvifClient Camera, DoorbellMonitor Monitor)> running = [];
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        store.DevicesChanged += Refresh;
+        try
+        {
+            Refresh();
+            await foreach (var _ in changes.Reader.ReadAllAsync(stoppingToken))
+            {
+                var devices = store.List().Where(d => d.Protocol == "ONVIF").ToDictionary(d => d.Id);
+                foreach (var pair in running.ToArray())
+                    if (devices.GetValueOrDefault(pair.Key) != pair.Value.Device)
+                        await StopDeviceAsync(pair.Key);
+
+                foreach (var device in devices.Values.Where(d => !running.ContainsKey(d.Id)))
+                {
+                    try
+                    {
+                        var camera = new OnvifClient(device.Endpoint, device.Username, store.Password(device));
+                        var monitor = new DoorbellMonitor(camera, logger, chimeEnabled: false);
+                        var connected = false;
+                        var subscribed = false;
+                        monitor.Updated += (label, result) =>
+                        {
+                            if (monitor.LastCheck != null && !connected)
+                            {
+                                connected = true;
+                                Record(device.Id, "Camera responding", null);
+                            }
+                            if (result != null && !subscribed)
+                            {
+                                subscribed = true;
+                                Record(device.Id, "Listening for camera events", null);
+                            }
+                            Record(device.Id, label, result);
+                        };
+                        running.Add(device.Id, (device, camera, monitor));
+                        await monitor.StartAsync(stoppingToken);
+                    }
+                    catch (CryptographicException)
+                    {
+                        logger.LogError("Cannot decrypt credentials for device {DeviceId}", device.Id);
+                        Record(device.Id, "Credentials unavailable. Edit the device and enter its password again.", null);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            store.DevicesChanged -= Refresh;
+            await Task.WhenAll(running.Keys.ToArray().Select(StopDeviceAsync));
+        }
+    }
+
+    private void Refresh() => changes.Writer.TryWrite(true);
+
+    private async Task StopDeviceAsync(long id)
+    {
+        var (_, camera, monitor) = running[id];
+        running.Remove(id);
+        using (camera)
+        using (monitor)
+            await monitor.StopAsync(CancellationToken.None);
+    }
+
+    private void Record(long id, string? label, XElement? result)
+    {
+        try
+        {
+            if (label != null) store.Append(id, new("Connection", DateTimeOffset.Now, label));
+            if (result == null) return;
+            foreach (var entry in Notifications(result))
+                store.Append(id, entry);
+        }
+        catch (SqliteException ex)
+        {
+            logger.LogError(ex, "Failed to save logs for device {DeviceId}", id);
+        }
+    }
+
+    internal static IEnumerable<DeviceLog> Notifications(XElement result)
+    {
+        foreach (var message in DoorbellMonitor.Notifications(result))
+        {
+            var topic = message.Elements().FirstOrDefault(e => e.Name.LocalName == "Topic")?.Value.Trim();
+            var data = message.Descendants(OnvifClient.Schema + "Message").FirstOrDefault();
+            var received = DateTimeOffset.Now;
+            var operation = data?.Attribute("PropertyOperation")?.Value;
+            var label = string.IsNullOrEmpty(topic) ? "No topic" : topic;
+            if (label.Contains("://")) label = "[redacted]";
+            yield return new("Event", received, $"{label} {operation}".TrimEnd(), EventDetails(data ?? message));
+            var motion = DoorbellMonitor.MotionState(message) switch
+            {
+                DoorbellMonitor.MotionEvent.Active => "Motion detected",
+                DoorbellMonitor.MotionEvent.Ended => "Motion ended",
+                DoorbellMonitor.MotionEvent.Update => "Motion update",
+                _ => null
+            };
+            if (motion != null) yield return new("Motion", received, motion);
+        }
+    }
+
+    internal static string EventDetails(XElement message)
+    {
+        var fields = message.Descendants().Where(e => e.Name.LocalName == "SimpleItem")
+            .Take(24).Select(item =>
+            {
+                var name = item.Attribute("Name")?.Value ?? "Item";
+                var value = item.Attribute("Value")?.Value ?? item.Value;
+                if (new[] { "password", "credential", "secret", "token", "verification", "uri", "url" }
+                    .Any(key => name.Contains(key, StringComparison.OrdinalIgnoreCase)) || value.Contains("://"))
+                    value = "[redacted]";
+                return $"{item.Parent?.Name.LocalName}.{name}={value}";
+            });
+        var details = string.Join("  |  ", fields);
+        return details.Length > 512 ? details[..512] + "..." : details;
+    }
+}

@@ -46,11 +46,14 @@ internal sealed class Configuration : IConfiguration
             return remote?.GetValueOrDefault(key);
         }
 
-        var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
         DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint(ReadSetting("DEVICE_IP", requireNonBlank: true));
-        if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
-            password = ReadSetting("VERIFICATION_CODE", requireNonBlank: true);
-        DoorbellPassword = password;
+        if (DoorbellEndpoint is not null)
+        {
+            var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
+            if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
+                password = ReadSetting("VERIFICATION_CODE", requireNonBlank: true);
+            DoorbellPassword = password;
+        }
 
         DashboardHost = ReadSetting("HOMEAPP_DASHBOARD_HOST")?.Trim();
         if (dashboard && !string.IsNullOrEmpty(DashboardHost) &&
@@ -59,17 +62,24 @@ internal sealed class Configuration : IConfiguration
 
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
-        RecordingsRoot = DoorbellEndpoint.IsLoopback ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
+        DataRoot = dashboard ? ReadSetting("HOMEAPP_DATA_ROOT") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.DoNotVerify), "HomeApp") : "";
+        if (dashboard && !Path.IsPathFullyQualified(DataRoot))
+            throw new InvalidDataException("Set HOMEAPP_DATA_ROOT to an absolute directory.");
+        RecordingsRoot = DoorbellEndpoint?.IsLoopback == true ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
             ReadSetting("HOMEAPP_RECORDINGS_ROOT") ??
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
         BlobSasUri = dashboard ? ReadBlobSasUri(ReadSetting("HOMEAPP_BLOB_SAS_URL")) : null;
     }
 
-    public Uri DoorbellEndpoint { get; }
+    /// <inheritdoc/>
+    public Uri? DoorbellEndpoint { get; }
     public string? DoorbellPassword { get; }
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
     public string RecordingsRoot { get; }
+    public string DataRoot { get; }
     public Uri? BlobSasUri { get; }
 
     private static async Task<Dictionary<string, string>> ReadRemoteSettingsAsync(HttpClient client, string location)
@@ -124,8 +134,10 @@ internal sealed class Configuration : IConfiguration
         throw new InvalidDataException("Set HOMEAPP_BLOB_SAS_URL to a full HTTPS Blob container SAS URL, or unset it for local-only recording.");
     }
 
-    private static Uri ReadDoorbellEndpoint(string? deviceIp)
+    private static Uri? ReadDoorbellEndpoint(string? deviceIp)
     {
+        if (string.IsNullOrWhiteSpace(deviceIp)) return null;
+
         if (!IPAddress.TryParse(deviceIp, out var address))
             throw new InvalidDataException("Set DEVICE_IP to a valid IP address in the environment, .env, or CONFIG_FILE.");
 

@@ -11,8 +11,9 @@ Windows PC chime.
 ## Set up the connection
 
 Install the .NET 10 SDK and make sure your computer can reach the doorbell.
-Enable ONVIF on the device if it isn't already enabled. In the project root,
-set these values in `.env`, replacing the examples with your own:
+You only need a doorbell connection for the CLI report or the legacy Front door
+view. To configure one, enable ONVIF on the device and set these values in a
+`.env` file in the project root, replacing the examples with your own:
 
 ```dotenv
 DEVICE_IP=192.0.2.10
@@ -28,11 +29,12 @@ using `--env-file .env`. Keep `.env` out of version control.
 
 | Setting                      | Purpose                                                                        |
 |------------------------------|--------------------------------------------------------------------------------|
-| `DEVICE_IP`                  | Doorbell IP address.                                                           |
+| `DEVICE_IP`                  | Legacy doorbell IP address. Omit for a dashboard with saved devices only.     |
 | `VERIFICATION_CODE`          | Doorbell verification code. Omit the entry to be prompted in a local terminal. |
 | `HOMEAPP_DOORBELL_PASSWORD`  | Optional password override for `VERIFICATION_CODE`.                           |
 | `HOMEAPP_BLOB_SAS_URL`        | Optional HTTPS container SAS URL for motion recordings.                       |
 | `HOMEAPP_RECORDINGS_ROOT`    | Optional directory for the `HomeApp` recordings folder.                       |
+| `HOMEAPP_DATA_ROOT`          | Absolute directory for the device database and password protection keys.       |
 | `HOMEAPP_DASHBOARD_HOST`     | Optional hostname or IPv4 address to allow for dashboard requests.            |
 | `HOMEAPP_DASHBOARD_BIND_ALL`  | Set to `true` to listen beyond localhost. Leave unset for same-PC direct use.  |
 
@@ -40,7 +42,7 @@ To enter the verification code at startup, leave both password settings unset
 in the process environment and omit them from `.env`. Do not add a blank
 `VERIFICATION_CODE=` entry to `.env`; HomeApp treats it as a configuration error.
 HomeApp prompts only in an interactive terminal; if input is redirected,
-provide a password before starting the app.
+provide a password before starting the app with a legacy doorbell.
 
 For direct LAN access, set `HOMEAPP_DASHBOARD_BIND_ALL=true` and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you use in the browser.
@@ -102,6 +104,60 @@ requires an H.264 RTSP profile. Motion recording also requires ONVIF motion
 events and saves video-only MP4 files to the `HomeApp` folder inside your
 Windows Videos folder.
 
+## Manage device integrations
+
+Choose **Device integrations** on the dashboard or open
+<http://localhost:5180/integrations>. You can use Device integrations and
+Database without setting `DEVICE_IP` or a verification code. Saved devices
+don't replace the legacy doorbell or trigger its PC chime or motion recordings.
+
+1. Choose ONVIF or RTSP and enter a display name.
+2. For ONVIF, enter a private LAN IP address or a full HTTP or HTTPS device
+   service URL. The default path is `/onvif/device_service`. For RTSP, enter
+   the full stream URL, such as `rtsp://192.168.1.20:554/live`.
+3. ONVIF requires a username and password or verification code. For RTSP,
+   enter credentials only if the stream requires them. To remove saved RTSP
+   credentials, edit the device and clear both fields.
+4. Select **Save device**. Use the left navigation to reopen a device for
+   H.264 live video, snapshots, logs or **Edit device**.
+
+HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
+connections run only while viewing video. Recent logs survive restarts.
+Clearing a log removes that category for the selected device for all viewers.
+
+The default Windows location is `%LOCALAPPDATA%\HomeApp`. Docker stores the
+database and keys under `/data/integrations` in the existing volume. Restrict
+access to both and back them up together. Anyone with dashboard access can
+change devices. HTTP does not protect passwords in transit. Keep the dashboard
+on localhost or a trusted network. See the [SQLite migration design](docs/database-migrations.md).
+
+## Back up and restore the database
+
+Open [Database](http://localhost:5180/database) on the trusted dashboard.
+Anyone with dashboard access can change the backup destination or replace
+the database. Use a secure connection or localhost when entering secrets.
+Paste a separate HTTPS Azure Blob container SAS URL with read, write, list and
+delete permissions. Use a private container dedicated to this HomeApp instance.
+HomeApp protects the SAS under `HOMEAPP_DATA_ROOT`. Leave the
+field blank to keep it when changing the schedule.
+
+Choose hourly on the hour or daily at a server-local time. Check the displayed
+zone, especially in Docker. The dashboard's .NET background service runs only
+while the dashboard is running. Missed times aren't replayed. Use **Back up now**
+to test the saved destination. Backups use `yyyy/MM/dd/devices-HHmmss-<id>.db.protected`
+and contain SQLite devices and logs, not recordings, settings or keys.
+Protected snapshots are limited to 64 MiB. **Keep backups for (days)** defaults to
+60 when blank and accepts 1–90 days. The background service checks hourly while
+HomeApp is running and deletes matching backup blobs only when their Azure last
+modified time is older than the retention window. Update existing SAS URLs to
+include delete permission. This does not affect the live SQLite database.
+
+Keep a separate secure copy of the full `keys` directory. Without those keys,
+HomeApp can't decrypt backups. To recover on another installation, restore
+the keys before startup and configure the same container. In **Restore**,
+select the backup and confirm. HomeApp verifies it before replacing the live
+database and refreshing monitors. Back up current data first to keep a way back.
+
 ## Run with Docker
 
 Build the Linux container image from the project root using Docker in Linux
@@ -111,8 +167,10 @@ container mode:
 docker build -t homeapp .
 ```
 
-Pass `DEVICE_IP` and `VERIFICATION_CODE` (or `CONFIG_FILE`) when creating the container, not
-when building the image. `--env-file .env` passes the values as environment
+If you use the legacy doorbell, pass `DEVICE_IP` and `VERIFICATION_CODE` (or
+`CONFIG_FILE`) when creating the container, not when building the image. For a
+saved-device-only setup with no `.env` file, omit `--env-file .env` from the
+commands below. `--env-file .env` passes the values as environment
 variables without copying the file into the image. For Docker, use unquoted
 `KEY=value` entries. You can also use `--env DEVICE_IP --env VERIFICATION_CODE`
 to pass variables already set in your shell. `HOMEAPP_DOORBELL_PASSWORD`, if
@@ -122,12 +180,23 @@ passed, takes priority over `VERIFICATION_CODE`.
 docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/data homeapp
 ```
 
+To store data in a Windows folder instead of the named volume, use this
+PowerShell command:
+
+```powershell
+docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v "C:\HomeApp\Data:/data" homeapp
+```
+
+Reuse the same volume or folder whenever you recreate the container. Mounting
+`/data` keeps the SQLite database and password keys in `/data/integrations`
+alongside recordings in `/data/HomeApp`. Without an explicit mount, Docker
+creates an anonymous volume that `--rm` deletes when the container exits.
+Switching to an empty folder doesn't copy data from an existing volume.
+
 The container starts the dashboard by default. Open <http://localhost:5180>
 on the Docker host. Keep the port published to `127.0.0.1` unless you need
 LAN access. The container needs network access to the doorbell's ONVIF
-and RTSP services. The named volume keeps recordings in `/data/HomeApp`
-when the container is removed. The Windows PC chime is not available in
-the Linux container.
+and RTSP services. The Windows PC chime is not available in the Linux container.
 
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in

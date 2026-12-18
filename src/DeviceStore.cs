@@ -1,0 +1,199 @@
+using System.Net;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
+
+namespace HomeApp;
+
+internal sealed record Device(long Id, string Name, string Protocol, Uri Endpoint, string Username,
+    string ProtectedPassword, long Revision);
+
+internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "");
+
+internal sealed class DeviceStore(string file, IDataProtector protector)
+{
+    private readonly string connectionString = new SqliteConnectionStringBuilder
+    {
+        DataSource = file, ForeignKeys = true, Pooling = false, DefaultTimeout = 5
+    }.ToString();
+
+    internal event Action<long>? LogsChanged;
+    internal event Action? DevicesChanged;
+    internal event Action? Restored;
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        return connection;
+    }
+
+    internal void Initialize()
+    {
+        using var connection = Open();
+        SchemaInitializer.Initialize(connection, Path.Combine(AppContext.BaseDirectory, "Migrations"));
+    }
+
+    internal void Snapshot(string path)
+    {
+        using var source = Open();
+        using var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = path, Pooling = false }.ToString());
+        destination.Open();
+        source.BackupDatabase(destination);
+    }
+
+    internal void Restore(string path)
+    {
+        using var source = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+        source.Open();
+        using var check = source.CreateCommand();
+        check.CommandText = "PRAGMA integrity_check";
+        if (check.ExecuteScalar() as string != "ok")
+            throw new InvalidDataException("The backup failed SQLite integrity checks.");
+        check.CommandText = "SELECT COUNT(*) FROM SchemaMigrations";
+        if (check.ExecuteScalar() is not long count || count == 0)
+            throw new InvalidDataException("Missing database migration history.");
+        SchemaInitializer.Initialize(source, Path.Combine(AppContext.BaseDirectory, "Migrations"));
+        check.CommandText = "PRAGMA foreign_key_check";
+        if (check.ExecuteScalar() != null)
+            throw new InvalidDataException("The backup contains invalid device references.");
+        check.CommandText = "SELECT ProtectedPassword FROM Devices";
+        using (var reader = check.ExecuteReader())
+            while (reader.Read()) protector.Unprotect(reader.GetString(0));
+
+        // SQLite commits the destination in one transaction, without replacing open files.
+        using var destination = Open();
+        source.BackupDatabase(destination);
+        DevicesChanged?.Invoke();
+        Restored?.Invoke();
+    }
+
+    internal List<Device> List()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision
+            FROM Devices ORDER BY DisplayName COLLATE NOCASE, Id
+            """;
+        using var reader = command.ExecuteReader();
+        List<Device> devices = [];
+        while (reader.Read())
+            devices.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                new Uri(reader.GetString(3)), reader.GetString(4), reader.GetString(5), reader.GetInt64(6)));
+        return devices;
+    }
+
+    internal string Password(Device device) => protector.Unprotect(device.ProtectedPassword);
+
+    internal NetworkCredential? RtspCredentials(Device device) =>
+        device.Username.Length == 0 ? null : new NetworkCredential(device.Username, Password(device));
+
+    internal long Save(Device? previous, string name, string protocol, string address, string username, string password)
+    {
+        name = name.Trim();
+        username = username.Trim();
+        address = address.Trim();
+        if (name.Length is 0 or > 100) throw new InvalidDataException("Enter a display name of up to 100 characters.");
+        if (protocol == "ONVIF" && IPAddress.TryParse(address, out var ip))
+            address = new UriBuilder("http", ip.ToString()) { Path = "/onvif/device_service" }.Uri.AbsoluteUri;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var endpoint) ||
+            !IPAddress.TryParse(endpoint.Host, out var host) || !IsLocalNetwork(host) ||
+            endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.Port == 0 ||
+            protocol switch
+            {
+                "ONVIF" => endpoint.Scheme is not ("http" or "https") || endpoint.Query.Length != 0,
+                "RTSP" => endpoint.Scheme != "rtsp",
+                _ => true
+            })
+            throw new InvalidDataException("Use a private LAN IP address and the correct protocol. Enter credentials separately.");
+        if (protocol == "ONVIF" && username.Length == 0)
+            throw new InvalidDataException("Enter the ONVIF username.");
+        var retain = previous != null && password.Length == 0 && username.Length != 0;
+        if (username.Length == 0 && password.Length != 0)
+            throw new InvalidDataException("Enter a username when providing a password.");
+        if (retain && (previous!.Endpoint.AbsoluteUri != endpoint.AbsoluteUri || previous.Username != username || previous.Protocol != protocol))
+            throw new InvalidDataException("Re-enter the password when changing the address, protocol or username.");
+        if (!retain && protocol == "ONVIF" && string.IsNullOrWhiteSpace(password))
+            throw new InvalidDataException("Enter the ONVIF password or verification code.");
+
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = previous == null ? """
+            INSERT INTO Devices (DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES ($name, $protocol, $endpoint, $username, $password) RETURNING Id
+            """ : """
+            UPDATE Devices SET DisplayName=$name, Protocol=$protocol, Endpoint=$endpoint,
+                Username=$username, ProtectedPassword=$password, Revision=Revision+1
+            WHERE Id=$id AND Revision=$revision RETURNING Id
+            """;
+        if (previous != null)
+        {
+            command.Parameters.AddWithValue("$id", previous.Id);
+            command.Parameters.AddWithValue("$revision", previous.Revision);
+        }
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$protocol", protocol);
+        command.Parameters.AddWithValue("$endpoint", endpoint.AbsoluteUri);
+        command.Parameters.AddWithValue("$username", username);
+        command.Parameters.AddWithValue("$password", retain ? previous!.ProtectedPassword : protector.Protect(password));
+        if (command.ExecuteScalar() is not long id)
+            throw new InvalidDataException("This device changed in another session. Reload before editing.");
+        DevicesChanged?.Invoke();
+        return id;
+    }
+
+    private static bool IsLocalNetwork(IPAddress address) =>
+        address.IsIPv6UniqueLocal || address.GetAddressBytes() is
+            [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
+
+    internal void Append(long id, DeviceLog entry)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
+            VALUES ($id, $kind, $time, $label, $details);
+            DELETE FROM DeviceLogs WHERE DeviceId=$id AND Kind=$kind AND Id < (
+                SELECT Id FROM DeviceLogs WHERE DeviceId=$id AND Kind=$kind ORDER BY Id DESC LIMIT 1 OFFSET $offset
+            );
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$kind", entry.Kind);
+        command.Parameters.AddWithValue("$time", entry.Received.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$label", entry.Label);
+        command.Parameters.AddWithValue("$details", entry.Details);
+        command.Parameters.AddWithValue("$offset", entry.Kind switch { "Connection" => 39, "Motion" => 7, _ => 99 });
+        command.ExecuteNonQuery();
+        transaction.Commit();
+        LogsChanged?.Invoke(id);
+    }
+
+    internal List<DeviceLog> Logs(long id)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Kind, Received, Label, Details FROM DeviceLogs WHERE DeviceId=$id ORDER BY Id DESC";
+        command.Parameters.AddWithValue("$id", id);
+        using var reader = command.ExecuteReader();
+        List<DeviceLog> entries = [];
+        while (reader.Read())
+            entries.Add(new(reader.GetString(0), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1)).ToLocalTime(),
+                reader.GetString(2), reader.GetString(3)));
+        return entries;
+    }
+
+    internal void Clear(long id, string kind)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM DeviceLogs WHERE DeviceId=$id AND Kind=$kind";
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$kind", kind);
+        command.ExecuteNonQuery();
+        LogsChanged?.Invoke(id);
+    }
+}

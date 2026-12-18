@@ -1,0 +1,163 @@
+@using Microsoft.AspNetCore.Components.Web
+@inject DatabaseBackups Backups
+@implements IDisposable
+
+<main class="integrations" data-enhance-nav="false">
+    <nav aria-label="Database navigation">
+        <a href="/">&#8592; Dashboard</a>
+        <small>DATABASE</small>
+        <a href="/database" aria-current="@(!RestoreView ? "page" : null)">Backup setup</a>
+        <a href="/database/restore" aria-current="@(RestoreView ? "page" : null)">Restore</a>
+    </nav>
+    <div>
+        <header>
+            <div><small>HOMEAPP / DATABASE</small><h1>@(RestoreView ? "Restore" : "Backup setup")</h1></div>
+            @if (Backups.Settings != null)
+            {
+                @if (RestoreView)
+                {
+                    <button disabled="@busy" @onclick="Refresh">Refresh</button>
+                }
+                else
+                {
+                    <button disabled="@busy" @onclick="BackupNow">Back up now</button>
+                }
+            }
+        </header>
+        @if (busy) { <p role="status">Working...</p> }
+        @if (error != null) { <p class="warning" role="alert">@error</p> }
+        @if (!RestoreView)
+        {
+            <section class="panel">
+                <h2>Azure Blob Storage</h2>
+                <p>Back up saved devices and logs. Use a private container with read, write, list and delete permissions.
+                    Keep a separate copy of your HomeApp keys to restore these encrypted backups.</p>
+                <form @onsubmit="Save" @onsubmit:preventDefault>
+                    <label>Container SAS URL
+                        <input type="password" autocomplete="new-password" @bind="url" required="@(Backups.Settings == null)"
+                               placeholder="@(Backups.Settings == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
+                    </label>
+                    <label>Backup frequency
+                        <select @bind="frequency">
+                            <option value="hourly">Hourly, on the hour</option>
+                            <option value="daily">Daily</option>
+                        </select>
+                    </label>
+                    @if (frequency == "daily")
+                    {
+                        <label>Daily backup time<input type="time" required @bind="time" /></label>
+                    }
+                    <label>Keep backups for (days)
+                        <input type="number" min="1" max="90" placeholder="60" @bind="retentionDays" />
+                    </label>
+                    <p>Defaults to 60 days when blank. Older backup copies are deleted automatically.</p>
+                    <p>Server time: @TimeZoneInfo.Local.Id (@DateTimeOffset.Now.ToString("HH:mm zzz")).
+                        Backups use yyyy/MM/dd folders.</p>
+                    <button disabled="@busy" type="submit">Save settings</button>
+                </form>
+                <p role="status">@Backups.Status</p>
+            </section>
+        }
+        else if (Backups.Settings == null)
+        {
+            <p><a href="/database">Set up a backup container</a> before restoring.</p>
+        }
+        else if (selected is { } backup)
+        {
+            <section class="panel">
+                <h2>Replace the current database?</h2>
+                <p>@backup.Name</p>
+                <p class="warning">This immediately replaces all saved devices and logs, discards later changes
+                    and refreshes device monitors. Back up the current database first if you need those changes.</p>
+                <button disabled="@busy" @onclick="() => Restore(backup)">Confirm restore</button>
+                <button disabled="@busy" @onclick="() => selected = null">Cancel</button>
+            </section>
+        }
+        else
+        {
+            @if (restored != null) { <p role="status">Restored @restored. Device monitors are refreshing.</p> }
+            <section class="panel">
+                <h2>Available backups</h2>
+                <p>Upload times in @TimeZoneInfo.Local.Id, newest first.</p>
+                @if (items is { Count: 0 }) { <p>No database backups found.</p> }
+                <ol>
+                    @foreach (var item in items ?? [])
+                    {
+                        <li>
+                            <div><strong>@item.Uploaded.ToString("yyyy-MM-dd HH:mm:ss zzz")</strong>
+                                &middot; @item.Size.ToString("N0") bytes<br />@item.Name</div>
+                            <button disabled="@busy" @onclick="() => Select(item)">Restore</button>
+                        </li>
+                    }
+                </ol>
+            </section>
+        }
+    </div>
+</main>
+
+@code {
+    [Parameter] public bool RestoreView { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private string url = "";
+    private string frequency = "hourly";
+    private bool busy;
+    private TimeOnly time = new(2, 0);
+    private int? retentionDays;
+    private string? error, restored;
+    private List<DatabaseBackup>? items;
+    private DatabaseBackup? selected;
+
+    protected override async Task OnInitializedAsync()
+    {
+        retentionDays = Backups.Settings?.RetentionDays;
+        if (Backups.Settings?.DailyAt is { } start)
+        {
+            frequency = "daily";
+            time = start;
+        }
+        if (RestoreView && Backups.Settings != null) await Refresh();
+    }
+
+    private Task Save() => Run(async () =>
+    {
+        await Backups.SaveAsync(url, frequency == "daily" ? time : null, retentionDays);
+        url = "";
+    });
+
+    private Task BackupNow() => Run(() => Backups.BackupAsync(DateTimeOffset.Now, lifetime.Token));
+
+    private Task Refresh() => Run(async () =>
+    {
+        selected = null;
+        items = await Backups.ListAsync(lifetime.Token);
+    });
+
+    private void Select(DatabaseBackup item)
+    {
+        restored = error = null;
+        selected = item;
+    }
+
+    private Task Restore(DatabaseBackup item) => Run(async () =>
+    {
+        await Backups.RestoreAsync(item, lifetime.Token);
+        restored = item.Name;
+        selected = null;
+    });
+
+    private async Task Run(Func<Task> operation)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try { await operation(); }
+        catch (Exception ex) when (DatabaseBackups.IsExpected(ex)) { error = DatabaseBackups.Message(ex); }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -33,10 +33,10 @@ internal sealed class OnvifClient : IDisposable
     public Task<XElement> GetDeviceInformationAsync(CancellationToken cancellation = default) =>
         SendAsync(endpoint, new XElement(Device + "GetDeviceInformation"), cancellation: cancellation);
 
-    public async Task<XElement> GetCapabilitiesAsync()
+    public async Task<XElement> GetCapabilitiesAsync(CancellationToken cancellation = default)
     {
         var response = await SendAsync(endpoint, new XElement(Device + "GetCapabilities",
-            new XElement(Device + "Category", "All")));
+            new XElement(Device + "Category", "All")), cancellation: cancellation);
         return response.Element(Device + "Capabilities")
             ?? throw new InvalidDataException("Missing ONVIF capabilities.");
     }
@@ -120,11 +120,17 @@ internal sealed class OnvifClient : IDisposable
         var uri = await GetMediaUriAsync(capabilities, token, snapshot: false);
         if (uri.Scheme != "rtsp" || uri.Host != endpoint.Host)
             throw new InvalidDataException("Unexpected video service address.");
-        return new RtspClientSharp.ConnectionParameters(uri, credential)
-        {
-            RequiredTracks = RtspClientSharp.RequiredTracks.Video,
-            ConnectTimeout = TimeSpan.FromSeconds(10)
-        };
+        return VideoConnection(uri, credential);
+    }
+
+    internal static RtspClientSharp.ConnectionParameters VideoConnection(Uri uri, NetworkCredential? credential)
+    {
+        var connection = credential == null
+            ? new RtspClientSharp.ConnectionParameters(uri)
+            : new RtspClientSharp.ConnectionParameters(uri, credential);
+        connection.RequiredTracks = RtspClientSharp.RequiredTracks.Video;
+        connection.ConnectTimeout = TimeSpan.FromSeconds(10);
+        return connection;
     }
 
     public async IAsyncEnumerable<XElement> WatchEventsAsync(XElement capabilities,

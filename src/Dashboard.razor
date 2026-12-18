@@ -1,53 +1,38 @@
 @using Microsoft.AspNetCore.Components.Web
 @using Microsoft.JSInterop
-@inject OnvifClient Camera
-@inject DoorbellMonitor Monitor
-@inject MotionRecorder Recorder
-@inject BlobRecordingUploader BlobUploader
+@inject DeviceStore Store
+@inject IServiceProvider Services
 @inject IJSRuntime JS
 @implements IDisposable
 
+@if (DeviceId != null)
+{
+    @if (live) { <span role="status" class="badge active">Live</span> }
+    @if (logError != null) { <p role="alert" class="warning">@logError</p> }
+    @Video
+}
+else if (LegacyMonitor is { } monitor)
+{
+    var recorder = Services.GetRequiredService<MotionRecorder>();
+    var blobUploader = Services.GetRequiredService<BlobRecordingUploader>();
 <main>
     <header>
         <div><small>HOMEAPP / DOORBELL</small><h1>Front door</h1></div>
+        <a href="/integrations" data-enhance-nav="false">Device integrations</a>
+        <a href="/database" data-enhance-nav="false">Database</a>
         <span class="badge @(live ? "active" : "")">@(live ? "Live" : status)</span>
     </header>
     <div class="grid">
-        <section>
-            <div class="monitor">
-                <canvas @ref="screen" aria-label="Front door video"></canvas>
-                <video @ref="player" aria-label="Front door video" muted playsinline hidden></video>
-                @if (!live)
-                {
-                    <div class="overlay">
-                        <p role="status">@status</p>
-                        @if (failed)
-                        {
-                            <button @onclick="ConnectAsync">Reconnect</button>
-                        }
-                    </div>
-                }
-            </div>
-            <footer>
-                <select aria-label="Stream quality" value="@selected" @onchange="ChangeProfile" disabled="@(profiles.Length == 0)">
-                    @foreach (var p in profiles)
-                    {
-                        <option value="@p.Token" selected="@(p.Token == selected)">@p.Name &middot; @p.Size</option>
-                    }
-                </select>
-                <button disabled="@(!live)" onclick="doorVideo.capture()">Save snapshot</button>
-            </footer>
-            <p id="capture-error" role="alert" hidden>Could not save the current frame.</p>
-        </section>
+        @Video
         <aside>
             <section class="panel">
                 <h2>Motion recordings</h2>
-                <p role="status">@Recorder.Status</p>
-                @if (BlobUploader.Enabled)
+                <p role="status">@recorder.Status</p>
+                @if (blobUploader.Enabled)
                 {
                     <p>Video only. Stops after 30 quiet seconds. Kept locally until uploaded to Azure Blob.</p>
-                    <p role="status">@BlobUploader.Status</p>
-                    @if (BlobUploader.Error is { } uploadError)
+                    <p role="status">@blobUploader.Status</p>
+                    @if (blobUploader.Error is { } uploadError)
                     {
                         <p role="alert" class="warning">@uploadError</p>
                     }
@@ -56,36 +41,36 @@
                 {
                     <p>Video only. Stops after 30 quiet seconds. Kept for 7 days.</p>
                 }
-                <code style="overflow-wrap:anywhere">@Recorder.Folder</code>
-                @if (Recorder.LastSaved != null)
+                <code style="overflow-wrap:anywhere">@recorder.Folder</code>
+                @if (recorder.LastSaved != null)
                 {
-                    <p style="overflow-wrap:anywhere">Last saved: @Recorder.LastSaved</p>
+                    <p style="overflow-wrap:anywhere">Last saved: @recorder.LastSaved</p>
                 }
-                @if (Recorder.StorageError != null)
+                @if (recorder.StorageError != null)
                 {
-                    <p role="alert" class="warning">@Recorder.StorageError</p>
+                    <p role="alert" class="warning">@recorder.StorageError</p>
                 }
             </section>
             <section class="panel">
                 <h2>PC doorbell chime</h2>
-                <p role="status">@Monitor.ChimeStatus</p>
+                <p role="status">@monitor.ChimeStatus</p>
                 <button disabled="@testing" @onclick="TestChimeAsync">@(testing ? "Playing..." : "Test chime")</button>
                 @if (testResult != null) { <p role="status">@testResult</p> }
             </section>
             <section class="panel">
                 <h2>Connection monitor</h2>
-                <p role="status" class="@(Monitor.CheckFailed ? "warning" : "")">
-                    @(Monitor.CheckFailed ? "Camera check failed" : Monitor.LastCheck == null ? "Waiting for camera" : "Camera responding")
+                <p role="status" class="@(monitor.CheckFailed ? "warning" : "")">
+                    @(monitor.CheckFailed ? "Camera check failed" : monitor.LastCheck == null ? "Waiting for camera" : "Camera responding")
                 </p>
                 <dl>
                     <dt>Last video frame</dt><dd>@Clock(lastFrame)</dd>
-                    <dt>Last camera check</dt><dd>@Clock(Monitor.LastCheck)</dd>
-                    <dt>Last event response</dt><dd>@Clock(Monitor.LastPull)</dd>
+                    <dt>Last camera check</dt><dd>@Clock(monitor.LastCheck)</dd>
+                    <dt>Last event response</dt><dd>@Clock(monitor.LastPull)</dd>
                 </dl>
             </section>
             <section class="panel">
                 <h2>Motion activity</h2>
-                <p role="status">@Monitor.EventStatus</p>
+                <p role="status">@monitor.EventStatus</p>
                 <ol aria-live="polite">
                     @foreach (var entry in history)
                     {
@@ -125,7 +110,7 @@
             <h2 id="events-title">ONVIF event diagnostics</h2>
             <button disabled="@(events.Count == 0)" @onclick="events.Clear">Clear events</button>
         </header>
-        <p>@Monitor.EventStatus. Showing the latest @EventLimit notifications, newest first. Times are local receipt times.</p>
+        <p>@monitor.EventStatus. Showing the latest @EventLimit notifications, newest first. Times are local receipt times.</p>
         @if (events.Count == 0)
         {
             <p>No events yet. Walk past the camera, then press the doorbell and compare the topics and values.</p>
@@ -147,3 +132,50 @@
         }
     </section>
 </main>
+}
+else
+{
+    <main>
+        <header>
+            <div><small>HOMEAPP / DOORBELL</small><h1>Front door</h1></div>
+            <a href="/integrations" data-enhance-nav="false">Device integrations</a>
+            <a href="/database" data-enhance-nav="false">Database</a>
+        </header>
+        <section class="panel">
+            <h2>No legacy doorbell configured</h2>
+            <p>Add or open a saved camera in <a href="/integrations" data-enhance-nav="false">Device integrations</a>.</p>
+        </section>
+    </main>
+}
+
+@code {
+    private RenderFragment Video => @<section>
+        <div class="monitor">
+            <canvas @ref="screen" aria-label="@(device?.Name ?? "Front door") video"></canvas>
+            <video @ref="player" aria-label="@(device?.Name ?? "Front door") video" muted playsinline hidden></video>
+            @if (!live)
+            {
+                <div class="overlay">
+                    <p role="status">@status</p>
+                    @if (failed)
+                    {
+                        <button @onclick="ConnectAsync">Reconnect</button>
+                    }
+                </div>
+            }
+        </div>
+        <footer>
+            @if (device?.Protocol != "RTSP")
+            {
+                <select aria-label="Stream quality" value="@selected" @onchange="ChangeProfile" disabled="@(profiles.Length == 0)">
+                    @foreach (var p in profiles)
+                    {
+                        <option value="@p.Token" selected="@(p.Token == selected)">@p.Name &middot; @p.Size</option>
+                    }
+                </select>
+            }
+            <button disabled="@(!live)" onclick="doorVideo.capture()">Save snapshot</button>
+        </footer>
+        <p id="capture-error" role="alert" hidden>Could not save the current frame.</p>
+    </section>;
+}

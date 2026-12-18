@@ -1,16 +1,27 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 using System.Security.Authentication;
 using System.Threading.Channels;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
+using RtspClientSharp;
 using RtspClientSharp.Rtsp;
 
 namespace HomeApp;
 
 public partial class Dashboard
 {
+    /// <summary>Identifies a saved live view. Omit for the original doorbell dashboard.</summary>
+    [Parameter] public long? DeviceId { get; set; }
+    private Device? device;
+    private OnvifClient? savedCamera;
+    private OnvifClient Camera => savedCamera ?? Services.GetRequiredService<OnvifClient>();
+    private DoorbellMonitor? LegacyMonitor { get; set; }
+    private ConnectionParameters? rtspConnection;
+    private string? logError;
     private sealed record Profile(string Token, string Name, string Size, string Encoding);
     private static readonly XNamespace Schema = OnvifClient.Schema;
     private readonly CancellationTokenSource lifetime = new();
@@ -33,13 +44,30 @@ public partial class Dashboard
 
     private void Record(string label)
     {
+        if (DeviceId is long id)
+        {
+            try
+            {
+                Store.Append(id, new("Connection", DateTimeOffset.Now, label));
+                logError = null;
+            }
+            catch (SqliteException)
+            {
+                logError = "Could not save video connection history. Check database storage.";
+            }
+            return;
+        }
         connections.Insert(0, (DateTimeOffset.Now, label));
         if (connections.Count > 40) connections.RemoveAt(40);
     }
 
     private static string Clock(DateTimeOffset? time) => time?.ToString("HH:mm:ss.fff") ?? "Waiting";
 
-    protected override void OnInitialized() => Monitor.Updated += OnUpdate;
+    protected override void OnInitialized()
+    {
+        if (DeviceId == null && (LegacyMonitor = Services.GetService<DoorbellMonitor>()) is { } monitor)
+            monitor.Updated += OnUpdate;
+    }
 
     private async Task TestChimeAsync()
     {
@@ -50,7 +78,7 @@ public partial class Dashboard
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender) =>
-        firstRender ? ConnectAsync() : Task.CompletedTask;
+        firstRender && (DeviceId != null || LegacyMonitor != null) ? ConnectAsync() : Task.CompletedTask;
 
     private async Task ConnectAsync()
     {
@@ -59,12 +87,27 @@ public partial class Dashboard
         StateHasChanged();
         try
         {
+            if (DeviceId is long id && savedCamera == null && rtspConnection == null)
+            {
+                device = Store.List().Single(d => d.Id == id);
+                if (device.Protocol == "RTSP")
+                    rtspConnection = OnvifClient.VideoConnection(device.Endpoint, Store.RtspCredentials(device));
+                else
+                    savedCamera = new OnvifClient(device.Endpoint, device.Username, Store.Password(device));
+            }
+            if (rtspConnection != null)
+            {
+                selected = "RTSP";
+                StartVideo();
+                return;
+            }
             if (profiles.Length == 0)
             {
                 var device = await Camera.GetDeviceInformationAsync(lifetime.Token);
                 model = device.Element(OnvifClient.Device + "Model")?.Value ?? "-";
                 firmware = device.Element(OnvifClient.Device + "FirmwareVersion")?.Value ?? "-";
-                capabilities = await Camera.GetCapabilitiesAsync();
+                capabilities = await Camera.GetCapabilitiesAsync(lifetime.Token);
+                if (lifetime.IsCancellationRequested) return;
                 var available = await Camera.GetProfilesAsync(capabilities);
                 profiles = (from profile in available
                             let token = (string?)profile.Attribute("token")
@@ -81,11 +124,17 @@ public partial class Dashboard
             }
             StartVideo();
         }
-        catch (Exception ex) when (CameraError(ex))
+        catch (Exception ex) when (CameraError(ex) || ex is CryptographicException or SqliteException)
         {
             if (lifetime.IsCancellationRequested) return;
             failed = true;
-            status = "Camera unavailable. Check the connection, verification code and H.264 profiles.";
+            status = ex switch
+            {
+                CryptographicException => "Credentials unavailable. Edit the device and enter its password again.",
+                SqliteException => "Device database unavailable.",
+                _ => "Camera unavailable. Check the connection, verification code and H.264 profiles."
+            };
+            if (DeviceId != null) Record(status);
             StateHasChanged();
         }
     }
@@ -154,7 +203,7 @@ public partial class Dashboard
         var mode = await JS.InvokeAsync<string>("doorVideo.reset", cancellation, screen, player);
         using var mp4 = mode == "media-source" ? new LiveMp4() : null;
         if (mode is not ("webcodecs" or "media-source")) throw new NotSupportedException();
-        var connection = await Camera.GetVideoConnectionAsync(capabilities!, token);
+        var connection = rtspConnection ?? await Camera.GetVideoConnectionAsync(capabilities!, token);
         cancellation.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var fragmentReceived = Stopwatch.GetTimestamp();
@@ -188,7 +237,7 @@ public partial class Dashboard
             lastFrame = DateTimeOffset.FromUnixTimeMilliseconds(drawn).ToLocalTime();
             if (!live)
             {
-                Record($"Video live ({token})");
+                Record(DeviceId == null ? $"Video live ({token})" : "Video live");
                 live = true;
                 failed = false;
                 StateHasChanged();
@@ -212,7 +261,7 @@ public partial class Dashboard
                     var received = DateTimeOffset.Now;
                     var operation = data?.Attribute("PropertyOperation")?.Value;
                     events.Insert(0, new EventEntry(received, string.IsNullOrEmpty(topic) ? "No topic" : topic,
-                        operation ?? "", EventDetails(data ?? message)));
+                        operation ?? "", DeviceMonitoring.EventDetails(data ?? message)));
                     if (events.Count > EventLimit) events.RemoveAt(EventLimit);
 
                     var label = DoorbellMonitor.MotionState(message) switch
@@ -231,29 +280,14 @@ public partial class Dashboard
         });
     }
 
-    private static string EventDetails(XElement message)
-    {
-        var fields = message.Descendants().Where(e => e.Name.LocalName == "SimpleItem")
-            .Take(24).Select(item =>
-            {
-                var name = item.Attribute("Name")?.Value ?? "Item";
-                var value = item.Attribute("Value")?.Value ?? item.Value;
-                if (new[] { "password", "credential", "secret", "token", "verification", "uri", "url" }
-                    .Any(key => name.Contains(key, StringComparison.OrdinalIgnoreCase)) || value.Contains("://"))
-                    value = "[redacted]";
-                return $"{item.Parent?.Name.LocalName}.{name}={value}";
-            });
-        var details = string.Join("  |  ", fields);
-        return details.Length > 512 ? details[..512] + "..." : details;
-    }
-
     private static bool CameraError(Exception ex) =>
         ex is HttpRequestException or InvalidDataException or XmlException or OperationCanceledException;
 
     public void Dispose()
     {
-        Monitor.Updated -= OnUpdate;
+        if (LegacyMonitor is { } monitor) monitor.Updated -= OnUpdate;
         lifetime.Cancel();
+        savedCamera?.Dispose();
         playback?.Dispose();
         lifetime.Dispose();
     }

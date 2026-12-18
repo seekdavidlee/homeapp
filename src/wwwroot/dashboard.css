@@ -35,4 +35,22 @@ dd { text-align: right; overflow-wrap: anywhere; }
 .diagnostics li div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .diagnostics strong { color: #72ebc8; }
 .diagnostics code { display: block; margin-top: 4px; color: #c4d2de; }
-@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+a { color: #72ebc8; }
+.integrations { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; overflow-wrap: anywhere; }
+.integrations nav { display: flex; flex-direction: column; gap: 6px; border-right: 1px solid #293640; padding-right: 16px; }
+.integrations nav a { padding: 12px; border-radius: 8px; text-decoration: none; }
+.integrations nav a:hover, .integrations nav [aria-current] { background: #12352e; }
+.integrations nav small { margin: 20px 12px 0; }
+.integrations nav span { display: block; color: #a3b7c6; font-size: .8rem; }
+.integrations form, .integrations label { display: grid; gap: 8px; min-width: 0; }
+.integrations form { margin-top: 16px; gap: 18px; max-width: 620px; }
+.integrations form p { margin: 0; }
+.integrations form a { margin-left: 16px; }
+.integrations input { min-width: 0; border-radius: 8px; border: 1px solid #384b58; background: #0e151b; padding: 10px 14px; font: inherit; }
+.integrations .monitor { aspect-ratio: 16/9; }
+.integrations .badge { margin-left: 12px; }
+.integrations > div > section { margin-top: 16px; }
+@media (max-width: 860px) {
+    .grid, .integrations { grid-template-columns: minmax(0, 1fr); }
+    .integrations nav { border-right: none; border-bottom: 1px solid #293640; padding: 0 0 12px; }
+}

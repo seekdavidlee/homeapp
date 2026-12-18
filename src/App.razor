@@ -1,4 +1,8 @@
 @page "/"
+@page "/integrations"
+@page "/integrations/{DeviceId:long}"
+@page "/database"
+@page "/database/restore"
 @using Microsoft.AspNetCore.Components.Web
 <!DOCTYPE html>
 <html lang="en">
@@ -7,12 +11,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>Front door | HomeApp</title>
+    <title>@(DatabasePage ? "Database" : IntegrationsPage ? "Device integrations" : "Front door") | HomeApp</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>
-    <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    @if (DatabasePage)
+    {
+        <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
+                  @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (IntegrationsPage)
+    {
+        <Integrations DeviceId="DeviceId" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else
+    {
+        <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
     <script src="@Assets["video.js"]"></script>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 </html>
+
+@code {
+    [CascadingParameter] private HttpContext Context { get; set; } = default!;
+    private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
+    private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
+    private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
+        ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;
+}

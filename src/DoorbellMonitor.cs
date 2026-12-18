@@ -3,7 +3,7 @@ using System.Xml.Linq;
 
 namespace HomeApp;
 
-internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonitor> logger) : BackgroundService
+internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonitor> logger, bool chimeEnabled = true) : BackgroundService
 {
     private readonly PressDetector detector = new();
     public event Action<string?, XElement?>? Updated;
@@ -42,7 +42,7 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
                 CheckFailed = true;
                 Updated?.Invoke($"Camera check failed. Last success: {LastCheck:HH:mm:ss.fff}", null);
                 var lostConnection = ex is OperationCanceledException or HttpRequestException { StatusCode: null };
-                if (!lostConnection || LastCheck == null || !detector.ShouldRing(DateTimeOffset.Now)) continue;
+                if (!chimeEnabled || !lostConnection || LastCheck == null || !detector.ShouldRing(DateTimeOffset.Now)) continue;
 
                 var alert = $"Possible doorbell press at {DateTimeOffset.Now:HH:mm:ss}";
                 ChimeStatus = alert;
@@ -67,7 +67,7 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
             {
                 EventStatus = "Subscribing to camera events";
                 Updated?.Invoke(null, null);
-                var services = await camera.GetCapabilitiesAsync();
+                var services = await camera.GetCapabilitiesAsync(cancellation);
                 await foreach (var result in camera.WatchEventsAsync(services, cancellation))
                 {
                     var received = DateTimeOffset.UtcNow;

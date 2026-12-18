@@ -2,6 +2,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using HomeApp;
+using Microsoft.AspNetCore.DataProtection;
 
 Uri? simulatorEndpoint = null;
 var dashboard = args is ["--dashboard", ..];
@@ -27,7 +28,7 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or I
 }
 var endpoint = configuration.DoorbellEndpoint;
 var password = configuration.DoorbellPassword;
-if (string.IsNullOrWhiteSpace(password) && !Console.IsInputRedirected)
+if (endpoint is not null && string.IsNullOrWhiteSpace(password) && !Console.IsInputRedirected)
 {
     Console.Write($"Doorbell verification code for admin at {endpoint.Host} (hidden): ");
     var input = new StringBuilder();
@@ -42,7 +43,7 @@ if (string.IsNullOrWhiteSpace(password) && !Console.IsInputRedirected)
     password = input.ToString();
 }
 
-if (string.IsNullOrWhiteSpace(password))
+if (endpoint is not null && string.IsNullOrWhiteSpace(password))
 {
     Console.Error.WriteLine("Enter a verification code, or set HOMEAPP_DOORBELL_PASSWORD or VERIFICATION_CODE in the environment, .env, or CONFIG_FILE.");
     return 1;
@@ -52,6 +53,17 @@ if (dashboard)
 {
     var builder = WebApplication.CreateBuilder();
     builder.Services.AddSingleton(configuration);
+    var dataRoot = configuration.DataRoot;
+    Directory.CreateDirectory(dataRoot);
+    var protection = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(dataRoot, "keys")),
+        options => options.SetApplicationName("HomeApp.Integrations"));
+    var devices = new DeviceStore(Path.Combine(dataRoot, "devices.db"), protection.CreateProtector("DevicePassword.v1"));
+    devices.Initialize();
+    builder.Services.AddSingleton(devices);
+    builder.Services.AddSingleton(provider => new DatabaseBackups(devices, dataRoot,
+        protection.CreateProtector("DatabaseBackups.v1"), provider.GetRequiredService<ILogger<DatabaseBackups>>()));
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<DatabaseBackups>());
+    builder.Services.AddHostedService<DeviceMonitoring>();
     builder.WebHost.UseStaticWebAssets();
     builder.WebHost.ConfigureKestrel(options =>
     {
@@ -60,20 +72,23 @@ if (dashboard)
         else
             options.ListenLocalhost(5180);
     });
-    builder.Services.AddSingleton(_ => new OnvifClient(endpoint, "admin", password));
-    builder.Services.AddSingleton<HomeApp.DoorbellMonitor>();
-    builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.DoorbellMonitor>());
-    builder.Services.AddSingleton(provider => new HomeApp.MotionRecorder(
-        provider.GetRequiredService<OnvifClient>(), provider.GetRequiredService<HomeApp.DoorbellMonitor>(),
-        provider.GetRequiredService<ILogger<HomeApp.MotionRecorder>>(),
-        configuration.RecordingsRoot, configuration.BlobSasUri != null));
-    builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.MotionRecorder>());
-    if (configuration.BlobSasUri is { } blobSasUri)
-        builder.Services.AddSingleton<IRecordingUploadClient>(_ => new AzureBlobRecordingClient(blobSasUri));
-    builder.Services.AddSingleton(provider => new BlobRecordingUploader(
-        provider.GetRequiredService<MotionRecorder>().Folder, provider.GetRequiredService<ILogger<BlobRecordingUploader>>(),
-        provider.GetService<IRecordingUploadClient>()));
-    builder.Services.AddHostedService(provider => provider.GetRequiredService<BlobRecordingUploader>());
+    if (endpoint is not null && password is not null)
+    {
+        builder.Services.AddSingleton(_ => new OnvifClient(endpoint, "admin", password));
+        builder.Services.AddSingleton<HomeApp.DoorbellMonitor>();
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.DoorbellMonitor>());
+        builder.Services.AddSingleton(provider => new HomeApp.MotionRecorder(
+            provider.GetRequiredService<OnvifClient>(), provider.GetRequiredService<HomeApp.DoorbellMonitor>(),
+            provider.GetRequiredService<ILogger<HomeApp.MotionRecorder>>(),
+            configuration.RecordingsRoot, configuration.BlobSasUri != null));
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.MotionRecorder>());
+        if (configuration.BlobSasUri is { } blobSasUri)
+            builder.Services.AddSingleton<IRecordingUploadClient>(_ => new AzureBlobRecordingClient(blobSasUri));
+        builder.Services.AddSingleton(provider => new BlobRecordingUploader(
+            provider.GetRequiredService<MotionRecorder>().Folder, provider.GetRequiredService<ILogger<BlobRecordingUploader>>(),
+            provider.GetService<IRecordingUploadClient>()));
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<BlobRecordingUploader>());
+    }
     builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
         options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));
     var app = builder.Build();
@@ -97,6 +112,12 @@ if (dashboard)
     app.MapRazorComponents<HomeApp.App>().AddInteractiveServerRenderMode();
     await app.RunAsync();
     return 0;
+}
+
+if (endpoint is null || password is null)
+{
+    Console.Error.WriteLine("Cannot load HomeApp configuration: Set DEVICE_IP to a valid IP address in the environment, .env, or CONFIG_FILE.");
+    return 1;
 }
 
 try

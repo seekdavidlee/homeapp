@@ -12,6 +12,26 @@ public sealed class ConfigurationTests
     public void Cleanup() => File.Delete(_envPath);
 
     [TestMethod]
+    [DataRow(null)]
+    [DataRow(" ")]
+    public void GivenNoDeviceIp_WhenLaunchingDashboard_NoLegacyDoorbellIsConfigured(string? deviceIp)
+    {
+        var config = new Configuration(null, true, _envPath, key => key == "DEVICE_IP" ? deviceIp : null);
+
+        Assert.IsNull(config.DoorbellEndpoint);
+        Assert.IsNull(config.DoorbellPassword);
+    }
+
+    [TestMethod]
+    public void GivenInvalidDeviceIp_WhenLaunchingDashboard_RejectsDeviceIp()
+    {
+        var error = Assert.ThrowsExactly<InvalidDataException>(
+            () => new Configuration(null, true, _envPath, key => key == "DEVICE_IP" ? "not-an-address" : null));
+
+        StringAssert.Contains(error.Message, "DEVICE_IP");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task GivenOnlyConfigFile_WhenStarted_LoadsRemoteSettings(bool useProcessEnvironment)
@@ -35,7 +55,7 @@ public sealed class ConfigurationTests
         var config = await Configuration.LoadAsync(null, true, _envPath,
             key => key == "CONFIG_FILE" && useProcessEnvironment ? url : null, client);
 
-        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint.Host);
+        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint?.Host);
         Assert.AreEqual("example=code", config.DoorbellPassword);
     }
 
@@ -55,7 +75,7 @@ public sealed class ConfigurationTests
         var config = await Configuration.LoadAsync(null, true, _envPath,
             key => key == "VERIFICATION_CODE" ? "process-code" : null, client);
 
-        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint.Host);
+        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint?.Host);
         Assert.AreEqual("process-code", config.DoorbellPassword);
     }
 
@@ -109,7 +129,7 @@ public sealed class ConfigurationTests
 
         var config = new Configuration(null, true, _envPath, _ => null);
 
-        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint.Host);
+        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint?.Host);
         Assert.AreEqual("example override", config.DoorbellPassword);
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
@@ -135,7 +155,7 @@ public sealed class ConfigurationTests
             _ => null
         });
 
-        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint.Host);
+        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint?.Host);
         Assert.AreEqual("example-code", config.DoorbellPassword);
         Assert.IsFalse(config.DashboardBindAll);
         Assert.IsNull(config.BlobSasUri);

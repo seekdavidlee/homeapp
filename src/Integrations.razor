@@ -1,0 +1,202 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<main class="integrations" data-enhance-nav="false">
+    <nav aria-label="Device navigation">
+        <a href="/">&#8592; Dashboard</a>
+        <a href="/database">Database</a>
+        <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
+        <small>DEVICES</small>
+        @foreach (var item in devices)
+        {
+            <a href="/integrations/@item.Id" aria-current="@(DeviceId == item.Id ? "page" : null)">
+                @item.Name <span>@item.Protocol</span>
+            </a>
+        }
+        @if (devices.Count == 0) { <p>No saved devices yet.</p> }
+    </nav>
+    <div>
+        <header>
+            <div>
+                <small>HOMEAPP / DEVICE INTEGRATIONS</small>
+                <h1>@(device?.Name ?? "Device integrations")</h1>
+            </div>
+            @if (device != null && !editing)
+            {
+                <button @onclick="Edit">Edit device</button>
+            }
+        </header>
+        @if (error != null) { <p role="alert" class="warning">@error</p> }
+        @if (editing)
+        {
+            <section class="panel">
+                <h2>@(device == null ? "Add a device" : "Edit device")</h2>
+                <form @onsubmit="Save" @onsubmit:preventDefault>
+                    <label>Integration
+                        <select @bind="protocol" @bind:after="ChangeProtocol" disabled="@(device != null)">
+                            <option>ONVIF</option>
+                            <option>RTSP</option>
+                        </select>
+                    </label>
+                    <label>Display name
+                        <input required maxlength="100" @bind="name" placeholder="Front door" />
+                    </label>
+                    <label>
+                        @(protocol == "ONVIF" ? "Device IP or ONVIF service URL" : "RTSP stream URL")
+                        <input required maxlength="2048" @bind="address"
+                               placeholder="@(protocol == "ONVIF" ? "192.168.1.20" : "rtsp://192.168.1.20:554/stream")" />
+                    </label>
+                    <p>Use a private LAN IP and an H.264 stream. Keep passwords and tokens out of the URL.
+                        @(protocol == "ONVIF" ? "HomeApp discovers streams and monitors events in the background." : "Video connects while you view this device.")</p>
+                    @if (protocol == "RTSP")
+                    {
+                        <p>Leave both credential fields empty if the stream does not require authentication.</p>
+                    }
+                    <label>Username
+                        <input autocomplete="off" required="@(protocol == "ONVIF")" @bind="username" />
+                    </label>
+                    <label>Password or verification code
+                        <input type="password" autocomplete="new-password" @bind="password"
+                               required="@(device == null && protocol == "ONVIF")" />
+                    </label>
+                    @if (device != null)
+                    {
+                        <p>Leave the password blank to keep it. Re-enter it if you change the address or username.
+                            @if (protocol == "RTSP")
+                            {
+                                <text>Clear both fields to remove saved credentials.</text>
+                            }
+                        </p>
+                    }
+                    <div>
+                        <button type="submit">@(device == null ? "Save device" : "Save changes")</button>
+                        @if (device != null) { <a href="/integrations/@device.Id">Cancel</a> }
+                    </div>
+                </form>
+            </section>
+        }
+        else if (device != null)
+        {
+            <small>@device.Protocol / @device.Endpoint.Host</small>
+            <Dashboard DeviceId="device.Id" />
+            @foreach (var (kind, title) in logGroups)
+            {
+                if (device.Protocol == "RTSP" && kind != "Connection") continue;
+                var entries = logs.Where(entry => entry.Kind == kind).ToList();
+                <section class="panel diagnostics">
+                    <header>
+                        <h2>@title</h2>
+                        <button disabled="@(entries.Count == 0)" @onclick="() => Clear(kind)">Clear @(kind == "Event" ? "events" : title.ToLowerInvariant())</button>
+                    </header>
+                    @if (entries.Count == 0) { <p>No entries yet.</p> }
+                    else
+                    {
+                        <ol tabindex="0" aria-label="@title">
+                            @foreach (var entry in entries)
+                            {
+                                <li>
+                                    <time>@entry.Received.ToString("yyyy-MM-dd HH:mm:ss.fff")</time>
+                                    <div>@entry.Label
+                                        @if (entry.Details.Length != 0) { <code>@entry.Details</code> }
+                                    </div>
+                                </li>
+                            }
+                        </ol>
+                    }
+                </section>
+            }
+        }
+    </div>
+</main>
+
+@code {
+    [Parameter] public long? DeviceId { get; set; }
+    private static readonly (string Kind, string Title)[] logGroups =
+        [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
+    private List<Device> devices = [];
+    private List<DeviceLog> logs = [];
+    private Device? device;
+    private bool editing;
+    private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
+    private string? error;
+
+    protected override void OnInitialized()
+    {
+        Store.Restored += Reload;
+        try
+        {
+            devices = Store.List();
+            if (DeviceId is not long id)
+            {
+                editing = true;
+                return;
+            }
+            device = devices.SingleOrDefault(d => d.Id == id);
+            if (device == null)
+            {
+                error = "Device not found. Select a saved device or add one.";
+                return;
+            }
+            Store.LogsChanged += OnLogsChanged;
+            logs = Store.Logs(id);
+        }
+        catch (SqliteException) { error = "Could not load device data. Check database storage."; }
+    }
+
+    private void OnLogsChanged(long id)
+    {
+        if (id != DeviceId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (editing) return;
+            try { logs = Store.Logs(id); }
+            catch (SqliteException) { error = "Could not refresh device logs."; }
+            StateHasChanged();
+        });
+    }
+
+    private void Clear(string kind)
+    {
+        try { Store.Clear(device!.Id, kind); }
+        catch (SqliteException) { error = "Could not clear device logs."; }
+    }
+
+    private void ChangeProtocol()
+    {
+        username = protocol == "ONVIF" ? "admin" : "";
+        address = password = "";
+    }
+
+    private void Edit()
+    {
+        editing = true;
+        protocol = device!.Protocol;
+        name = device.Name;
+        address = device.Endpoint.AbsoluteUri;
+        username = device.Username;
+    }
+
+    private void Save()
+    {
+        try
+        {
+            var id = Store.Save(device, name, protocol, address, username, password);
+            password = "";
+            Navigation.NavigateTo($"/integrations/{id}", forceLoad: true);
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (System.Security.Cryptography.CryptographicException) { error = "Could not protect the password. Check the key directory."; }
+        catch (SqliteException) { error = "Could not save this device. Check database storage."; }
+    }
+
+    private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations", forceLoad: true));
+
+    public void Dispose()
+    {
+        Store.Restored -= Reload;
+        Store.LogsChanged -= OnLogsChanged;
+    }
+}
