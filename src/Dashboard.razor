@@ -1,3 +1,4 @@
+@using System.Diagnostics
 @using Microsoft.Data.Sqlite
 @inject DeviceStore Store
 @implements IDisposable
@@ -9,19 +10,26 @@
 <SoundControls />
 @if (loadFailed)
 {
-    <p role="alert" class="warning">Could not load devices. Check database storage.</p>
+    <p role="alert" class="warning">Could not load dashboard cameras or settings. Check database storage.</p>
 }
-else if (devices.Count == 0 && !TilesOnly)
+else if (main == null && !TilesOnly)
 {
     <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
 else
 {
     <div class="camera-grid">
-        @foreach (var device in devices)
+        @if (main != null)
         {
-            <CascadingValue Value="device" IsFixed="true" @key="device">
-                <DeviceVideo IsDashboardTile="true" />
+            <CascadingValue Value="main" IsFixed="true" @key="main">
+                <DeviceVideo DashboardRole="Main camera" />
+            </CascadingValue>
+        }
+        @if (secondary != null)
+        {
+            <CascadingValue Value="secondary" IsFixed="true" @key="secondary">
+                <DeviceVideo DashboardRole="Rotating camera" NextCameraName="@(NextCamera?.Name)"
+                             RotationTimer="@(rotation == null ? null : (rotationStartedAt, rotationSeconds))" />
             </CascadingValue>
         }
     </div>
@@ -30,17 +38,27 @@ else
 @code {
     [Parameter] public bool TilesOnly { get; set; }
 
-    private List<Device> devices = [];
-    private bool loadFailed;
+    private Device? main, secondary;
+    private List<Device> otherCameras = [];
+    private int rotationSeconds;
+    private long rotationStartedAt;
+    private CancellationTokenSource? rotation;
+    private bool loadFailed, disposed;
+
+    private Device? NextCamera => otherCameras.Count > 1
+        ? otherCameras[(otherCameras.FindIndex(device => device.Id == secondary?.Id) + 1) % otherCameras.Count]
+        : null;
 
     protected override void OnInitialized()
     {
         Store.DevicesChanged += Refresh;
+        Store.DashboardSettingsChanged += Refresh;
         Load();
     }
 
     private void Refresh() => _ = InvokeAsync(() =>
     {
+        if (disposed) return;
         Load();
         StateHasChanged();
     });
@@ -49,11 +67,60 @@ else
     {
         try
         {
-            devices = Store.List();
+            var settings = Store.GetDashboardSettings();
+            var devices = Store.List();
+            var nextMain = devices.Find(device => device.Id == settings.MainDeviceId) ?? devices.FirstOrDefault();
+            otherCameras = devices.FindAll(device => device.Id != nextMain?.Id);
+            var nextSecondary = otherCameras.Find(device => device.Id == secondary?.Id) ?? otherCameras.FirstOrDefault();
+            var reset = nextMain?.Id != main?.Id || nextSecondary?.Id != secondary?.Id ||
+                settings.RotationSeconds != rotationSeconds;
+            main = nextMain;
+            secondary = nextSecondary;
+            rotationSeconds = settings.RotationSeconds;
+            if (reset || otherCameras.Count < 2) StopRotation();
+            if (otherCameras.Count > 1 && rotation == null)
+            {
+                rotation = new();
+                rotationStartedAt = Stopwatch.GetTimestamp();
+                _ = RotateAsync(rotation.Token);
+            }
             loadFailed = false;
         }
-        catch (SqliteException) { loadFailed = true; }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            StopRotation();
+            loadFailed = true;
+        }
     }
 
-    public void Dispose() => Store.DevicesChanged -= Refresh;
+    private async Task RotateAsync(CancellationToken cancellation)
+    {
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(rotationSeconds), cancellation);
+                if (cancellation.IsCancellationRequested) return;
+                secondary = NextCamera;
+                rotationStartedAt = Stopwatch.GetTimestamp();
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    }
+
+    private void StopRotation()
+    {
+        rotation?.Cancel();
+        rotation?.Dispose();
+        rotation = null;
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Store.DevicesChanged -= Refresh;
+        Store.DashboardSettingsChanged -= Refresh;
+        StopRotation();
+    }
 }

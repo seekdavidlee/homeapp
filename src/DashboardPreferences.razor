@@ -1,0 +1,58 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+
+<section class="panel">
+    <h2>Dashboard cameras</h2>
+    <p>Choose the main camera on its <a href="/integrations">Devices</a> page. The second view cycles through the other cameras.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                Camera rotation interval (seconds)
+                <input type="number" min="@DashboardSettings.MinRotationSeconds" max="@DashboardSettings.MaxRotationSeconds"
+                       step="1" required @bind="rotationSeconds" @bind:after="ClearFeedback" />
+            </label>
+            <div><button type="submit">Save rotation interval</button></div>
+        </form>
+    }
+    @if (error != null) { <p role="alert" class="warning">@error</p> }
+    @if (notice != null) { <p role="status">@notice</p> }
+</section>
+
+@code {
+    private int? rotationSeconds;
+    private bool loaded;
+    private string? error, notice;
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            rotationSeconds = Store.GetDashboardSettings().RotationSeconds;
+            loaded = true;
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not load dashboard settings. Check database storage."; }
+    }
+
+    private void ClearFeedback() => error = notice = null;
+
+    private void Save()
+    {
+        ClearFeedback();
+        if (rotationSeconds is not int seconds)
+        {
+            error = "Enter a whole number of seconds.";
+            return;
+        }
+
+        try
+        {
+            Store.SetRotationSeconds(seconds);
+            notice = "Camera rotation interval saved.";
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not save dashboard settings. Check database storage."; }
+    }
+}

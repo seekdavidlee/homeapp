@@ -14,8 +14,12 @@ namespace HomeApp;
 
 public partial class DeviceVideo
 {
-    /// <summary>Shows the dashboard device link instead of device-detail controls.</summary>
-    [Parameter] public bool IsDashboardTile { get; set; }
+    /// <summary>Labels a dashboard tile and shows its device link instead of device-detail controls.</summary>
+    [Parameter] public string? DashboardRole { get; set; }
+    /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
+    [Parameter] public string? NextCameraName { get; set; }
+    /// <summary>Supplies the start timestamp and duration of the current rotation interval.</summary>
+    [Parameter] public (long StartedAt, int Seconds)? RotationTimer { get; set; }
     [CascadingParameter] private Device Device { get; set; } = default!;
     private OnvifClient? savedCamera;
     private ConnectionParameters? rtspConnection;
@@ -30,6 +34,8 @@ public partial class DeviceVideo
     private Profile[] profiles = [];
     private string? defaultStreamToken;
     private string status = "Connecting";
+    private (long StartedAt, int Seconds)? renderedRotationTimer;
+    private string? rotationTimerStyle;
     private bool live, failed;
     private DateTimeOffset? lastFrame;
     private bool DefaultStreamUnavailable =>
@@ -52,6 +58,16 @@ public partial class DeviceVideo
 
     /// <inheritdoc/>
     protected override void OnInitialized() => defaultStreamToken = Device.DefaultStreamToken;
+
+    /// <inheritdoc/>
+    protected override void OnParametersSet()
+    {
+        if (RotationTimer == renderedRotationTimer) return;
+        renderedRotationTimer = RotationTimer;
+        rotationTimerStyle = RotationTimer is { } timer
+            ? FormattableString.Invariant($"--rotation-duration:{timer.Seconds}s;--rotation-delay:{-(long)Stopwatch.GetElapsedTime(timer.StartedAt).TotalMilliseconds}ms")
+            : null;
+    }
 
     /// <inheritdoc/>
     protected override Task OnAfterRenderAsync(bool firstRender) =>
