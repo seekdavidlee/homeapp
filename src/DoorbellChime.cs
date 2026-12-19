@@ -1,20 +1,8 @@
-using System.Runtime.InteropServices;
-
 namespace HomeApp;
 
 internal static class DoorbellChime
 {
-    private static readonly byte[] Melody = CreateMelody();
-
-    [DllImport("winmm.dll", EntryPoint = "PlaySoundW", ExactSpelling = true)]
-    private static extern bool PlaySound(byte[] sound, IntPtr module, uint flags);
-
-    public static Task<bool> PlayAsync()
-    {
-        const uint memory = 0x0004, noDefault = 0x0002;
-        // Synchronous playback keeps the WAV buffer pinned until Windows finishes.
-        return Task.Run(() => OperatingSystem.IsWindows() && PlaySound(Melody, IntPtr.Zero, memory | noDefault));
-    }
+    internal static readonly byte[] Melody = CreateMelody();
 
     private static byte[] CreateMelody()
     {

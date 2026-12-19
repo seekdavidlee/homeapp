@@ -8,10 +8,10 @@ RUN dotnet publish src/HomeApp.csproj --configuration Release --no-restore --out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 ENV HOMEAPP_DASHBOARD_BIND_ALL=true \
-    HOMEAPP_RECORDINGS_ROOT=/data
+    HOMEAPP_DATA_ROOT=/data/integrations
 RUN mkdir /data && chown "$APP_UID" /data
+VOLUME ["/data"]
 COPY --from=build /publish/ ./
 USER $APP_UID
 EXPOSE 5180
 ENTRYPOINT ["dotnet", "HomeApp.dll"]
-CMD ["--dashboard"]

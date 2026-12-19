@@ -1,72 +1,97 @@
-using System.Net;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
-    public Configuration(Uri? simulatorEndpoint, bool dashboard)
+    internal static async Task<Configuration> LoadAsync()
     {
-        var password = Environment.GetEnvironmentVariable("HOMEAPP_DOORBELL_PASSWORD");
-        DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint();
-        if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            password = Environment.GetEnvironmentVariable("VERIFICATION_CODE");
-            if (string.IsNullOrWhiteSpace(password))
-                password = ReadEnvValue("VERIFICATION_CODE");
-        }
-        DoorbellPassword = password;
+            Timeout = TimeSpan.FromSeconds(15),
+            MaxResponseContentBufferSize = 64 * 1024
+        };
+        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client);
+    }
 
-        DashboardHost = Environment.GetEnvironmentVariable("HOMEAPP_DASHBOARD_HOST")?.Trim();
-        if (dashboard && !string.IsNullOrEmpty(DashboardHost) &&
+    internal static async Task<Configuration> LoadAsync(string envPath,
+        Func<string, string?> readEnvironment, HttpClient client)
+    {
+        var envLines = new Lazy<string[]>(() => File.Exists(envPath) ? File.ReadAllLines(envPath) : []);
+        var location = readEnvironment("CONFIG_FILE") ?? ReadEnvValue(envLines.Value, "CONFIG_FILE");
+        var remote = string.IsNullOrWhiteSpace(location) ? null : await ReadRemoteSettingsAsync(client, location);
+        return new Configuration(envLines, readEnvironment, remote);
+    }
+
+    private Configuration(Lazy<string[]> envLines,
+        Func<string, string?> readEnvironment, Dictionary<string, string>? remote)
+    {
+        string? ReadSetting(string key)
+        {
+            var value = readEnvironment(key);
+            if (value is not null) return value;
+
+            var localValue = ReadEnvValue(envLines.Value, key);
+            if (localValue is not null)
+                return string.IsNullOrWhiteSpace(localValue) ? null : localValue;
+
+            return remote?.GetValueOrDefault(key);
+        }
+
+        DashboardHost = ReadSetting("HOMEAPP_DASHBOARD_HOST")?.Trim();
+        if (!string.IsNullOrEmpty(DashboardHost) &&
             Uri.CheckHostName(DashboardHost) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
             throw new InvalidDataException("Set HOMEAPP_DASHBOARD_HOST to a single hostname or IPv4 address without a scheme, port, or path.");
 
-        DashboardBindAll = string.Equals(Environment.GetEnvironmentVariable("HOMEAPP_DASHBOARD_BIND_ALL"),
+        DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
-        RecordingsRoot = DoorbellEndpoint.IsLoopback ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
-            Environment.GetEnvironmentVariable("HOMEAPP_RECORDINGS_ROOT") ??
-            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
-        BlobSasUri = dashboard ? ReadBlobSasUri() : null;
+        DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
+        if (!Path.IsPathFullyQualified(DataRoot))
+            throw new InvalidDataException("Set HOMEAPP_DATA_ROOT to an absolute directory.");
     }
 
-    public Uri DoorbellEndpoint { get; }
-    public string? DoorbellPassword { get; }
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
-    public string RecordingsRoot { get; }
-    public Uri? BlobSasUri { get; }
+    public string DataRoot { get; }
 
-    private static Uri? ReadBlobSasUri()
+    private static async Task<Dictionary<string, string>> ReadRemoteSettingsAsync(HttpClient client, string location)
     {
-        var value = Environment.GetEnvironmentVariable("HOMEAPP_BLOB_SAS_URL");
-        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (!Uri.TryCreate(location.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.HostNameType != UriHostNameType.Dns || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+            !uri.AbsolutePath.Trim('/').Contains('/') ||
+            !QueryHelpers.ParseQuery(uri.Query).TryGetValue("sig", out var signature) ||
+            signature.Count != 1 || string.IsNullOrWhiteSpace(signature[0]))
+            throw new InvalidDataException("Set CONFIG_FILE to a full HTTPS Blob SAS URL for the configuration file.");
 
-        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-            uri.HostNameType == UriHostNameType.Dns && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 &&
-            uri.AbsolutePath.Trim('/') is { Length: > 0 } container && !container.Contains('/'))
+        try
         {
-            var query = QueryHelpers.ParseQuery(uri.Query);
-            if (query.TryGetValue("sr", out var resource) && resource.Count == 1 && resource[0] == "c" &&
-                query.TryGetValue("sig", out var signature) && signature.Count == 1 && !string.IsNullOrWhiteSpace(signature[0]))
-                return uri;
+            using var response = await client.GetAsync(uri);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidDataException($"CONFIG_FILE returned HTTP {(int)response.StatusCode}. Check the blob path and SAS read access.");
+
+            var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+            using var reader = new StringReader(await response.Content.ReadAsStringAsync());
+            while (reader.ReadLine() is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith('#')) continue;
+                var separator = line.IndexOf('=');
+                var key = separator < 0 ? "" : line[..separator].Trim();
+                if (key.Length == 0 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') ||
+                    !TryUnquote(line[(separator + 1)..].Trim(), out var value) ||
+                    !settings.TryAdd(key, value))
+                    throw new InvalidDataException("CONFIG_FILE must contain valid .env entries with unique keys and matching quotes.");
+            }
+            return settings;
         }
-
-        throw new InvalidDataException("Set HOMEAPP_BLOB_SAS_URL to a full HTTPS Blob container SAS URL, or unset it for local-only recording.");
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            throw new InvalidDataException("Could not retrieve CONFIG_FILE. Check connectivity and ensure the file is at most 64 KiB.");
+        }
     }
 
-    private static Uri ReadDoorbellEndpoint()
-    {
-        var deviceIp = Environment.GetEnvironmentVariable("DEVICE_IP");
-        if (string.IsNullOrWhiteSpace(deviceIp))
-            deviceIp = ReadEnvValue("DEVICE_IP");
-        if (!IPAddress.TryParse(deviceIp, out var address))
-            throw new InvalidDataException("Set DEVICE_IP to a valid IP address in the environment or .env.");
-
-        return new UriBuilder(Uri.UriSchemeHttp, address.ToString()) { Path = "/onvif/device_service" }.Uri;
-    }
-
-    private static string? ReadEnvValue(string key)
+    private static string FindEnvFile()
     {
         var directory = new DirectoryInfo(Environment.CurrentDirectory);
         var path = Path.Combine(directory.FullName, ".env");
@@ -74,24 +99,29 @@ internal sealed class Configuration : IConfiguration
             File.Exists(Path.Combine(directory.FullName, "HomeApp.csproj")))
             path = Path.Combine(directory.Parent.FullName, ".env");
 
-        if (!File.Exists(path)) return null;
+        return path;
+    }
 
-        foreach (var line in File.ReadLines(path))
+    private static string? ReadEnvValue(string[] lines, string key)
+    {
+        foreach (var line in lines)
         {
             var separator = line.IndexOf('=');
             if (separator < 0 || line[..separator].Trim() != key) continue;
 
-            var value = line[(separator + 1)..].Trim();
-            if (value.StartsWith('"') || value.StartsWith('\''))
-            {
-                if (value.Length < 2 || value[^1] != value[0])
-                    throw new InvalidDataException($"Unmatched quote in {key} in .env.");
-                value = value[1..^1];
-            }
-            if (string.IsNullOrWhiteSpace(value))
-                throw new InvalidDataException($"{key} is empty in .env.");
+            if (!TryUnquote(line[(separator + 1)..].Trim(), out var value))
+                throw new InvalidDataException($"Unmatched quote in {key} in .env.");
             return value;
         }
         return null;
+    }
+
+    private static bool TryUnquote(string input, out string value)
+    {
+        value = input;
+        if (!input.StartsWith('"') && !input.StartsWith('\'')) return true;
+        if (input.Length < 2 || input[^1] != input[0]) return false;
+        value = input[1..^1];
+        return true;
     }
 }

@@ -9,18 +9,20 @@ namespace HomeApp.Tests;
 [TestClass]
 public sealed class LiveMp4Tests
 {
+    private const string Headers = "000000016742C00AD9097E5C0440000003004000000503C489920000000168CB83CB20";
+    internal const string Keyframe = Headers + "0000016588840FF118A00026FB1C000470638000AB949D75E0";
+    internal const string DeltaFrame = "000001419A381DE580";
+
     [TestMethod]
     public void StartsAtAKeyframeAndEmitsAnInitializationSegmentOnlyOnce()
     {
         using var live = new LiveMp4();
         // A generated 32x24 baseline-profile stream with a keyframe every two pictures.
-        const string headers = "000000016742C00AD9097E5C0440000003004000000503C489920000000168CB83CB20";
-        const string delta = "000001419A381DE580";
         string[] samples = [
-            headers + "0000016588840FF118A00026FB1C000470638000AB949D75E0", delta,
-            headers + "000001658882010F118A000284B1C00047D638000B0849D75E", delta,
-            headers + "000001658884043C4628000A12C700011F58E0002C21275D78", delta,
-            headers + "000001658882010F118A000284B1C00047D638000B0849D75E", "000001419A381BE580"
+            Keyframe, DeltaFrame,
+            Headers + "000001658882010F118A000284B1C00047D638000B0849D75E", DeltaFrame,
+            Headers + "000001658884043C4628000A12C700011F58E0002C21275D78", DeltaFrame,
+            Headers + "000001658882010F118A000284B1C00047D638000B0849D75E", "000001419A381BE580"
         ];
         var tick = Stopwatch.Frequency / 10;
 
