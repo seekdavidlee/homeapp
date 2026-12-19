@@ -12,28 +12,6 @@ public sealed class ConfigurationTests
     public void Cleanup() => File.Delete(_envPath);
 
     [TestMethod]
-    [DataRow(null)]
-    [DataRow(" ")]
-    [DataRow("192.0.2.10")]
-    [DataRow("not-an-address")]
-    public void GivenDeviceSettings_WhenLaunchingDashboard_IgnoresReportCredentials(string? deviceIp)
-    {
-        var config = new Configuration(null, true, _envPath, key => key == "DEVICE_IP" ? deviceIp : null);
-
-        Assert.IsNull(config.DoorbellEndpoint);
-        Assert.IsNull(config.DoorbellPassword);
-    }
-
-    [TestMethod]
-    public void GivenInvalidDeviceIp_WhenLaunchingReport_RejectsDeviceIp()
-    {
-        var error = Assert.ThrowsExactly<InvalidDataException>(
-            () => new Configuration(null, false, _envPath, key => key == "DEVICE_IP" ? "not-an-address" : null));
-
-        StringAssert.Contains(error.Message, "DEVICE_IP");
-    }
-
-    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task GivenOnlyConfigFile_WhenStarted_LoadsRemoteSettings(bool useProcessEnvironment)
@@ -48,17 +26,17 @@ public sealed class ConfigurationTests
                 Content = new StringContent("""
                     # Remote settings
 
-                    DEVICE_IP=192.0.2.10
-                    VERIFICATION_CODE='example=code'
+                    HOMEAPP_DASHBOARD_HOST='homeapp.test'
+                    HOMEAPP_DASHBOARD_BIND_ALL=true
                     """)
             };
         }));
 
-        var config = await Configuration.LoadAsync(null, false, _envPath,
+        var config = await Configuration.LoadAsync(_envPath,
             key => key == "CONFIG_FILE" && useProcessEnvironment ? url : null, client);
 
-        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint?.Host);
-        Assert.AreEqual("example=code", config.DoorbellPassword);
+        Assert.AreEqual("homeapp.test", config.DashboardHost);
+        Assert.IsTrue(config.DashboardBindAll);
     }
 
     [TestMethod]
@@ -66,39 +44,19 @@ public sealed class ConfigurationTests
     {
         File.WriteAllText(_envPath, """
             CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example
-            DEVICE_IP=192.0.2.20
-            VERIFICATION_CODE=local-code
+            HOMEAPP_DASHBOARD_HOST=local.test
+            HOMEAPP_DASHBOARD_BIND_ALL=true
             """);
         using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("DEVICE_IP=192.0.2.10\nVERIFICATION_CODE=remote-code")
+            Content = new StringContent("HOMEAPP_DASHBOARD_HOST=remote.test\nHOMEAPP_DASHBOARD_BIND_ALL=true")
         }));
 
-        var config = await Configuration.LoadAsync(null, false, _envPath,
-            key => key == "VERIFICATION_CODE" ? "process-code" : null, client);
+        var config = await Configuration.LoadAsync(_envPath,
+            key => key == "HOMEAPP_DASHBOARD_BIND_ALL" ? "false" : null, client);
 
-        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint?.Host);
-        Assert.AreEqual("process-code", config.DoorbellPassword);
-    }
-
-    [TestMethod]
-    public async Task GivenRemoteSettings_WhenLaunchingDashboard_LoadsHostWithoutConfiguringCamera()
-    {
-        File.WriteAllText(_envPath, """
-            CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example
-            """);
-        using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("""
-                DEVICE_IP=192.0.2.10
-                HOMEAPP_DASHBOARD_HOST=homeapp.test
-                """)
-        }));
-
-        var config = await Configuration.LoadAsync(null, true, _envPath, _ => null, client);
-
-        Assert.AreEqual("homeapp.test", config.DashboardHost);
-        Assert.IsNull(config.DoorbellEndpoint);
+        Assert.AreEqual("local.test", config.DashboardHost);
+        Assert.IsFalse(config.DashboardBindAll);
     }
 
     [TestMethod]
@@ -107,49 +65,40 @@ public sealed class ConfigurationTests
         File.WriteAllText(_envPath, "CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example-signature");
         using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("DEVICE_IP='private-value")
+            Content = new StringContent("HOMEAPP_DASHBOARD_HOST='private-value")
         }));
 
         var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
-            () => Configuration.LoadAsync(null, true, _envPath, _ => null, client));
+            () => Configuration.LoadAsync(_envPath, _ => null, client));
 
         Assert.AreEqual("CONFIG_FILE must contain valid .env entries with unique keys and matching quotes.", error.Message);
     }
 
     [TestMethod]
-    public void GivenDotEnv_WhenLaunchingDashboard_LoadsOnlyDashboardSettings()
+    public async Task GivenDotEnv_WhenLaunchingDashboard_LoadsDashboardSettings()
     {
         File.WriteAllText(_envPath, """
-            DEVICE_IP=192.0.2.10
-            VERIFICATION_CODE=example-code
-            HOMEAPP_DOORBELL_PASSWORD='example override'
             HOMEAPP_DASHBOARD_HOST=homeapp.test
             HOMEAPP_DASHBOARD_BIND_ALL=true
-            HOMEAPP_BLOB_SAS_URL=not-a-url
             """);
 
-        var config = new Configuration(null, true, _envPath, _ => null);
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, _ => null, client);
 
-        Assert.IsNull(config.DoorbellEndpoint);
-        Assert.IsNull(config.DoorbellPassword);
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
     }
 
     [TestMethod]
-    public void GivenOverlappingSettings_WhenLaunchingDashboard_ProcessEnvironmentTakesPriority()
+    [DataRow("HOMEAPP_DATA_ROOT", "relative")]
+    [DataRow("HOMEAPP_DASHBOARD_HOST", "http://homeapp.test:5180")]
+    public async Task GivenInvalidDashboardSetting_WhenStarted_RejectsSetting(string setting, string value)
     {
-        File.WriteAllText(_envPath, """
-            HOMEAPP_DASHBOARD_BIND_ALL=true
-            """);
+        using var client = new HttpClient();
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
+            () => Configuration.LoadAsync(_envPath, key => key == setting ? value : null, client));
 
-        var config = new Configuration(null, true, _envPath, key => key switch
-        {
-            "HOMEAPP_DASHBOARD_BIND_ALL" => "false",
-            _ => null
-        });
-
-        Assert.IsFalse(config.DashboardBindAll);
+        StringAssert.Contains(error.Message, setting);
     }
 
     private sealed class ConfigHandler(Func<Uri?, HttpResponseMessage> respond) : HttpMessageHandler

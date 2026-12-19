@@ -6,11 +6,10 @@ using System.Xml.Linq;
 
 internal sealed class OnvifClient : IDisposable
 {
-    public static readonly XNamespace Device = "http://www.onvif.org/ver10/device/wsdl";
+    private static readonly XNamespace Device = "http://www.onvif.org/ver10/device/wsdl";
     public static readonly XNamespace Schema = "http://www.onvif.org/ver10/schema";
     private static readonly XNamespace Media = "http://www.onvif.org/ver10/media/wsdl";
     private static readonly XNamespace Events = "http://www.onvif.org/ver10/events/wsdl";
-    private static readonly XNamespace Imaging = "http://www.onvif.org/ver20/imaging/wsdl";
     private static readonly XNamespace Soap = "http://www.w3.org/2003/05/soap-envelope";
     private readonly HttpClient http;
     private readonly Uri endpoint;
@@ -51,7 +50,7 @@ internal sealed class OnvifClient : IDisposable
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
             uri.Host != endpoint.Host || uri.Scheme != endpoint.Scheme || uri.UserInfo.Length != 0)
-            throw new InvalidDataException($"Missing or unexpected doorbell {service} service address.");
+            throw new InvalidDataException($"Missing or unexpected ONVIF {service} service address.");
         return uri;
     }
 
@@ -61,65 +60,18 @@ internal sealed class OnvifClient : IDisposable
         return response.Elements(Media + "Profiles").ToArray();
     }
 
-    public async Task<string[]> GetEventTopicsAsync(XElement capabilities)
+    public async Task<RtspClientSharp.ConnectionParameters> GetVideoConnectionAsync(XElement capabilities, string token,
+        CancellationToken cancellation = default)
     {
-        XNamespace topics = "http://docs.oasis-open.org/wsn/t-1";
-        var response = await SendAsync(Service(capabilities, "Events"), new XElement(Events + "GetEventProperties"),
-            $"{Events}/EventPortType/GetEventPropertiesRequest");
-        var set = response.Element(topics + "TopicSet")
-            ?? throw new InvalidDataException("Missing event topic set.");
-        return set.Descendants()
-            .Where(e => (string?)e.Attribute(topics + "topic") is "true" or "1" ||
-                e.Element(Schema + "MessageDescription") != null)
-            .Select(e => string.Join("/", e.AncestorsAndSelf().TakeWhile(a => a != set)
-                .Reverse().Select(a => a.Name.LocalName)))
-            .ToArray();
-    }
-
-    public async Task<Uri> GetMediaUriAsync(XElement capabilities, string token, bool snapshot, CancellationToken cancellation = default)
-    {
-        var operation = new XElement(Media + (snapshot ? "GetSnapshotUri" : "GetStreamUri"),
-            snapshot ? null : new XElement(Media + "StreamSetup",
+        var operation = new XElement(Media + "GetStreamUri",
+            new XElement(Media + "StreamSetup",
                 new XElement(Schema + "Stream", "RTP-Unicast"),
                 new XElement(Schema + "Transport", new XElement(Schema + "Protocol", "RTSP"))),
             new XElement(Media + "ProfileToken", token));
         var response = await SendAsync(Service(capabilities, "Media"), operation, cancellation: cancellation);
         var address = response.Element(Media + "MediaUri")?.Element(Schema + "Uri")?.Value;
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("http" or "https" or "rtsp" or "rtsps") || uri.Host.Length == 0)
-            throw new InvalidDataException("Invalid media URI.");
-        return uri;
-    }
-
-    public async Task<string[]> GetVideoSourcesAsync(XElement capabilities)
-    {
-        var response = await SendAsync(Service(capabilities, "Media"), new XElement(Media + "GetVideoSources"),
-            $"{Media}GetVideoSources/");
-        return response.Elements(Media + "VideoSources").Attributes("token").Select(a => a.Value).ToArray();
-    }
-
-    public async Task<XElement> GetImagingSettingsAsync(XElement capabilities, string source)
-    {
-        var response = await SendAsync(Service(capabilities, "Imaging"),
-            new XElement(Imaging + "GetImagingSettings", new XElement(Imaging + "VideoSourceToken", source)));
-        return response.Element(Imaging + "ImagingSettings")
-            ?? throw new InvalidDataException("Missing imaging settings.");
-    }
-
-    public async Task<XElement[]> GetConfigurationsAsync(XElement capabilities, string kind)
-    {
-        var operation = new XElement(Media + $"Get{kind}Configurations");
-        // Media1 uses a nonstandard action suffix for GetAudioSourceConfigurations.
-        var action = kind == "AudioSource" ? $"{Media}GetAudioSourceConfigurations/" : null;
-        var response = await SendAsync(Service(capabilities, "Media"), operation, action);
-        return response.Elements(Media + "Configurations").ToArray();
-    }
-
-    public async Task<RtspClientSharp.ConnectionParameters> GetVideoConnectionAsync(XElement capabilities, string token,
-        CancellationToken cancellation = default)
-    {
-        var uri = await GetMediaUriAsync(capabilities, token, snapshot: false, cancellation);
-        if (uri.Scheme != "rtsp" || uri.Host != endpoint.Host)
+            uri.Scheme != "rtsp" || uri.Host != endpoint.Host)
             throw new InvalidDataException("Unexpected video service address.");
         return VideoConnection(uri, credential);
     }

@@ -1,74 +1,51 @@
 ---
 title: HomeApp
-description: Connect to an ONVIF doorbell, inspect its device details, and monitor it from a local dashboard.
+description: Monitor ONVIF and RTSP cameras on a local dashboard and configure ONVIF event recordings and browser alerts.
 ---
 
-HomeApp is a .NET 10 app for viewing saved ONVIF and RTSP cameras on your
-local network. Use the dashboard for live video and device details for snapshots. Assign ONVIF
-event actions to record video or play a sound in your browser.
-
-## Set up the connection
-
-Install the .NET 10 SDK and make sure your computer can reach your cameras.
-Add dashboard cameras in **Device integrations**. Only the optional CLI
-report needs the following ONVIF settings. To use it, set these values in a
-`.env` file in the project root, replacing the examples with your own:
-
-```dotenv
-DEVICE_IP=192.0.2.10
-VERIFICATION_CODE=replace-with-your-device-code
-```
-
-The CLI report uses the `admin` account and connects over HTTP at
-`/onvif/device_service`. For `dotnet run`, HomeApp reads the settings below
-from the root `.env` file. A process environment variable takes priority over
-the `.env` entry for the same key; blank `DEVICE_IP` and `VERIFICATION_CODE`
-environment variables fall back to `.env`. With Docker, pass the same file
-using `--env-file .env`. Keep `.env` out of version control.
-
-| Setting                      | Purpose                                                                        |
-|------------------------------|--------------------------------------------------------------------------------|
-| `DEVICE_IP`                  | ONVIF device IP address for the CLI report only.                             |
-| `VERIFICATION_CODE`          | Doorbell verification code. Omit the entry to be prompted in a local terminal. |
-| `HOMEAPP_DOORBELL_PASSWORD`  | Optional password override for `VERIFICATION_CODE`.                           |
-| `HOMEAPP_DATA_ROOT`          | Absolute directory for the device database and password protection keys.       |
-| `HOMEAPP_DASHBOARD_HOST`     | Optional hostname or IPv4 address to allow for dashboard requests.            |
-| `HOMEAPP_DASHBOARD_BIND_ALL`  | Set to `true` to listen beyond localhost. Leave unset for same-PC direct use.  |
-
-To enter the verification code at startup, leave both password settings unset
-in the process environment and omit them from `.env`. Do not add a blank
-`VERIFICATION_CODE=` entry to `.env`; HomeApp treats it as a configuration error.
-HomeApp prompts only in an interactive terminal; if input is redirected,
-provide a password before running the report.
-
-For direct LAN access, set `HOMEAPP_DASHBOARD_BIND_ALL=true` and set
-`HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you use in the browser.
-Only enable LAN access for trusted clients.
+HomeApp shows live video from saved ONVIF and RTSP cameras on your local
+network. Open a camera's details to save snapshots. For ONVIF cameras, you
+can also assign events to record video to Azure Blob Storage or play a
+sound in your browser.
 
 ## Run locally with .NET
 
-From the project root, run:
+Install the .NET 10 SDK and run this command from the project root:
 
 ```shell
 dotnet run --project src/HomeApp.csproj
 ```
 
-Open <http://localhost:5180> on the same computer. No `.env` file or doorbell
-is required. The dashboard shows saved cameras by display name, two per row
-or one per row on narrow screens. Select a name to open the device's details.
-Each tile has its own reconnect control. ONVIF tiles use the camera's saved
-default stream. Live video requires an H.264 RTSP stream.
+Open <http://localhost:5180> on the same computer. No `.env` file or camera
+is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
+Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
-Open `/dashboard` for the same live camera tiles at full page width, without the
-sidebar or page heading.
+The dashboard shows cameras by display name, two per row or one per row on
+narrow screens. If a connection fails, select **Reconnect** on that tile.
+Select a camera name to open its details.
 
-If you used the old Front door dashboard, add that camera in **Device integrations**
-and assign **Save to Blob** and **Play Sound** actions as needed. HomeApp no
-longer starts a separate recorder, uploader or Windows chime from environment
-settings. Existing local clips aren't migrated or uploaded automatically.
+For a full-width view without the sidebar or heading, open
+<http://localhost:5180/dashboard>. Both views use the same saved cameras
+and stream preferences. The full-width view is empty until you add a camera.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Configure dashboard storage and network access
+
+For `dotnet run`, put optional settings in `.env` in the project root.
+With Docker, pass the file using `--env-file .env`. Keep it out of version control.
+
+* `HOMEAPP_DATA_ROOT` sets the absolute directory for the database, protection
+  keys, backup settings and staged recordings.
+* `HOMEAPP_DASHBOARD_BIND_ALL=true` listens beyond localhost. Leave it unset
+  for same-PC use with .NET. The Docker image sets it to `true` internally.
+* `HOMEAPP_DASHBOARD_HOST` allows one additional hostname or IPv4 address
+  in dashboard requests. Omit the scheme, port and path.
+
+For direct LAN access with .NET, set both network options and use the
+configured hostname or IP address in your browser. The dashboard has no
+login and uses unencrypted HTTP. Allow access only from trusted clients.
 
 ## Load settings from Azure Blob Storage
 
@@ -76,8 +53,7 @@ Instead of listing application settings in `.env`, you can put them in a
 private Azure blob as a `.env` file. Use the same `KEY=value` syntax:
 
 ```dotenv
-DEVICE_IP=192.0.2.10
-VERIFICATION_CODE=replace-with-your-code
+HOMEAPP_DASHBOARD_HOST=homeapp.test
 ```
 
 Generate a read-only SAS URL for that blob and set `CONFIG_FILE` in `.env`
@@ -90,20 +66,6 @@ For each setting, the process environment takes precedence over `.env`, and
 dashboard bind setting and data path, are process environment values.
 HomeApp fetches the file once at startup and stops if the download or `.env`
 validation fails. The file can be up to 64 KiB.
-
-## Identify the connected device
-
-From the project root, run:
-
-```shell
-dotnet run --project src/HomeApp.csproj -- --report
-```
-
-Look for `Device:` (manufacturer and model) and `Firmware:` in the output.
-HomeApp reads these values from the connected doorbell using ONVIF
-`GetDeviceInformation`; it does not hard-code a manufacturer or model.
-The report also queries service capabilities, media profiles, event topics,
-stream and snapshot addresses, and imaging and encoder settings.
 
 ## Manage device integrations
 
@@ -120,16 +82,17 @@ Choose **Device integrations** on the dashboard or open
 4. Select **Save device**. Use the left navigation to reopen a device for
    H.264 live video, snapshots, logs or **Edit device**.
 5. On a saved ONVIF device, choose **Default stream** below the live video.
-   The choice saves immediately and applies to its dashboard tile. **Automatic**
+   The choice saves immediately and applies to live video in both dashboard
+   views and device details. **Automatic**
    prefers `subStream` when available, then the first H.264 stream. The tile also
-   uses Automatic if the saved stream is no longer available.
+   uses automatic selection if the saved stream is no longer available.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.
 Clearing a log removes that category for the selected device for all viewers.
 
 The default Windows location is `%LOCALAPPDATA%\HomeApp`. Docker stores the
-database and keys under `/data/integrations` in the existing volume. Restrict
+database and keys under `/data/integrations` in the mounted volume. Restrict
 access to both and back them up together. Anyone with dashboard access can
 change devices. HTTP does not protect passwords in transit. Keep the dashboard
 on localhost or a trusted network. See the [SQLite migration design](docs/database-migrations.md).
@@ -174,13 +137,15 @@ device. The classic chime uses HomeApp's generated WAV. The bundled
 3. Repeat to assign more actions, or select **Remove** next to a saved event
    action to unassign it. Saving an action for another event replaces its trigger
    on this device only. A device's selected actions share one H.264 recording
-   stream. Clearing diagnostics doesn't remove known event types.
+   stream. Recording prefers `mainStream`, then the first available H.264
+   profile, regardless of the live **Default stream**. Clearing diagnostics
+   doesn't remove known event types.
 
 HomeApp records video-only MP4s. The quiet time defaults to 30 seconds and can
 be set from 1 to 3,600 seconds per assignment. Each matching event resets the
 countdown, so this is not a fixed clip length. To change it later, select the
-same event and action again. The recorder starts a new MP4 at the first keyframe at or after five minutes
-of continuous recording, or split sooner if the recording buffer reaches its
+same event and action again. The recorder starts a new MP4 at the first keyframe
+at or after five minutes of continuous recording, or splits sooner if the recording buffer reaches its
 size limit. This does not reset the quiet-time countdown.
 Finalized clips are staged under `HOMEAPP_DATA_ROOT/action-recordings`
 until Azure confirms the upload. Failed uploads are retried, even after restart
@@ -206,8 +171,9 @@ Choose hourly on the hour or daily at a server-local time. Check the displayed
 zone, especially in Docker. The dashboard's .NET background service runs only
 while the dashboard is running. Missed times aren't replayed. Use **Back up now**
 to test the saved destination. Backups use `yyyy/MM/dd/devices-HHmmss-<id>.db.protected`
-under the selected prefix and contain SQLite devices, logs, recording actions
-and their device assignments, not MP4 recordings, backup settings or keys.
+under the selected prefix and contain saved devices, stream preferences, logs,
+event topics, actions and their assignments. They don't include MP4 recordings,
+browser sound preferences, backup settings or keys.
 Protected snapshots are limited to 64 MiB. **Keep backups for (days)** defaults to
 60 when blank and accepts 1–90 days. The background service checks hourly while
 HomeApp is running and deletes matching backup blobs only when their Azure last
@@ -229,25 +195,23 @@ container mode:
 docker build -t homeapp .
 ```
 
-If you don't use a `.env` file, omit `--env-file .env` from the dashboard
-commands below. For Docker, use unquoted `KEY=value` entries.
+For a fresh installation, use a new named volume or an empty folder.
+Docker creates the `homeapp-data` volume if it doesn't exist.
 
 ```powershell
-docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/data homeapp
+docker run --rm -p 127.0.0.1:5180:5180 -v homeapp-data:/data homeapp
 ```
 
 To store data in a Windows folder instead of the named volume, use this
 PowerShell command:
 
 ```powershell
-docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v "C:\HomeApp\Data:/data" homeapp
+docker run --rm -p 127.0.0.1:5180:5180 -v "C:\HomeApp\Data:/data" homeapp
 ```
 
-Reuse the same volume or folder whenever you recreate the container. Mounting
-`/data` keeps the SQLite database and password keys in `/data/integrations`
-alongside staged recordings in `/data/integrations/action-recordings`. Without an explicit mount, Docker
-creates an anonymous volume that `--rm` deletes when the container exits.
-Switching to an empty folder doesn't copy data from an existing volume.
+To supply optional settings, add `--env-file .env` after `docker run`
+and use unquoted `KEY=value` entries. The mount keeps the database, keys
+and staged recordings under `/data/integrations` after the container exits.
 
 The container starts the dashboard by default. Open <http://localhost:5180>
 on the Docker host. Keep the port published to `127.0.0.1` unless you need
@@ -257,11 +221,11 @@ and RTSP services.
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
 your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
-host's LAN IP, not the doorbell's `DEVICE_IP`:
+host's LAN IP, not the camera's IP:
 
 ```bash
-docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
-  -p 192.0.2.10:5180:5180 -v homeapp-recordings:/data homeapp
+docker run --rm --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+  -p 192.0.2.10:5180:5180 -v homeapp-data:/data homeapp
 ```
 
 Open `http://<docker-host-ip>:5180/` for live video. Select a camera name to open
@@ -271,12 +235,6 @@ Media Source Extensions. Playback may start a few seconds behind live
 while the browser buffers video. Snapshots download as JPEGs to the viewing
 device. The dashboard has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
-
-To print the device report instead of starting the dashboard, run:
-
-```powershell
-docker run --rm --env-file .env homeapp --report
-```
 
 ## Run automated tests
 
@@ -322,6 +280,6 @@ image from the merged commit, publishes it to GitHub Container Registry as
 The release includes a `deployment-manifest.json` with the exact image digest.
 
 The workflow uses the built-in `GITHUB_TOKEN` to publish the release and
-container package. No doorbell credentials are needed in GitHub Actions.
+container package. No camera credentials are needed in GitHub Actions.
 When running a published image, pass the same runtime variables as for a
 local image.

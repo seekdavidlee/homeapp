@@ -1,78 +1,57 @@
-using System.Net;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
-    internal static async Task<Configuration> LoadAsync(Uri? simulatorEndpoint, bool dashboard)
+    internal static async Task<Configuration> LoadAsync()
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = 64 * 1024
         };
-        return await LoadAsync(simulatorEndpoint, dashboard, FindEnvFile(), Environment.GetEnvironmentVariable, client);
+        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client);
     }
 
-    internal static async Task<Configuration> LoadAsync(Uri? simulatorEndpoint, bool dashboard, string envPath,
+    internal static async Task<Configuration> LoadAsync(string envPath,
         Func<string, string?> readEnvironment, HttpClient client)
     {
         var envLines = new Lazy<string[]>(() => File.Exists(envPath) ? File.ReadAllLines(envPath) : []);
-        var location = readEnvironment("CONFIG_FILE") ?? ReadEnvValue(envLines.Value, "CONFIG_FILE", false);
+        var location = readEnvironment("CONFIG_FILE") ?? ReadEnvValue(envLines.Value, "CONFIG_FILE");
         var remote = string.IsNullOrWhiteSpace(location) ? null : await ReadRemoteSettingsAsync(client, location);
-        return new Configuration(simulatorEndpoint, dashboard, envLines, readEnvironment, remote);
+        return new Configuration(envLines, readEnvironment, remote);
     }
 
-    internal Configuration(Uri? simulatorEndpoint, bool dashboard, string envPath, Func<string, string?> readEnvironment)
-        : this(simulatorEndpoint, dashboard,
-            new Lazy<string[]>(() => File.Exists(envPath) ? File.ReadAllLines(envPath) : []), readEnvironment, null)
-    {
-    }
-
-    private Configuration(Uri? simulatorEndpoint, bool dashboard, Lazy<string[]> envLines,
+    private Configuration(Lazy<string[]> envLines,
         Func<string, string?> readEnvironment, Dictionary<string, string>? remote)
     {
-        string? ReadSetting(string key, bool requireNonBlank = false)
+        string? ReadSetting(string key)
         {
             var value = readEnvironment(key);
-            if (value is not null && (!requireNonBlank || !string.IsNullOrWhiteSpace(value)))
-                return value;
+            if (value is not null) return value;
 
-            var localValue = ReadEnvValue(envLines.Value, key, requireNonBlank);
+            var localValue = ReadEnvValue(envLines.Value, key);
             if (localValue is not null)
                 return string.IsNullOrWhiteSpace(localValue) ? null : localValue;
 
             return remote?.GetValueOrDefault(key);
         }
 
-        if (!dashboard)
-            DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint(ReadSetting("DEVICE_IP", requireNonBlank: true));
-        if (DoorbellEndpoint is not null)
-        {
-            var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
-            if (simulatorEndpoint is null && string.IsNullOrWhiteSpace(password))
-                password = ReadSetting("VERIFICATION_CODE", requireNonBlank: true);
-            DoorbellPassword = password;
-        }
-
         DashboardHost = ReadSetting("HOMEAPP_DASHBOARD_HOST")?.Trim();
-        if (dashboard && !string.IsNullOrEmpty(DashboardHost) &&
+        if (!string.IsNullOrEmpty(DashboardHost) &&
             Uri.CheckHostName(DashboardHost) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
             throw new InvalidDataException("Set HOMEAPP_DASHBOARD_HOST to a single hostname or IPv4 address without a scheme, port, or path.");
 
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
-        DataRoot = dashboard ? ReadSetting("HOMEAPP_DATA_ROOT") ??
+        DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolderOption.DoNotVerify), "HomeApp") : "";
-        if (dashboard && !Path.IsPathFullyQualified(DataRoot))
+                Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
+        if (!Path.IsPathFullyQualified(DataRoot))
             throw new InvalidDataException("Set HOMEAPP_DATA_ROOT to an absolute directory.");
     }
 
-    /// <inheritdoc/>
-    public Uri? DoorbellEndpoint { get; }
-    public string? DoorbellPassword { get; }
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
     public string DataRoot { get; }
@@ -112,16 +91,6 @@ internal sealed class Configuration : IConfiguration
         }
     }
 
-    private static Uri? ReadDoorbellEndpoint(string? deviceIp)
-    {
-        if (string.IsNullOrWhiteSpace(deviceIp)) return null;
-
-        if (!IPAddress.TryParse(deviceIp, out var address))
-            throw new InvalidDataException("Set DEVICE_IP to a valid IP address in the environment, .env, or CONFIG_FILE.");
-
-        return new UriBuilder(Uri.UriSchemeHttp, address.ToString()) { Path = "/onvif/device_service" }.Uri;
-    }
-
     private static string FindEnvFile()
     {
         var directory = new DirectoryInfo(Environment.CurrentDirectory);
@@ -133,7 +102,7 @@ internal sealed class Configuration : IConfiguration
         return path;
     }
 
-    private static string? ReadEnvValue(string[] lines, string key, bool requireNonBlank)
+    private static string? ReadEnvValue(string[] lines, string key)
     {
         foreach (var line in lines)
         {
@@ -142,10 +111,6 @@ internal sealed class Configuration : IConfiguration
 
             if (!TryUnquote(line[(separator + 1)..].Trim(), out var value))
                 throw new InvalidDataException($"Unmatched quote in {key} in .env.");
-            if (!string.IsNullOrWhiteSpace(value))
-                return value;
-            if (requireNonBlank)
-                throw new InvalidDataException($"{key} is empty in .env.");
             return value;
         }
         return null;
