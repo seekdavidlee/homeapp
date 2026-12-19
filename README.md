@@ -81,6 +81,18 @@ user-defined network can use `http://homeapp-vision:8000/health`.
 To remove or rebuild the standalone container, first run
 `docker stop homeapp-vision && docker rm homeapp-vision`.
 
+For development from another machine or VM, recreate the standalone container
+with `--bind` set to the Docker host's LAN IPv4 address (replace `192.168.1.50`):
+
+```bash
+bash vision/setup.sh --network homeapp-network --bind 192.168.1.50
+```
+
+From the other machine, check `http://192.168.1.50:8000/health`. If needed,
+allow inbound TCP port 8000 from that machine in the Docker host's firewall.
+Vision does not authenticate requests; use a trusted network and do not forward
+the port to the internet.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
