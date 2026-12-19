@@ -15,6 +15,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
     {
         DataSource = file, ForeignKeys = true, Pooling = false, DefaultTimeout = 5
     }.ToString();
+    private readonly Lock deviceIdAllocation = new();
 
     internal event Action<long>? LogsChanged;
     internal event Action? DevicesChanged;
@@ -65,9 +66,23 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         using (var reader = check.ExecuteReader())
             while (reader.Read()) actionCredentials.Unprotect(reader.GetString(0));
 
-        // SQLite commits the destination in one transaction, without replacing open files.
-        using var destination = Open();
-        source.BackupDatabase(destination);
+        // Keep allocations out of the gap between reading the live counter and replacing the database.
+        lock (deviceIdAllocation)
+        {
+            using var destination = Open();
+            using var current = destination.CreateCommand();
+            current.CommandText = "SELECT LastId FROM DeviceIdSequence WHERE Singleton=1";
+            if (current.ExecuteScalar() is not long lastId)
+                throw new InvalidDataException("The live database is missing its device ID sequence.");
+
+            check.CommandText = "UPDATE DeviceIdSequence SET LastId=MAX(LastId, $lastId) WHERE Singleton=1";
+            check.Parameters.AddWithValue("$lastId", lastId);
+            if (check.ExecuteNonQuery() != 1)
+                throw new InvalidDataException("The backup is missing its device ID sequence.");
+
+            // SQLite commits the destination in one transaction, without replacing open files.
+            source.BackupDatabase(destination);
+        }
         DevicesChanged?.Invoke();
         Restored?.Invoke();
     }
@@ -122,11 +137,35 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         if (!retain && protocol == "ONVIF" && string.IsNullOrWhiteSpace(password))
             throw new InvalidDataException("Enter the ONVIF password or verification code.");
 
+        var protectedPassword = retain ? previous!.ProtectedPassword : protector.Protect(password);
+        long id;
+        if (previous == null)
+        {
+            lock (deviceIdAllocation)
+                id = WriteDevice(null, name, protocol, endpoint, username, protectedPassword);
+        }
+        else
+            id = WriteDevice(previous, name, protocol, endpoint, username, protectedPassword);
+        DevicesChanged?.Invoke();
+        return id;
+    }
+
+    private long WriteDevice(Device? previous, string name, string protocol, Uri endpoint, string username, string protectedPassword)
+    {
         using var connection = Open();
+        using var transaction = previous == null ? connection.BeginTransaction() : null;
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (previous == null)
+        {
+            command.CommandText = "UPDATE DeviceIdSequence SET LastId=LastId+1 WHERE Singleton=1 RETURNING LastId";
+            if (command.ExecuteScalar() is not long nextId)
+                throw new InvalidDataException("Could not allocate a device ID. Check database storage.");
+            command.Parameters.AddWithValue("$id", nextId);
+        }
         command.CommandText = previous == null ? """
-            INSERT INTO Devices (DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
-            VALUES ($name, $protocol, $endpoint, $username, $password) RETURNING Id
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES ($id, $name, $protocol, $endpoint, $username, $password) RETURNING Id
             """ : """
             UPDATE Devices SET DisplayName=$name, Protocol=$protocol, Endpoint=$endpoint,
                 Username=$username, ProtectedPassword=$password, Revision=Revision+1,
@@ -142,11 +181,23 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         command.Parameters.AddWithValue("$protocol", protocol);
         command.Parameters.AddWithValue("$endpoint", endpoint.AbsoluteUri);
         command.Parameters.AddWithValue("$username", username);
-        command.Parameters.AddWithValue("$password", retain ? previous!.ProtectedPassword : protector.Protect(password));
+        command.Parameters.AddWithValue("$password", protectedPassword);
         if (command.ExecuteScalar() is not long id)
             throw new InvalidDataException("This device changed in another session. Reload before editing.");
-        DevicesChanged?.Invoke();
+        transaction?.Commit();
         return id;
+    }
+
+    internal void Delete(Device device)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Devices WHERE Id=$id AND Revision=$revision";
+        command.Parameters.AddWithValue("$id", device.Id);
+        command.Parameters.AddWithValue("$revision", device.Revision);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidDataException("This device changed or was already deleted. Reload before trying again.");
+        DevicesChanged?.Invoke();
     }
 
     internal void SaveDefaultStream(Device device, string? token)

@@ -22,13 +22,24 @@
                 <small>HOMEAPP / DEVICE INTEGRATIONS</small>
                 <h1>@(device?.Name ?? "Device integrations")</h1>
             </div>
-            @if (device != null && !editing)
+            @if (device != null && !editing && pendingDeletion == null)
             {
                 <button @onclick="Edit">Edit device</button>
+                <button @onclick="BeginDelete">Delete device</button>
             }
         </header>
         <SoundControls />
         @if (error != null) { <p role="alert" class="warning">@error</p> }
+        @if (pendingDeletion is { } candidate)
+        {
+            <section class="panel">
+                <h2>Delete @candidate.Name?</h2>
+                <p class="warning">This removes the device, its logs, observed events, and event action assignments.
+                    Saved actions, recordings, and backups are kept.</p>
+                <button @onclick="() => Delete(candidate)">Confirm delete</button>
+                <button @onclick="CancelDelete">Cancel</button>
+            </section>
+        }
         @if (editing)
         {
             <section class="panel">
@@ -205,6 +216,7 @@
     private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
+    private Device? pendingDeletion;
     private bool editing;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
     private string? error;
@@ -213,6 +225,7 @@
     protected override void OnInitialized()
     {
         Store.Restored += Reload;
+        Store.DevicesChanged += RefreshDevices;
         try
         {
             devices = Store.List();
@@ -298,7 +311,7 @@
         if (id != DeviceId) return;
         _ = InvokeAsync(() =>
         {
-            if (editing) return;
+            if (editing || device == null) return;
             try
             {
                 logs = Store.Logs(id);
@@ -343,11 +356,52 @@
         catch (SqliteException) { error = "Could not save this device. Check database storage."; }
     }
 
+    private void BeginDelete()
+    {
+        error = null;
+        pendingDeletion = device;
+    }
+
+    private void CancelDelete()
+    {
+        pendingDeletion = null;
+        error = null;
+    }
+
+    private void Delete(Device candidate)
+    {
+        try
+        {
+            Store.Delete(candidate);
+            Navigation.NavigateTo("/integrations", forceLoad: true);
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not delete this device. Check database storage."; }
+    }
+
+    private void RefreshDevices() => _ = InvokeAsync(() =>
+    {
+        try
+        {
+            devices = Store.List();
+            if (device != null && !devices.Any(item => item.Id == device.Id))
+            {
+                device = pendingDeletion = null;
+                editing = false;
+                password = "";
+                error = "This device was deleted. Select a saved device or add one.";
+            }
+        }
+        catch (SqliteException) { error = "Could not refresh the device list. Check database storage."; }
+        StateHasChanged();
+    });
+
     private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations", forceLoad: true));
 
     public void Dispose()
     {
         Store.Restored -= Reload;
+        Store.DevicesChanged -= RefreshDevices;
         Store.LogsChanged -= OnLogsChanged;
     }
 }
