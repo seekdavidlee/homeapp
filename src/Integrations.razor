@@ -1,0 +1,353 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<main class="integrations" data-enhance-nav="false">
+    <MainNavigation Current="Devices">
+        <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
+        <small>DEVICES</small>
+        @foreach (var item in devices)
+        {
+            <a href="/integrations/@item.Id" aria-current="@(DeviceId == item.Id ? "page" : null)">
+                @item.Name <span>@item.Protocol</span>
+            </a>
+        }
+        @if (devices.Count == 0) { <p>No saved devices yet.</p> }
+    </MainNavigation>
+    <div>
+        <header>
+            <div>
+                <small>HOMEAPP / DEVICE INTEGRATIONS</small>
+                <h1>@(device?.Name ?? "Device integrations")</h1>
+            </div>
+            @if (device != null && !editing)
+            {
+                <button @onclick="Edit">Edit device</button>
+            }
+        </header>
+        <SoundControls />
+        @if (error != null) { <p role="alert" class="warning">@error</p> }
+        @if (editing)
+        {
+            <section class="panel">
+                <h2>@(device == null ? "Add a device" : "Edit device")</h2>
+                <form @onsubmit="Save" @onsubmit:preventDefault>
+                    <label>Integration
+                        <select @bind="protocol" @bind:after="ChangeProtocol" disabled="@(device != null)">
+                            <option>ONVIF</option>
+                            <option>RTSP</option>
+                        </select>
+                    </label>
+                    <label>Display name
+                        <input required maxlength="100" @bind="name" placeholder="Front door" />
+                    </label>
+                    <label>
+                        @(protocol == "ONVIF" ? "Device IP or ONVIF service URL" : "RTSP stream URL")
+                        <input required maxlength="2048" @bind="address"
+                               placeholder="@(protocol == "ONVIF" ? "192.168.1.20" : "rtsp://192.168.1.20:554/stream")" />
+                    </label>
+                    <p>Use a private LAN IP and an H.264 stream. Keep passwords and tokens out of the URL.
+                        @(protocol == "ONVIF" ? "HomeApp discovers streams and monitors events in the background." : "Video connects while you view this device.")</p>
+                    @if (protocol == "RTSP")
+                    {
+                        <p>Leave both credential fields empty if the stream does not require authentication.</p>
+                    }
+                    <label>Username
+                        <input autocomplete="off" required="@(protocol == "ONVIF")" @bind="username" />
+                    </label>
+                    <label>Password or verification code
+                        <input type="password" autocomplete="new-password" @bind="password"
+                               required="@(device == null && protocol == "ONVIF")" />
+                    </label>
+                    @if (device != null)
+                    {
+                        <p>Leave the password blank to keep it. Re-enter it if you change the address or username.
+                            @if (protocol == "RTSP")
+                            {
+                                <text>Clear both fields to remove saved credentials.</text>
+                            }
+                        </p>
+                    }
+                    <div>
+                        <button type="submit">@(device == null ? "Save device" : "Save changes")</button>
+                        @if (device != null) { <a href="/integrations/@device.Id">Cancel</a> }
+                    </div>
+                </form>
+            </section>
+        }
+        else if (device != null)
+        {
+            <small>@device.Protocol / @device.Endpoint.Host</small>
+            <CascadingValue Value="device" IsFixed="true" @key="device">
+                <DeviceVideo />
+            </CascadingValue>
+            @if (device.Protocol == "ONVIF")
+            {
+                <section class="panel">
+                    <h2>Event actions</h2>
+                    <p><a href="/actions">Manage Save to Blob and Play Sound actions</a></p>
+                    @if (actions.Count == 0) { <p>No actions to select.</p> }
+                    else
+                    {
+                        @if (eventTopics.Count == 0)
+                        {
+                            <p>No ONVIF event types observed yet. Generate an event on this device to make it available here.</p>
+                        }
+                        else
+                        {
+                            <p>Save each action separately. The same event can record video and play sound. Initialization and deletion notifications don't trigger actions.</p>
+                            <form @onsubmit="SaveAction" @onsubmit:preventDefault>
+                                <label>
+                                    Event trigger
+                                    <select @bind="selectedTopic" @bind:after="ResetActionSelection">
+                                        <option value="">Choose an event</option>
+                                        @foreach (var topic in eventTopics)
+                                        {
+                                            <option @key="topic" value="@topic">@topic</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>
+                                    Action to run
+                                    <select @bind="selectedActionId" @bind:after="LoadTiming" disabled="@(selectedTopic.Length == 0)">
+                                        <option value="">Choose a saved action</option>
+                                        @foreach (var action in actions)
+                                        {
+                                            <option @key="action.Id" value="@action.Id">@action.Name (@(action.Sound == null ? "Save to Blob" : "Play Sound"))</option>
+                                        }
+                                    </select>
+                                </label>
+                                @if (selectedActionId != null)
+                                {
+                                    <label>
+                                        @(IsSound ? "Playback duration (seconds)" : "Quiet time (seconds)")
+                                        <input type="number" min="1" max="@MaxSeconds" step="1" required
+                                               @bind="actionSeconds" @bind:after="ClearActionFeedback" aria-describedby="action-timing-help" />
+                                    </label>
+                                    <p id="action-timing-help">@(IsSound
+                                        ? "Play for 1 to 300 seconds (5 minutes). Short sounds loop. Repeated motion updates do not restart playback."
+                                        : "Recording stops after this many seconds without a matching event. Each matching event resets the countdown.")</p>
+                                }
+                                @if (selectedActionId is Guid id && savedTriggers.TryGetValue(id, out var previous) && previous.Topic != selectedTopic)
+                                {
+                                    <p>Saving will replace this action's current trigger on this device: @(previous.Topic ?? "Motion detection (existing trigger)").</p>
+                                }
+                                <div><button type="submit" disabled="@(selectedTopic.Length == 0 || selectedActionId == null)">Save event action</button></div>
+                            </form>
+                        }
+                        @if (savedTriggers.Count != 0)
+                        {
+                            <h3>Saved event actions</h3>
+                            <ul>
+                                @foreach (var action in actions)
+                                {
+                                    @if (savedTriggers.TryGetValue(action.Id, out var binding))
+                                    {
+                                        <li @key="action.Id">
+                                            @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name
+                                            (@(action.Sound == null ? $"{binding.QuietSeconds} s quiet time" : $"{binding.DurationSeconds} s playback"))
+                                            <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
+                                                    @onclick="() => RemoveAction(action.Id)">Remove</button>
+                                        </li>
+                                    }
+                                }
+                            </ul>
+                        }
+                    }
+                    @if (actionNotice != null) { <p role="status">@actionNotice</p> }
+                    @if (actionError != null) { <p role="alert" class="warning">@actionError</p> }
+                </section>
+            }
+            @foreach (var (kind, title) in logGroups)
+            {
+                if (device.Protocol == "RTSP" && kind != "Connection") continue;
+                var entries = logs.Where(entry => entry.Kind == kind).ToList();
+                <section class="panel diagnostics">
+                    <header>
+                        <h2>@title</h2>
+                        <button disabled="@(entries.Count == 0)" @onclick="() => Clear(kind)">Clear @(kind == "Event" ? "events" : title.ToLowerInvariant())</button>
+                    </header>
+                    @if (entries.Count == 0) { <p>No entries yet.</p> }
+                    else
+                    {
+                        <ol tabindex="0" aria-label="@title">
+                            @foreach (var entry in entries)
+                            {
+                                <li>
+                                    <time>@entry.Received.ToString("yyyy-MM-dd HH:mm:ss.fff")</time>
+                                    <div>@entry.Label
+                                        @if (entry.Details.Length != 0) { <code>@entry.Details</code> }
+                                    </div>
+                                </li>
+                            }
+                        </ol>
+                    }
+                </section>
+            }
+        }
+    </div>
+</main>
+
+@code {
+    [Parameter] public long? DeviceId { get; set; }
+    private static readonly (string Kind, string Title)[] logGroups =
+        [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
+    private List<Device> devices = [];
+    private List<DeviceLog> logs = [];
+    private List<RecordingAction> actions = [];
+    private List<string> eventTopics = [];
+    private Dictionary<Guid, RecordingActionBinding> savedTriggers = [];
+    private string selectedTopic = "";
+    private Guid? selectedActionId;
+    private int? actionSeconds;
+    private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
+    private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
+    private Device? device;
+    private bool editing;
+    private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
+    private string? error;
+    private string? actionError, actionNotice;
+
+    protected override void OnInitialized()
+    {
+        Store.Restored += Reload;
+        try
+        {
+            devices = Store.List();
+            if (DeviceId is not long id)
+            {
+                editing = true;
+                return;
+            }
+            device = devices.SingleOrDefault(d => d.Id == id);
+            if (device == null)
+            {
+                error = "Device not found. Select a saved device or add one.";
+                return;
+            }
+            Store.LogsChanged += OnLogsChanged;
+            logs = Store.Logs(id);
+            if (device.Protocol == "ONVIF")
+            {
+                savedTriggers = Store.RecordingActionBindings(id).ToDictionary(binding => binding.ActionId);
+                eventTopics = Store.ObservedEventTopics(id);
+                actions = Store.RecordingActions();
+            }
+        }
+        catch (SqliteException) { error = "Could not load device data. Check database storage."; }
+    }
+
+    private void ClearActionFeedback() => actionError = actionNotice = null;
+
+    private void ResetActionSelection()
+    {
+        selectedActionId = null;
+        LoadTiming();
+    }
+
+    private void LoadTiming()
+    {
+        var binding = selectedActionId is Guid id ? savedTriggers.GetValueOrDefault(id) : null;
+        actionSeconds = IsSound ? binding?.DurationSeconds ?? RecordingActionBinding.DefaultDurationSeconds
+            : binding?.QuietSeconds ?? RecordingActionBinding.DefaultQuietSeconds;
+        ClearActionFeedback();
+    }
+
+    private void SaveAction()
+    {
+        if (!eventTopics.Contains(selectedTopic) || selectedActionId is not Guid id || !actions.Any(action => action.Id == id))
+        {
+            ClearActionFeedback();
+            actionError = "Choose a listed ONVIF event and a saved action.";
+            return;
+        }
+
+        if (actionSeconds is not int seconds || seconds < 1 || seconds > MaxSeconds)
+        {
+            ClearActionFeedback();
+            actionError = $"Enter a {(IsSound ? "playback duration" : "quiet time")} from 1 to {MaxSeconds} seconds.";
+            return;
+        }
+
+        SaveActions(id, IsSound ? new(id, selectedTopic) { DurationSeconds = seconds } : new(id, selectedTopic, seconds));
+    }
+
+    private void RemoveAction(Guid id) => SaveActions(id, null);
+
+    private void SaveActions(Guid id, RecordingActionBinding? assignment)
+    {
+        ClearActionFeedback();
+        try
+        {
+            var bindings = Store.RecordingActionBindings(device!.Id).ToDictionary(binding => binding.ActionId);
+            if (assignment == null) bindings.Remove(id);
+            else bindings[id] = assignment;
+            Store.AssignRecordingActions(device.Id, bindings.Values);
+            savedTriggers = bindings;
+            if (selectedActionId == id) ResetActionSelection();
+            actionNotice = assignment == null ? "Event action removed." : "Event action saved.";
+        }
+        catch (InvalidDataException ex) { actionError = ex.Message; }
+        catch (SqliteException) { actionError = "Could not save action selection. Check database storage."; }
+    }
+
+    private void OnLogsChanged(long id)
+    {
+        if (id != DeviceId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (editing) return;
+            try
+            {
+                logs = Store.Logs(id);
+                if (device?.Protocol == "ONVIF") eventTopics = Store.ObservedEventTopics(id);
+            }
+            catch (SqliteException) { error = "Could not refresh device logs."; }
+            StateHasChanged();
+        });
+    }
+
+    private void Clear(string kind)
+    {
+        try { Store.Clear(device!.Id, kind); }
+        catch (SqliteException) { error = "Could not clear device logs."; }
+    }
+
+    private void ChangeProtocol()
+    {
+        username = protocol == "ONVIF" ? "admin" : "";
+        address = password = "";
+    }
+
+    private void Edit()
+    {
+        editing = true;
+        protocol = device!.Protocol;
+        name = device.Name;
+        address = device.Endpoint.AbsoluteUri;
+        username = device.Username;
+    }
+
+    private void Save()
+    {
+        try
+        {
+            var id = Store.Save(device, name, protocol, address, username, password);
+            password = "";
+            Navigation.NavigateTo($"/integrations/{id}", forceLoad: true);
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (System.Security.Cryptography.CryptographicException) { error = "Could not protect the password. Check the key directory."; }
+        catch (SqliteException) { error = "Could not save this device. Check database storage."; }
+    }
+
+    private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations", forceLoad: true));
+
+    public void Dispose()
+    {
+        Store.Restored -= Reload;
+        Store.LogsChanged -= OnLogsChanged;
+    }
+}

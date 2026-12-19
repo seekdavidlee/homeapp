@@ -88,13 +88,12 @@ jobs:
               --label "org.opencontainers.image.revision=$MERGE_SHA" .
             docker run --detach --rm --name homeapp-release-smoke \
               --publish 127.0.0.1::5180 \
-              --env DEVICE_IP=127.0.0.1 --env VERIFICATION_CODE=smoke-test \
               "$versioned_image"
             trap 'docker stop homeapp-release-smoke >/dev/null' EXIT
             binding=$(docker port homeapp-release-smoke 5180/tcp)
             curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
               --max-time 5 "http://$binding/" --output "$RUNNER_TEMP/homeapp-dashboard.html"
-            grep -q 'Front door' "$RUNNER_TEMP/homeapp-dashboard.html"
+            grep -Fq 'Dashboard | HomeApp' "$RUNNER_TEMP/homeapp-dashboard.html"
             docker push "$versioned_image"
           else
             printf '%s\n' "$pull_output" >&2

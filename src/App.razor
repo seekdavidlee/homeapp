@@ -1,4 +1,11 @@
 @page "/"
+@page "/dashboard"
+@page "/integrations"
+@page "/integrations/{DeviceId:long}"
+@page "/database"
+@page "/database/restore"
+@page "/actions"
+@page "/settings"
 @using Microsoft.AspNetCore.Components.Web
 <!DOCTYPE html>
 <html lang="en">
@@ -7,12 +14,70 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>Front door | HomeApp</title>
+    <title>@(SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+        "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>
-    <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    @if (SettingsPage)
+    {
+        <main class="integrations">
+            <MainNavigation Current="Settings" />
+            <div>
+                <header><div><small>HOMEAPP / SETTINGS</small><h1>Settings</h1></div></header>
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <section class="panel">
+                    <h2>Browser sound</h2>
+                    <p>Alerts for all saved devices are on by default. This setting applies to all HomeApp tabs in this browser.</p>
+                    <div class="sound-controls">
+                        <button type="button" data-enable-sound aria-pressed="true">Disable sound</button>
+                        <span role="status" data-sound-status></span>
+                    </div>
+                </section>
+            </div>
+        </main>
+    }
+    else if (ActionsPage)
+    {
+        <Actions @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (DatabasePage)
+    {
+        <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
+                  @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (IntegrationsPage)
+    {
+        <Integrations DeviceId="DeviceId" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (TilesOnlyPage)
+    {
+        <main class="camera-wall" aria-label="Live cameras">
+            <Dashboard TilesOnly="true" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+        </main>
+    }
+    else
+    {
+        <main class="integrations">
+            <MainNavigation Current="Dashboard" />
+            <div>
+                <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+            </div>
+        </main>
+    }
+    <script src="@Assets["sounds.js"]"></script>
     <script src="@Assets["video.js"]"></script>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 </html>
+
+@code {
+    [CascadingParameter] private HttpContext Context { get; set; } = default!;
+    private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
+    private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
+    private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
+    private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
+    private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");
+    private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
+        ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;
+}

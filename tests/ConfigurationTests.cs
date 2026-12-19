@@ -26,17 +26,17 @@ public sealed class ConfigurationTests
                 Content = new StringContent("""
                     # Remote settings
 
-                    DEVICE_IP=192.0.2.10
-                    VERIFICATION_CODE='example=code'
+                    HOMEAPP_DASHBOARD_HOST='homeapp.test'
+                    HOMEAPP_DASHBOARD_BIND_ALL=true
                     """)
             };
         }));
 
-        var config = await Configuration.LoadAsync(null, true, _envPath,
+        var config = await Configuration.LoadAsync(_envPath,
             key => key == "CONFIG_FILE" && useProcessEnvironment ? url : null, client);
 
-        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint.Host);
-        Assert.AreEqual("example=code", config.DoorbellPassword);
+        Assert.AreEqual("homeapp.test", config.DashboardHost);
+        Assert.IsTrue(config.DashboardBindAll);
     }
 
     [TestMethod]
@@ -44,39 +44,19 @@ public sealed class ConfigurationTests
     {
         File.WriteAllText(_envPath, """
             CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example
-            DEVICE_IP=192.0.2.20
-            VERIFICATION_CODE=local-code
+            HOMEAPP_DASHBOARD_HOST=local.test
+            HOMEAPP_DASHBOARD_BIND_ALL=true
             """);
         using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("DEVICE_IP=192.0.2.10\nVERIFICATION_CODE=remote-code")
+            Content = new StringContent("HOMEAPP_DASHBOARD_HOST=remote.test\nHOMEAPP_DASHBOARD_BIND_ALL=true")
         }));
 
-        var config = await Configuration.LoadAsync(null, true, _envPath,
-            key => key == "VERIFICATION_CODE" ? "process-code" : null, client);
+        var config = await Configuration.LoadAsync(_envPath,
+            key => key == "HOMEAPP_DASHBOARD_BIND_ALL" ? "false" : null, client);
 
-        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint.Host);
-        Assert.AreEqual("process-code", config.DoorbellPassword);
-    }
-
-    [TestMethod]
-    public async Task GivenEmptyLocalUploadUrl_WhenRemoteEnablesUploads_UploadsRemainDisabled()
-    {
-        File.WriteAllText(_envPath, """
-            CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example
-            HOMEAPP_BLOB_SAS_URL=
-            """);
-        using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("""
-                DEVICE_IP=192.0.2.10
-                HOMEAPP_BLOB_SAS_URL=https://storage.example.test/clips?sr=c&sig=example
-                """)
-        }));
-
-        var config = await Configuration.LoadAsync(null, true, _envPath, _ => null, client);
-
-        Assert.IsNull(config.BlobSasUri);
+        Assert.AreEqual("local.test", config.DashboardHost);
+        Assert.IsFalse(config.DashboardBindAll);
     }
 
     [TestMethod]
@@ -85,74 +65,40 @@ public sealed class ConfigurationTests
         File.WriteAllText(_envPath, "CONFIG_FILE=https://storage.example.test/config/homeapp.env?sig=example-signature");
         using var client = new HttpClient(new ConfigHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("DEVICE_IP='private-value")
+            Content = new StringContent("HOMEAPP_DASHBOARD_HOST='private-value")
         }));
 
         var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
-            () => Configuration.LoadAsync(null, true, _envPath, _ => null, client));
+            () => Configuration.LoadAsync(_envPath, _ => null, client));
 
         Assert.AreEqual("CONFIG_FILE must contain valid .env entries with unique keys and matching quotes.", error.Message);
     }
 
     [TestMethod]
-    public void GivenDotEnv_WhenLaunchingDashboard_LoadsAllSettings()
+    public async Task GivenDotEnv_WhenLaunchingDashboard_LoadsDashboardSettings()
     {
         File.WriteAllText(_envPath, """
-            DEVICE_IP=192.0.2.10
-            VERIFICATION_CODE=example-code
-            HOMEAPP_DOORBELL_PASSWORD='example override'
             HOMEAPP_DASHBOARD_HOST=homeapp.test
             HOMEAPP_DASHBOARD_BIND_ALL=true
-            HOMEAPP_RECORDINGS_ROOT="local recordings"
-            HOMEAPP_BLOB_SAS_URL="https://storage.example.test/clips?sr=c&sig=example%3D"
             """);
 
-        var config = new Configuration(null, true, _envPath, _ => null);
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, _ => null, client);
 
-        Assert.AreEqual("192.0.2.10", config.DoorbellEndpoint.Host);
-        Assert.AreEqual("example override", config.DoorbellPassword);
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
-        Assert.AreEqual("local recordings", config.RecordingsRoot);
-        Assert.AreEqual("https://storage.example.test/clips?sr=c&sig=example%3D", config.BlobSasUri?.AbsoluteUri);
     }
 
     [TestMethod]
-    public void GivenOverlappingSettings_WhenLaunchingDashboard_ProcessEnvironmentTakesPriority()
+    [DataRow("HOMEAPP_DATA_ROOT", "relative")]
+    [DataRow("HOMEAPP_DASHBOARD_HOST", "http://homeapp.test:5180")]
+    public async Task GivenInvalidDashboardSetting_WhenStarted_RejectsSetting(string setting, string value)
     {
-        File.WriteAllText(_envPath, """
-            DEVICE_IP=192.0.2.10
-            VERIFICATION_CODE=example-code
-            HOMEAPP_DASHBOARD_BIND_ALL=true
-            HOMEAPP_BLOB_SAS_URL=https://storage.example.test/clips?sr=c&sig=example
-            """);
+        using var client = new HttpClient();
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
+            () => Configuration.LoadAsync(_envPath, key => key == setting ? value : null, client));
 
-        var config = new Configuration(null, true, _envPath, key => key switch
-        {
-            "DEVICE_IP" => "192.0.2.20",
-            "HOMEAPP_DASHBOARD_BIND_ALL" => "false",
-            "HOMEAPP_BLOB_SAS_URL" => "",
-            _ => null
-        });
-
-        Assert.AreEqual("192.0.2.20", config.DoorbellEndpoint.Host);
-        Assert.AreEqual("example-code", config.DoorbellPassword);
-        Assert.IsFalse(config.DashboardBindAll);
-        Assert.IsNull(config.BlobSasUri);
-    }
-
-    [TestMethod]
-    public void GivenInvalidSasInDotEnv_WhenLaunchingDashboard_RejectsSas()
-    {
-        File.WriteAllText(_envPath, """
-            DEVICE_IP=192.0.2.10
-            HOMEAPP_BLOB_SAS_URL=not-a-url
-            """);
-
-        var error = Assert.ThrowsExactly<InvalidDataException>(
-            () => new Configuration(null, true, _envPath, _ => null));
-
-        StringAssert.Contains(error.Message, "HOMEAPP_BLOB_SAS_URL");
+        StringAssert.Contains(error.Message, setting);
     }
 
     private sealed class ConfigHandler(Func<Uri?, HttpResponseMessage> respond) : HttpMessageHandler

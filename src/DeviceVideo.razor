@@ -1,0 +1,55 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject DeviceStore Store
+@inject IJSRuntime JS
+@implements IDisposable
+
+<section aria-label="@Device.Name">
+    <header>
+        @if (IsDashboardTile)
+        {
+            <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
+        }
+        @if (live) { <span role="status" class="badge active">Live</span> }
+    </header>
+    @if (logError != null) { <p role="alert" class="warning">@logError</p> }
+    @if (DefaultStreamUnavailable) { <p role="status" class="warning">Default stream unavailable. Using automatic selection.</p> }
+    <div class="monitor">
+        <canvas @ref="screen" aria-label="@Device.Name video"></canvas>
+        <video @ref="player" aria-label="@Device.Name video" muted playsinline hidden></video>
+        @if (!live)
+        {
+            <div class="overlay">
+                <p role="status">@status</p>
+                @if (failed)
+                {
+                    <button @onclick="ConnectAsync">Reconnect</button>
+                }
+            </div>
+        }
+    </div>
+    @if (!IsDashboardTile)
+    {
+        <footer>
+            @if (Device.Protocol == "ONVIF" && profiles.Length > 0)
+            {
+                <label>Default stream
+                    <select @bind:get="@(defaultStreamToken ?? "")" @bind:set="SaveDefaultStream">
+                        <option value="">Automatic</option>
+                        @if (DefaultStreamUnavailable)
+                        {
+                            <option value="@defaultStreamToken" disabled>Previously saved stream (unavailable)</option>
+                        }
+                        @foreach (var p in profiles)
+                        {
+                            <option value="@p.Token">@p.Name &middot; @p.Size</option>
+                        }
+                    </select>
+                </label>
+            }
+            <button disabled="@(!live)" onclick="doorVideo.capture(this)">Save snapshot</button>
+        </footer>
+        @if (streamError != null) { <p role="alert" class="warning">@streamError</p> }
+        <p data-capture-error role="alert" hidden>Could not save the current frame.</p>
+    }
+</section>
