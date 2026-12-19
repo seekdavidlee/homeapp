@@ -20,8 +20,10 @@ Open <http://localhost:5180> on the same computer. No `.env` file or camera
 is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
-The dashboard shows cameras by display name, two per row or one per row on
-narrow screens. If a connection fails, select **Reconnect** on that tile.
+The dashboard shows cameras by display name. On desktop, the first four
+streams fit in two rows without cropping the video. Scroll to see additional
+cameras. Narrow screens show one camera per row.
+If a connection fails, select **Reconnect** on that tile.
 Select a camera name to open its details.
 
 For a full-width view without the sidebar or heading, open

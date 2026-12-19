@@ -55,6 +55,22 @@ a { color: #72ebc8; }
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
+@media (width > 640px) {
+    .camera-wall:has(.camera-grid > section:nth-child(3)),
+    .integrations > div:has(.camera-grid > section:nth-child(3)) {
+        display: flex;
+        flex-direction: column;
+        height: 92dvh;
+    }
+    .camera-grid:has(> section:nth-child(3)) {
+        flex: 1;
+        min-height: 0;
+        grid-auto-rows: max(180px, calc((100% - 20px) / 2));
+        align-items: stretch;
+    }
+    .camera-grid:has(> section:nth-child(3)) > section { display: flex; flex-direction: column; }
+    .camera-grid:has(> section:nth-child(3)) .monitor { flex: 1; min-height: 0; aspect-ratio: auto; }
+}
 @media (max-width: 860px) {
     .integrations { grid-template-columns: minmax(0, 1fr); }
     .integrations nav { border-right: none; border-bottom: 1px solid #293640; padding: 0 0 12px; }
