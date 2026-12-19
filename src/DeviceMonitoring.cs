@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Threading.Channels;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
+using static SQLitePCL.raw;
 
 namespace HomeApp;
 
@@ -44,23 +45,42 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
     private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
     private readonly Dictionary<long, RunningDevice> running = [];
 
+    /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         store.DevicesChanged += Refresh;
         try
         {
             Refresh();
+            var retryDelayMs = 250;
             await foreach (var _ in changes.Reader.ReadAllAsync(stoppingToken))
             {
-                // Dashboard stream changes don't affect event monitoring or recording.
-                var devices = store.List().Where(d => d.Protocol == "ONVIF")
-                    .ToDictionary(d => d.Id, d => d with { DefaultStreamToken = null });
+                Dictionary<long, Device> devices;
+                Dictionary<long, List<RecordingActionBinding>> actions;
+                try
+                {
+                    // Finish the database reads before changing any running monitors.
+                    // Dashboard stream changes don't affect event monitoring or recording.
+                    devices = store.List().Where(d => d.Protocol == "ONVIF")
+                        .ToDictionary(d => d.Id, d => d with { DefaultStreamToken = null });
+                    actions = devices.Keys.ToDictionary(id => id, store.RecordingActionBindings);
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode is SQLITE_BUSY or SQLITE_LOCKED)
+                {
+                    logger.LogWarning(ex, "Camera monitoring refresh blocked by SQLite; retrying in {DelayMs} ms", retryDelayMs);
+                    await Task.Delay(retryDelayMs, stoppingToken);
+                    Refresh();
+                    retryDelayMs = Math.Min(retryDelayMs * 2, 5000);
+                    continue;
+                }
+
+                retryDelayMs = 250;
                 foreach (var pair in running.ToArray())
                     if (devices.GetValueOrDefault(pair.Key) != pair.Value.Device)
                         await StopDeviceAsync(pair.Key);
 
                 foreach (var device in running.Values)
-                    await RefreshRecordersAsync(device, stoppingToken);
+                    await RefreshRecordersAsync(device, actions[device.Device.Id], stoppingToken);
 
                 foreach (var device in devices.Values.Where(d => !running.ContainsKey(d.Id)))
                 {
@@ -92,7 +112,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                                 if (trigger.ShouldPlay(received, message))
                                     SoundRequested?.Invoke(device.Id, trigger.Binding);
                         };
-                        await RefreshRecordersAsync(current, stoppingToken);
+                        await RefreshRecordersAsync(current, actions[device.Id], stoppingToken);
                         await monitor.StartAsync(stoppingToken);
                     }
                     catch (CryptographicException)
@@ -124,9 +144,9 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
         }
     }
 
-    private async Task RefreshRecordersAsync(RunningDevice device, CancellationToken token)
+    private async Task RefreshRecordersAsync(RunningDevice device, List<RecordingActionBinding> actions,
+        CancellationToken token)
     {
-        var actions = store.RecordingActionBindings(device.Device.Id);
         var previous = device.Sounds;
         device.Sounds = actions.Where(action => action.Sound != null)
             .Select(action => previous.FirstOrDefault(trigger => trigger.Binding == action) ?? new SoundTrigger(action))

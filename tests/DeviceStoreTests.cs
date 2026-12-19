@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
@@ -27,6 +29,65 @@ public sealed class DeviceStoreTests
     /// <summary>Removes the isolated test database and keys.</summary>
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
+
+    /// <summary>Verifies that startup resumes after a database lock without another change notification.</summary>
+    [TestMethod]
+    public async Task GivenLockedDatabase_WhenLockClears_MonitoringStartsCamera()
+    {
+        var store = Open();
+        store.Save(null, "Door", "ONVIF", "192.168.1.20", "admin", "code");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var databasePath = Path.Combine(root.FullName, "devices.db");
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = databasePath, Pooling = false }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE Devices SET Endpoint = $endpoint";
+        command.Parameters.AddWithValue("$endpoint", $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/onvif");
+        command.ExecuteNonQuery();
+        command.CommandText = "BEGIN EXCLUSIVE";
+        command.ExecuteNonQuery();
+
+        var logger = new MonitoringLockLogger();
+        using var monitoring = new DeviceMonitoring(store, new MonitoringConfiguration(root.FullName),
+            logger, NullLogger<MotionRecorder>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await monitoring.StartAsync(timeout.Token);
+        try
+        {
+            await logger.LockObserved.Task.WaitAsync(timeout.Token);
+            command.CommandText = "ROLLBACK";
+            command.ExecuteNonQuery();
+
+            using var cameraConnection = await listener.AcceptTcpClientAsync(timeout.Token);
+            Assert.IsFalse(monitoring.ExecuteTask!.IsCompleted);
+        }
+        finally
+        {
+            await monitoring.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed record MonitoringConfiguration(string DataRoot) : IConfiguration
+    {
+        public bool DashboardBindAll => false;
+        public string? DashboardHost => null;
+    }
+
+    private sealed class MonitoringLockLogger : ILogger<DoorbellMonitor>
+    {
+        internal TaskCompletionSource LockObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (exception is SqliteException) LockObserved.TrySetResult();
+        }
+    }
 
     /// <summary>Checks local wall-clock boundaries including a non-whole-hour UTC offset.</summary>
     [TestMethod]

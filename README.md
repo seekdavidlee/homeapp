@@ -92,6 +92,8 @@ Choose **Device integrations** on the dashboard or open
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.
 Clearing a log removes that category for the selected device for all viewers.
+If SQLite is temporarily locked, existing monitors keep running and HomeApp
+retries the configuration refresh automatically.
 
 The default Windows location is `%LOCALAPPDATA%\HomeApp`. Docker stores the
 database and keys under `/data/integrations` in the mounted volume. Restrict
