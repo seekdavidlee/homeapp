@@ -61,8 +61,25 @@ docker run --rm --network homeapp-network curlimages/curl -fsS http://homeapp-vi
 You can rerun setup after updates. It reuses `homeapp-network` and doesn't
 change HomeApp's published ports. If you recreate HomeApp, pass
 `--network homeapp-network` to `docker run` or rerun setup with its name.
-Use `docker logs homeapp-vision` to troubleshoot startup. To remove Vision
-without removing the shared network, run `docker compose -f vision/compose.yaml down`.
+Use `docker logs homeapp-vision` to troubleshoot startup. To remove the
+Compose-managed container without removing the shared network, run
+`docker compose -f vision/compose.yaml down`.
+
+### Run Vision without Docker Compose
+
+If you already have a Docker network, pass its name to run Vision by itself.
+From the repository root:
+
+```bash
+bash vision/setup.sh --network homeapp-network
+curl -fsS --retry 12 --retry-connrefused http://127.0.0.1:8000/health
+```
+
+This mode uses plain Docker and does not create the network, start HomeApp,
+or wait for Vision to become healthy. Other containers on the same
+user-defined network can use `http://homeapp-vision:8000/health`.
+To remove or rebuild the standalone container, first run
+`docker stop homeapp-vision && docker rm homeapp-vision`.
 
 ## Configure dashboard storage and network access
 
