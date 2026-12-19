@@ -88,6 +88,10 @@ Choose **Device integrations** on the dashboard or open
    views and device details. **Automatic**
    prefers `subStream` when available, then the first H.264 stream. The tile also
    uses automatic selection if the saved stream is no longer available.
+6. To remove an integration, open the saved device and choose **Delete device**,
+   then **Confirm delete**. HomeApp removes its credentials, logs, observed
+   event topics, and action assignments from the live database. Shared actions,
+   saved recordings, and existing backups are kept.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.

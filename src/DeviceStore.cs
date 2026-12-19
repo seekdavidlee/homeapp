@@ -123,10 +123,19 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             throw new InvalidDataException("Enter the ONVIF password or verification code.");
 
         using var connection = Open();
+        using var transaction = previous == null ? connection.BeginTransaction() : null;
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (previous == null)
+        {
+            command.CommandText = "UPDATE DeviceIdSequence SET LastId=LastId+1 WHERE Singleton=1 RETURNING LastId";
+            if (command.ExecuteScalar() is not long nextId)
+                throw new InvalidDataException("Could not allocate a device ID. Check database storage.");
+            command.Parameters.AddWithValue("$id", nextId);
+        }
         command.CommandText = previous == null ? """
-            INSERT INTO Devices (DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
-            VALUES ($name, $protocol, $endpoint, $username, $password) RETURNING Id
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES ($id, $name, $protocol, $endpoint, $username, $password) RETURNING Id
             """ : """
             UPDATE Devices SET DisplayName=$name, Protocol=$protocol, Endpoint=$endpoint,
                 Username=$username, ProtectedPassword=$password, Revision=Revision+1,
@@ -145,8 +154,21 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         command.Parameters.AddWithValue("$password", retain ? previous!.ProtectedPassword : protector.Protect(password));
         if (command.ExecuteScalar() is not long id)
             throw new InvalidDataException("This device changed in another session. Reload before editing.");
+        transaction?.Commit();
         DevicesChanged?.Invoke();
         return id;
+    }
+
+    internal void Delete(Device device)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Devices WHERE Id=$id AND Revision=$revision";
+        command.Parameters.AddWithValue("$id", device.Id);
+        command.Parameters.AddWithValue("$revision", device.Revision);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidDataException("This device changed or was already deleted. Reload before trying again.");
+        DevicesChanged?.Invoke();
     }
 
     internal void SaveDefaultStream(Device device, string? token)
