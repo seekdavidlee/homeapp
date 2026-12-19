@@ -46,7 +46,8 @@ internal sealed class Configuration : IConfiguration
             return remote?.GetValueOrDefault(key);
         }
 
-        DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint(ReadSetting("DEVICE_IP", requireNonBlank: true));
+        if (!dashboard)
+            DoorbellEndpoint = simulatorEndpoint ?? ReadDoorbellEndpoint(ReadSetting("DEVICE_IP", requireNonBlank: true));
         if (DoorbellEndpoint is not null)
         {
             var password = ReadSetting("HOMEAPP_DOORBELL_PASSWORD");
@@ -67,10 +68,6 @@ internal sealed class Configuration : IConfiguration
                 Environment.SpecialFolderOption.DoNotVerify), "HomeApp") : "";
         if (dashboard && !Path.IsPathFullyQualified(DataRoot))
             throw new InvalidDataException("Set HOMEAPP_DATA_ROOT to an absolute directory.");
-        RecordingsRoot = DoorbellEndpoint?.IsLoopback == true ? Path.Combine(Path.GetTempPath(), "HomeAppSimulator") :
-            ReadSetting("HOMEAPP_RECORDINGS_ROOT") ??
-            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
-        BlobSasUri = dashboard ? ReadBlobSasUri(ReadSetting("HOMEAPP_BLOB_SAS_URL")) : null;
     }
 
     /// <inheritdoc/>
@@ -78,9 +75,7 @@ internal sealed class Configuration : IConfiguration
     public string? DoorbellPassword { get; }
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
-    public string RecordingsRoot { get; }
     public string DataRoot { get; }
-    public Uri? BlobSasUri { get; }
 
     private static async Task<Dictionary<string, string>> ReadRemoteSettingsAsync(HttpClient client, string location)
     {
@@ -115,23 +110,6 @@ internal sealed class Configuration : IConfiguration
         {
             throw new InvalidDataException("Could not retrieve CONFIG_FILE. Check connectivity and ensure the file is at most 64 KiB.");
         }
-    }
-
-    private static Uri? ReadBlobSasUri(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-
-        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-            uri.HostNameType == UriHostNameType.Dns && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 &&
-            uri.AbsolutePath.Trim('/') is { Length: > 0 } container && !container.Contains('/'))
-        {
-            var query = QueryHelpers.ParseQuery(uri.Query);
-            if (query.TryGetValue("sr", out var resource) && resource.Count == 1 && resource[0] == "c" &&
-                query.TryGetValue("sig", out var signature) && signature.Count == 1 && !string.IsNullOrWhiteSpace(signature[0]))
-                return uri;
-        }
-
-        throw new InvalidDataException("Set HOMEAPP_BLOB_SAS_URL to a full HTTPS Blob container SAS URL, or unset it for local-only recording.");
     }
 
     private static Uri? ReadDoorbellEndpoint(string? deviceIp)

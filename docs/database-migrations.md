@@ -13,6 +13,8 @@ HomeApp doesn't import its credentials or browser-local history.
 * `Devices` assigns a stable integer ID to each integration. Edits update
   the display name, endpoint and credentials in place. A revision check
   prevents an older editor from overwriting a newer save.
+  Migration `20261219005321` adds a nullable ONVIF default stream token.
+  Existing devices use automatic selection. Rolling back discards saved defaults.
 * `DeviceLogs` references `Devices.Id`. An index on device, category and
   descending log ID supports per-device history. Each insert and its pruning
   run in one transaction. Limits are 40 connection entries, 8 motion entries

@@ -1,7 +1,9 @@
 window.doorVideo = (() => {
-    let active;
-    function reset(canvas, video) {
+    const sessions = new Map();
+    function close(canvas) {
+        const active = sessions.get(canvas);
         if (active) {
+            sessions.delete(canvas);
             active.lifetime.abort();
             if (active.decoder && active.decoder.state !== "closed") active.decoder.close();
             if (active.url) {
@@ -10,7 +12,16 @@ window.doorVideo = (() => {
                 URL.revokeObjectURL(active.url);
             }
         }
-        const session = active = { canvas, video, drawn: 0, started: performance.now(), lifetime: new AbortController() };
+    }
+    new MutationObserver(() => {
+        for (const canvas of sessions.keys())
+            if (!canvas.isConnected) close(canvas);
+    }).observe(document.body, { childList: true, subtree: true });
+
+    function reset(canvas, video) {
+        close(canvas);
+        const session = { canvas, video, drawn: 0, started: performance.now(), lifetime: new AbortController() };
+        sessions.set(canvas, session);
         const webCodecs = typeof VideoDecoder === "function";
         canvas.hidden = !webCodecs;
         video.hidden = webCodecs;
@@ -33,8 +44,8 @@ window.doorVideo = (() => {
         return "webcodecs";
     }
 
-    function push(key, bytes) {
-        const { decoder, drawn, error, started } = active;
+    function push(canvas, key, bytes) {
+        const { decoder, drawn, error, started } = sessions.get(canvas);
         if (error) throw error;
         if (drawn ? Date.now() - drawn > 6000 : performance.now() - started > 20000) return -1;
         if (decoder.state === "unconfigured") {
@@ -76,8 +87,8 @@ window.doorVideo = (() => {
         });
     }
 
-    async function pushMp4(codec, bytes) {
-        const session = active;
+    async function pushMp4(canvas, codec, bytes) {
+        const session = sessions.get(canvas);
         const { video } = session;
         if (session.error || video.error) throw session.error ?? new Error(video.error.message);
         if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime > 0 &&
@@ -118,8 +129,10 @@ window.doorVideo = (() => {
         return session.drawn;
     }
 
-    function capture() {
-        const alert = document.getElementById("capture-error");
+    function capture(button) {
+        const tile = button.closest("section");
+        const active = sessions.get(tile.querySelector("canvas"));
+        const alert = tile.querySelector("[data-capture-error]");
         alert.hidden = true;
         try {
             if (!active?.drawn) throw new Error("No frame available");
@@ -133,7 +146,7 @@ window.doorVideo = (() => {
                 canvas.getContext("2d").drawImage(video, 0, 0);
             }
             const link = document.createElement("a");
-            link.download = `front-door-${new Date().toISOString().replace(/:/g, "-")}.jpg`;
+            link.download = `snapshot-${new Date().toISOString().replace(/:/g, "-")}.jpg`;
             link.href = canvas.toDataURL("image/jpeg", 0.95);
             if (!link.href.startsWith("data:image/jpeg;")) throw new Error("JPEG encoding failed");
             document.body.append(link);

@@ -3,16 +3,15 @@ title: HomeApp
 description: Connect to an ONVIF doorbell, inspect its device details, and monitor it from a local dashboard.
 ---
 
-HomeApp is a .NET 10 app that connects to an ONVIF doorbell on your local
-network. Use the command line to inspect the device or open the local
-dashboard for live video, snapshots, motion-triggered recordings, and a
-Windows PC chime.
+HomeApp is a .NET 10 app for viewing saved ONVIF and RTSP cameras on your
+local network. Use the dashboard for live video and device details for snapshots. Assign ONVIF
+event actions to record video or play a sound in your browser.
 
 ## Set up the connection
 
-Install the .NET 10 SDK and make sure your computer can reach the doorbell.
-You only need a doorbell connection for the CLI report or the legacy Front door
-view. To configure one, enable ONVIF on the device and set these values in a
+Install the .NET 10 SDK and make sure your computer can reach your cameras.
+Add dashboard cameras in **Device integrations**. Only the optional CLI
+report needs the following ONVIF settings. To use it, set these values in a
 `.env` file in the project root, replacing the examples with your own:
 
 ```dotenv
@@ -20,7 +19,7 @@ DEVICE_IP=192.0.2.10
 VERIFICATION_CODE=replace-with-your-device-code
 ```
 
-HomeApp uses the `admin` account and connects over HTTP at
+The CLI report uses the `admin` account and connects over HTTP at
 `/onvif/device_service`. For `dotnet run`, HomeApp reads the settings below
 from the root `.env` file. A process environment variable takes priority over
 the `.env` entry for the same key; blank `DEVICE_IP` and `VERIFICATION_CODE`
@@ -29,11 +28,9 @@ using `--env-file .env`. Keep `.env` out of version control.
 
 | Setting                      | Purpose                                                                        |
 |------------------------------|--------------------------------------------------------------------------------|
-| `DEVICE_IP`                  | Legacy doorbell IP address. Omit for a dashboard with saved devices only.     |
+| `DEVICE_IP`                  | ONVIF device IP address for the CLI report only.                             |
 | `VERIFICATION_CODE`          | Doorbell verification code. Omit the entry to be prompted in a local terminal. |
 | `HOMEAPP_DOORBELL_PASSWORD`  | Optional password override for `VERIFICATION_CODE`.                           |
-| `HOMEAPP_BLOB_SAS_URL`        | Optional HTTPS container SAS URL for motion recordings.                       |
-| `HOMEAPP_RECORDINGS_ROOT`    | Optional directory for the `HomeApp` recordings folder.                       |
 | `HOMEAPP_DATA_ROOT`          | Absolute directory for the device database and password protection keys.       |
 | `HOMEAPP_DASHBOARD_HOST`     | Optional hostname or IPv4 address to allow for dashboard requests.            |
 | `HOMEAPP_DASHBOARD_BIND_ALL`  | Set to `true` to listen beyond localhost. Leave unset for same-PC direct use.  |
@@ -42,7 +39,7 @@ To enter the verification code at startup, leave both password settings unset
 in the process environment and omit them from `.env`. Do not add a blank
 `VERIFICATION_CODE=` entry to `.env`; HomeApp treats it as a configuration error.
 HomeApp prompts only in an interactive terminal; if input is redirected,
-provide a password before starting the app with a legacy doorbell.
+provide a password before running the report.
 
 For direct LAN access, set `HOMEAPP_DASHBOARD_BIND_ALL=true` and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you use in the browser.
@@ -57,8 +54,15 @@ dotnet run --project src/HomeApp.csproj
 ```
 
 Open <http://localhost:5180> on the same computer. No `.env` file or doorbell
-is required. Without a legacy doorbell, the dashboard shows only navigation
-to **Device integrations**, **Database**, **Actions** and **Settings**.
+is required. The dashboard shows saved cameras by display name, two per row
+or one per row on narrow screens. Select a name to open the device's details.
+Each tile has its own reconnect control. ONVIF tiles use the camera's saved
+default stream. Live video requires an H.264 RTSP stream.
+
+If you used the old Front door dashboard, add that camera in **Device integrations**
+and assign **Save to Blob** and **Play Sound** actions as needed. HomeApp no
+longer starts a separate recorder, uploader or Windows chime from environment
+settings. Existing local clips aren't migrated or uploaded automatically.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
@@ -80,7 +84,7 @@ URL or the configuration file.
 
 For each setting, the process environment takes precedence over `.env`, and
 `.env` takes precedence over the blob. Docker image defaults, including the
-dashboard bind setting and recordings path, are process environment values.
+dashboard bind setting and data path, are process environment values.
 HomeApp fetches the file once at startup and stops if the download or `.env`
 validation fails. The file can be up to 64 KiB.
 
@@ -98,20 +102,10 @@ HomeApp reads these values from the connected doorbell using ONVIF
 The report also queries service capabilities, media profiles, event topics,
 stream and snapshot addresses, and imaging and encoder settings.
 
-## View the legacy doorbell
-
-With a legacy doorbell configured, the dashboard's **Camera** panel
-shows the model, firmware, and selected video profile details. Live video
-requires an H.264 RTSP profile. Motion recording also requires ONVIF motion
-events and saves video-only MP4 files to the `HomeApp` folder inside your
-Windows Videos folder.
-
 ## Manage device integrations
 
 Choose **Device integrations** on the dashboard or open
-<http://localhost:5180/integrations>. You can use Device integrations and
-Database without setting `DEVICE_IP` or a verification code. Saved devices
-don't replace the legacy doorbell or trigger its PC chime or motion recordings.
+<http://localhost:5180/integrations>.
 
 1. Choose ONVIF or RTSP and enter a display name.
 2. For ONVIF, enter a private LAN IP address or a full HTTP or HTTPS device
@@ -122,6 +116,10 @@ don't replace the legacy doorbell or trigger its PC chime or motion recordings.
    credentials, edit the device and clear both fields.
 4. Select **Save device**. Use the left navigation to reopen a device for
    H.264 live video, snapshots, logs or **Edit device**.
+5. On a saved ONVIF device, choose **Default stream** below the live video.
+   The choice saves immediately and applies to its dashboard tile. **Automatic**
+   prefers `subStream` when available, then the first H.264 stream. The tile also
+   uses Automatic if the saved stream is no longer available.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.
@@ -178,8 +176,7 @@ device. The classic chime uses HomeApp's generated WAV. The bundled
 HomeApp records video-only MP4s. The quiet time defaults to 30 seconds and can
 be set from 1 to 3,600 seconds per assignment. Each matching event resets the
 countdown, so this is not a fixed clip length. To change it later, select the
-same event and action again. The original dashboard still uses 30 quiet seconds.
-Both recorders start a new MP4 at the first keyframe at or after five minutes
+same event and action again. The recorder starts a new MP4 at the first keyframe at or after five minutes
 of continuous recording, or split sooner if the recording buffer reaches its
 size limit. This does not reset the quiet-time countdown.
 Finalized clips are staged under `HOMEAPP_DATA_ROOT/action-recordings`
@@ -187,8 +184,7 @@ until Azure confirms the upload. Failed uploads are retried, even after restart
 or after the action is unassigned. Watch disk space during outages. To rotate
 a SAS, edit its action. Pending clips use the saved destination on retry.
 SAS URLs are protected using the HomeApp keys. Use localhost or a secure
-connection when entering them. This is separate from the legacy front-door
-recording and `HOMEAPP_BLOB_SAS_URL` setting.
+connection when entering them.
 
 ## Back up and restore the database
 
@@ -230,14 +226,8 @@ container mode:
 docker build -t homeapp .
 ```
 
-If you use the legacy doorbell, pass `DEVICE_IP` and `VERIFICATION_CODE` (or
-`CONFIG_FILE`) when creating the container, not when building the image. For a
-saved-device-only setup with no `.env` file, omit `--env-file .env` from the
-commands below. `--env-file .env` passes the values as environment
-variables without copying the file into the image. For Docker, use unquoted
-`KEY=value` entries. You can also use `--env DEVICE_IP --env VERIFICATION_CODE`
-to pass variables already set in your shell. `HOMEAPP_DOORBELL_PASSWORD`, if
-passed, takes priority over `VERIFICATION_CODE`.
+If you don't use a `.env` file, omit `--env-file .env` from the dashboard
+commands below. For Docker, use unquoted `KEY=value` entries.
 
 ```powershell
 docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v homeapp-recordings:/data homeapp
@@ -252,14 +242,14 @@ docker run --rm --env-file .env -p 127.0.0.1:5180:5180 -v "C:\HomeApp\Data:/data
 
 Reuse the same volume or folder whenever you recreate the container. Mounting
 `/data` keeps the SQLite database and password keys in `/data/integrations`
-alongside recordings in `/data/HomeApp`. Without an explicit mount, Docker
+alongside staged recordings in `/data/integrations/action-recordings`. Without an explicit mount, Docker
 creates an anonymous volume that `--rm` deletes when the container exits.
 Switching to an empty folder doesn't copy data from an existing volume.
 
 The container starts the dashboard by default. Open <http://localhost:5180>
 on the Docker host. Keep the port published to `127.0.0.1` unless you need
-LAN access. The container needs network access to the doorbell's ONVIF
-and RTSP services. The Windows PC chime is not available in the Linux container.
+LAN access. The container needs network access to the cameras' ONVIF
+and RTSP services.
 
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
@@ -271,7 +261,8 @@ docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
   -p 192.0.2.10:5180:5180 -v homeapp-recordings:/data homeapp
 ```
 
-Open `http://<docker-host-ip>:5180/` for live video and **Save snapshot**.
+Open `http://<docker-host-ip>:5180/` for live video. Select a camera name to open
+its details and use **Save snapshot**.
 For HTTP on the LAN, use a browser that supports H.264 playback through
 Media Source Extensions. Playback may start a few seconds behind live
 while the browser buffers video. Snapshots download as JPEGs to the viewing
@@ -283,33 +274,6 @@ To print the device report instead of starting the dashboard, run:
 ```powershell
 docker run --rm --env-file .env homeapp --report
 ```
-
-## Upload recordings to Azure Blob Storage
-
-Create a private Blob container and generate a container-scoped SAS with
-**Create** and **Write** permissions. HomeApp does not need List, Read, or
-Delete permissions. In your protected `.env` file, set
-`HOMEAPP_BLOB_SAS_URL` to the full **Blob SAS URL**, including the `?` and
-query string. Do not put the SAS in Git or share it in logs. Users with
-Docker access can inspect container environment variables.
-
-Start the dashboard to enable uploads. If you use Docker, include
-`--env-file .env` and the persistent `/data` volume shown above.
-HomeApp sends finalized MP4s directly to Azure Blob Storage over HTTPS
-(outbound TCP 443). No interactive sign-in, SMB mount, or separate uploader
-is needed. Browser snapshots are not uploaded.
-
-HomeApp deletes a local MP4 only after Azure confirms the upload. If
-uploads fail, HomeApp leaves finalized files on the volume, including files
-older than seven days, and retries about every 30 seconds. Keeping the same
-volume lets it retry after a container restart. Watch available disk space
-during outages. Replace an expired SAS in `.env`, then restart the dashboard
-or recreate the Docker container with the same volume to resume uploads.
-
-If you omit `HOMEAPP_BLOB_SAS_URL`, HomeApp keeps the original seven-day
-local retention policy. That policy also applies to any backlog left on
-the volume if you disable uploads. Set an Azure Blob lifecycle rule if
-you want cloud copies to expire automatically.
 
 ## Run automated tests
 

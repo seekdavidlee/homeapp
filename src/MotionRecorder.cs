@@ -15,18 +15,10 @@ internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, st
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
     ILogger<MotionRecorder> logger, IReadOnlyList<RecordingTarget> targets) : BackgroundService
 {
-    internal MotionRecorder(OnvifClient camera, DoorbellMonitor monitor, ILogger<MotionRecorder> logger,
-        string videos, bool uploadEnabled) : this(camera, monitor, logger, [new(videos, uploadEnabled)]) { }
-
     private readonly RecordingClip[] clips = targets.Select(target => new RecordingClip(target, logger)).ToArray();
 
     internal static string RecordingFolder(string videos) =>
         Path.IsPathFullyQualified(videos) ? Path.Combine(videos, "HomeApp") : "";
-
-    public string Folder => clips[0].Folder;
-    public string Status => clips[0].Status;
-    public string? LastSaved => clips[0].LastSaved;
-    public string? StorageError => clips[0].StorageError;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

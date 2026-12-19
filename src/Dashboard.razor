@@ -1,169 +1,54 @@
-@using Microsoft.AspNetCore.Components.Web
-@using Microsoft.JSInterop
+@using Microsoft.Data.Sqlite
 @inject DeviceStore Store
-@inject IServiceProvider Services
-@inject IJSRuntime JS
 @implements IDisposable
 
-@if (DeviceId != null)
+<header><h1>Dashboard</h1></header>
+<SoundControls />
+@if (loadFailed)
 {
-    @if (live) { <span role="status" class="badge active">Live</span> }
-    @if (logError != null) { <p role="alert" class="warning">@logError</p> }
-    @Video
+    <p role="alert" class="warning">Could not load devices. Check database storage.</p>
 }
-else if (LegacyMonitor is { } monitor)
+else if (devices.Count == 0)
 {
-    var recorder = Services.GetRequiredService<MotionRecorder>();
-    var blobUploader = Services.GetRequiredService<BlobRecordingUploader>();
-    <header>
-        <div><small>HOMEAPP / DOORBELL</small><h1>Front door</h1></div>
-        <span class="badge @(live ? "active" : "")">@(live ? "Live" : status)</span>
-    </header>
-    <SoundControls />
-    <div class="grid">
-        @Video
-        <aside>
-            <section class="panel">
-                <h2>Motion recordings</h2>
-                <p role="status">@recorder.Status</p>
-                @if (blobUploader.Enabled)
-                {
-                    <p>Video only. Stops after 30 quiet seconds. Kept locally until uploaded to Azure Blob.</p>
-                    <p role="status">@blobUploader.Status</p>
-                    @if (blobUploader.Error is { } uploadError)
-                    {
-                        <p role="alert" class="warning">@uploadError</p>
-                    }
-                }
-                else
-                {
-                    <p>Video only. Stops after 30 quiet seconds. Kept for 7 days.</p>
-                }
-                <code style="overflow-wrap:anywhere">@recorder.Folder</code>
-                @if (recorder.LastSaved != null)
-                {
-                    <p style="overflow-wrap:anywhere">Last saved: @recorder.LastSaved</p>
-                }
-                @if (recorder.StorageError != null)
-                {
-                    <p role="alert" class="warning">@recorder.StorageError</p>
-                }
-            </section>
-            <section class="panel">
-                <h2>PC doorbell chime</h2>
-                <p role="status">@monitor.ChimeStatus</p>
-                <button disabled="@testing" @onclick="TestChimeAsync">@(testing ? "Playing..." : "Test chime")</button>
-                @if (testResult != null) { <p role="status">@testResult</p> }
-            </section>
-            <section class="panel">
-                <h2>Connection monitor</h2>
-                <p role="status" class="@(monitor.CheckFailed ? "warning" : "")">
-                    @(monitor.CheckFailed ? "Camera check failed" : monitor.LastCheck == null ? "Waiting for camera" : "Camera responding")
-                </p>
-                <dl>
-                    <dt>Last video frame</dt><dd>@Clock(lastFrame)</dd>
-                    <dt>Last camera check</dt><dd>@Clock(monitor.LastCheck)</dd>
-                    <dt>Last event response</dt><dd>@Clock(monitor.LastPull)</dd>
-                </dl>
-            </section>
-            <section class="panel">
-                <h2>Motion activity</h2>
-                <p role="status">@monitor.EventStatus</p>
-                <ol aria-live="polite">
-                    @foreach (var entry in history)
-                    {
-                        <li><time>@entry.Time.ToLocalTime().ToString("HH:mm:ss")</time>@entry.Label</li>
-                    }
-                </ol>
-            </section>
-            <section class="panel">
-                <h2>Camera</h2>
-                <dl>
-                    <dt>Model</dt><dd>@model</dd>
-                    <dt>Firmware</dt><dd>@firmware</dd>
-                    @if (profiles.FirstOrDefault(p => p.Token == selected) is { } profile)
-                    {
-                        <dt>Video</dt><dd>@profile.Size</dd>
-                        <dt>Encoder</dt><dd>@profile.Encoding</dd>
-                    }
-                </dl>
-            </section>
-        </aside>
-    </div>
-    <section class="panel diagnostics" aria-labelledby="connections-title">
-        <header>
-            <h2 id="connections-title">Connection history</h2>
-            <button disabled="@(connections.Count == 0)" @onclick="connections.Clear">Clear history</button>
-        </header>
-        <p>Camera checks run every 5 seconds. Event responses include empty polls. Interruptions do not confirm a reboot.</p>
-        <ol aria-live="polite">
-            @foreach (var entry in connections)
-            {
-                <li><time>@Clock(entry.Time)</time><div>@entry.Label</div></li>
-            }
-        </ol>
-    </section>
-    <section class="panel diagnostics" aria-labelledby="events-title">
-        <header>
-            <h2 id="events-title">ONVIF event diagnostics</h2>
-            <button disabled="@(events.Count == 0)" @onclick="events.Clear">Clear events</button>
-        </header>
-        <p>@monitor.EventStatus. Showing the latest @EventLimit notifications, newest first. Times are local receipt times.</p>
-        @if (events.Count == 0)
-        {
-            <p>No events yet. Walk past the camera, then press the doorbell and compare the topics and values.</p>
-        }
-        else
-        {
-            <ol tabindex="0" aria-label="Camera event log">
-                @foreach (var entry in events)
-                {
-                    <li>
-                        <time>@entry.Received.ToString("HH:mm:ss.fff")</time>
-                        <div>
-                            <strong>@entry.Topic</strong> @entry.Operation
-                            <code>@entry.Details</code>
-                        </div>
-                    </li>
-                }
-            </ol>
-        }
-    </section>
+    <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
 else
 {
-    <header><h1>HomeApp</h1></header>
-    <SoundControls />
+    <div class="camera-grid">
+        @foreach (var device in devices)
+        {
+            <CascadingValue Value="device" IsFixed="true" @key="device">
+                <DeviceVideo IsDashboardTile="true" />
+            </CascadingValue>
+        }
+    </div>
 }
 
 @code {
-    private RenderFragment Video => @<section>
-        <div class="monitor">
-            <canvas @ref="screen" aria-label="@(device?.Name ?? "Front door") video"></canvas>
-            <video @ref="player" aria-label="@(device?.Name ?? "Front door") video" muted playsinline hidden></video>
-            @if (!live)
-            {
-                <div class="overlay">
-                    <p role="status">@status</p>
-                    @if (failed)
-                    {
-                        <button @onclick="ConnectAsync">Reconnect</button>
-                    }
-                </div>
-            }
-        </div>
-        <footer>
-            @if (device?.Protocol != "RTSP")
-            {
-                <select aria-label="Stream quality" value="@selected" @onchange="ChangeProfile" disabled="@(profiles.Length == 0)">
-                    @foreach (var p in profiles)
-                    {
-                        <option value="@p.Token" selected="@(p.Token == selected)">@p.Name &middot; @p.Size</option>
-                    }
-                </select>
-            }
-            <button disabled="@(!live)" onclick="doorVideo.capture()">Save snapshot</button>
-        </footer>
-        <p id="capture-error" role="alert" hidden>Could not save the current frame.</p>
-    </section>;
+    private List<Device> devices = [];
+    private bool loadFailed;
+
+    protected override void OnInitialized()
+    {
+        Store.DevicesChanged += Refresh;
+        Load();
+    }
+
+    private void Refresh() => _ = InvokeAsync(() =>
+    {
+        Load();
+        StateHasChanged();
+    });
+
+    private void Load()
+    {
+        try
+        {
+            devices = Store.List();
+            loadFailed = false;
+        }
+        catch (SqliteException) { loadFailed = true; }
+    }
+
+    public void Dispose() => Store.DevicesChanged -= Refresh;
 }

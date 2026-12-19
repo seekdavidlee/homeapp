@@ -8,12 +8,12 @@ Uri? simulatorEndpoint = null;
 var dashboard = args.Length == 0 || args is ["--dashboard", ..];
 if (args is ["--dashboard", ..]) args = args[1..];
 else if (args is ["--report"]) args = [];
-if (args is [var simulator] && Uri.TryCreate(simulator, UriKind.Absolute, out var local)
+if (!dashboard && args is [var simulator] && Uri.TryCreate(simulator, UriKind.Absolute, out var local)
     && local.IsLoopback && local.Scheme == Uri.UriSchemeHttp)
     simulatorEndpoint = local;
 else if (args.Length > 0)
 {
-    Console.Error.WriteLine("Usage: HomeApp | HomeApp --report | HomeApp [--dashboard] <loopback HTTP simulator URL>");
+    Console.Error.WriteLine("Usage: HomeApp [--dashboard] | HomeApp --report | HomeApp <loopback HTTP simulator URL>");
     return 1;
 }
 HomeApp.IConfiguration configuration;
@@ -74,23 +74,6 @@ if (dashboard)
         else
             options.ListenLocalhost(5180);
     });
-    if (endpoint is not null && password is not null)
-    {
-        builder.Services.AddSingleton(_ => new OnvifClient(endpoint, "admin", password));
-        builder.Services.AddSingleton<HomeApp.DoorbellMonitor>();
-        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.DoorbellMonitor>());
-        builder.Services.AddSingleton(provider => new HomeApp.MotionRecorder(
-            provider.GetRequiredService<OnvifClient>(), provider.GetRequiredService<HomeApp.DoorbellMonitor>(),
-            provider.GetRequiredService<ILogger<HomeApp.MotionRecorder>>(),
-            configuration.RecordingsRoot, configuration.BlobSasUri != null));
-        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeApp.MotionRecorder>());
-        if (configuration.BlobSasUri is { } blobSasUri)
-            builder.Services.AddSingleton<IRecordingUploadClient>(_ => new AzureBlobRecordingClient(blobSasUri));
-        builder.Services.AddSingleton(provider => new BlobRecordingUploader(
-            provider.GetRequiredService<MotionRecorder>().Folder, provider.GetRequiredService<ILogger<BlobRecordingUploader>>(),
-            provider.GetService<IRecordingUploadClient>()));
-        builder.Services.AddHostedService(provider => provider.GetRequiredService<BlobRecordingUploader>());
-    }
     builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
         options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));
     var app = builder.Build();

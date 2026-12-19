@@ -13,8 +13,9 @@ h2 { font-size: 1.2rem; }
 .active { background: #12352e; color: #77f5d0; }
 .warning { color: #ffb19f; }
 .badge::before { content: ""; display: inline-block; height: 8px; width: 8px; border-radius: 50%; background: currentColor; margin-right: 8px; }
-.grid, aside { display: grid; gap: 20px; align-content: start; }
-.grid { grid-template-columns: minmax(0, 2.35fr) minmax(315px, 1fr); align-items: start; }
+.camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.camera-grid header { margin: 0; padding: 14px 20px; }
+.overlay { overflow: auto; text-align: center; }
 section { border: 1px solid #293640; background: #131d25; border-radius: 16px; overflow: hidden; }
 .monitor { position: relative; aspect-ratio: 4/3; background: #030709; }
 .monitor :is(canvas, video):not([hidden]) { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -54,6 +55,9 @@ a { color: #72ebc8; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
 @media (max-width: 860px) {
-    .grid, .integrations { grid-template-columns: minmax(0, 1fr); }
+    .integrations { grid-template-columns: minmax(0, 1fr); }
     .integrations nav { border-right: none; border-bottom: 1px solid #293640; padding: 0 0 12px; }
+}
+@media (max-width: 640px) {
+    .camera-grid { grid-template-columns: minmax(0, 1fr); }
 }

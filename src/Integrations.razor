@@ -80,7 +80,9 @@
         else if (device != null)
         {
             <small>@device.Protocol / @device.Endpoint.Host</small>
-            <Dashboard DeviceId="device.Id" />
+            <CascadingValue Value="device" IsFixed="true" @key="device">
+                <DeviceVideo />
+            </CascadingValue>
             @if (device.Protocol == "ONVIF")
             {
                 <section class="panel">

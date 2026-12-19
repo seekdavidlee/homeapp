@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace HomeApp;
 
 internal sealed record Device(long Id, string Name, string Protocol, Uri Endpoint, string Username,
-    string ProtectedPassword, long Revision);
+    string ProtectedPassword, long Revision, string? DefaultStreamToken = null);
 
 internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "", string? Topic = null);
 
@@ -77,14 +77,15 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision
+            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision, DefaultStreamToken
             FROM Devices ORDER BY DisplayName COLLATE NOCASE, Id
             """;
         using var reader = command.ExecuteReader();
         List<Device> devices = [];
         while (reader.Read())
             devices.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
-                new Uri(reader.GetString(3)), reader.GetString(4), reader.GetString(5), reader.GetInt64(6)));
+                new Uri(reader.GetString(3)), reader.GetString(4), reader.GetString(5), reader.GetInt64(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         return devices;
     }
 
@@ -128,7 +129,8 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             VALUES ($name, $protocol, $endpoint, $username, $password) RETURNING Id
             """ : """
             UPDATE Devices SET DisplayName=$name, Protocol=$protocol, Endpoint=$endpoint,
-                Username=$username, ProtectedPassword=$password, Revision=Revision+1
+                Username=$username, ProtectedPassword=$password, Revision=Revision+1,
+                DefaultStreamToken=CASE WHEN Endpoint=$endpoint AND Protocol=$protocol THEN DefaultStreamToken END
             WHERE Id=$id AND Revision=$revision RETURNING Id
             """;
         if (previous != null)
@@ -145,6 +147,23 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             throw new InvalidDataException("This device changed in another session. Reload before editing.");
         DevicesChanged?.Invoke();
         return id;
+    }
+
+    internal void SaveDefaultStream(Device device, string? token)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE Devices SET DefaultStreamToken=$token
+            WHERE Id=$id AND Protocol='ONVIF' AND Revision=$revision AND DefaultStreamToken IS $previous
+            """;
+        command.Parameters.AddWithValue("$id", device.Id);
+        command.Parameters.AddWithValue("$revision", device.Revision);
+        command.Parameters.AddWithValue("$token", (object?)token ?? DBNull.Value);
+        command.Parameters.AddWithValue("$previous", (object?)device.DefaultStreamToken ?? DBNull.Value);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidDataException("Could not save the default stream. Reload the ONVIF device and try again.");
+        DevicesChanged?.Invoke();
     }
 
     private static bool IsLocalNetwork(IPAddress address) =>

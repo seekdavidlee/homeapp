@@ -398,6 +398,40 @@ public sealed class DeviceStoreTests
         Assert.AreEqual("test-code", reopened.Password(edited));
     }
 
+    /// <summary>Verifies dashboard stream preferences survive restarts and unrelated device edits.</summary>
+    [TestMethod]
+    public void GivenOnvifDevice_WhenSavingDefaultStream_PersistsUntilCleared()
+    {
+        var store = Open();
+        store.Save(null, "Door", "ONVIF", "192.168.1.20", "admin", "code");
+        var automatic = store.List().Single();
+        Assert.IsNull(automatic.DefaultStreamToken);
+
+        store.SaveDefaultStream(automatic, "main-profile");
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveDefaultStream(automatic, "other-profile"));
+        store.Save(automatic, "Porch", "ONVIF", "192.168.1.20", "admin", "");
+
+        var reopened = Open();
+        var saved = reopened.List().Single();
+        Assert.AreEqual("main-profile", saved.DefaultStreamToken);
+        reopened.SaveDefaultStream(saved, null);
+        Assert.IsNull(Open().List().Single().DefaultStreamToken);
+    }
+
+    /// <summary>Verifies a profile token isn't carried over to a replacement camera.</summary>
+    [TestMethod]
+    public void GivenSavedDefaultStream_WhenEndpointChanges_RevertsToAutomatic()
+    {
+        var store = Open();
+        store.Save(null, "Door", "ONVIF", "192.168.1.20", "admin", "code");
+        var original = store.List().Single();
+        store.SaveDefaultStream(original, "main-profile");
+
+        store.Save(original, "Door", "ONVIF", "192.168.1.21", "admin", "new-code");
+
+        Assert.IsNull(store.List().Single().DefaultStreamToken);
+    }
+
     /// <summary>Verifies direct RTSP credentials are used only when configured.</summary>
     [TestMethod]
     [DataRow("", "")]

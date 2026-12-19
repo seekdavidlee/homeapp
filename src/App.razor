@@ -6,7 +6,6 @@
 @page "/actions"
 @page "/settings"
 @using Microsoft.AspNetCore.Components.Web
-@inject HomeApp.IConfiguration Configuration
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -15,7 +14,7 @@
     <base href="/" />
     <link rel="icon" href="data:," />
     <title>@(SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
-        Configuration.DoorbellEndpoint != null ? "Front door | HomeApp" : "HomeApp")</title>
+        "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>

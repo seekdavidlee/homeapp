@@ -52,7 +52,9 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
             Refresh();
             await foreach (var _ in changes.Reader.ReadAllAsync(stoppingToken))
             {
-                var devices = store.List().Where(d => d.Protocol == "ONVIF").ToDictionary(d => d.Id);
+                // Dashboard stream changes don't affect event monitoring or recording.
+                var devices = store.List().Where(d => d.Protocol == "ONVIF")
+                    .ToDictionary(d => d.Id, d => d with { DefaultStreamToken = null });
                 foreach (var pair in running.ToArray())
                     if (devices.GetValueOrDefault(pair.Key) != pair.Value.Device)
                         await StopDeviceAsync(pair.Key);
@@ -65,7 +67,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                     try
                     {
                         var camera = new OnvifClient(device.Endpoint, device.Username, store.Password(device));
-                        var monitor = new DoorbellMonitor(camera, logger, chimeEnabled: false);
+                        var monitor = new DoorbellMonitor(camera, logger);
                         var connected = false;
                         var subscribed = false;
                         monitor.Updated += (label, result) =>
