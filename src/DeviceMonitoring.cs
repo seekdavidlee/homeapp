@@ -24,7 +24,14 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
 
         internal bool ShouldPlay(DateTimeOffset received, XElement message)
         {
-            if (Binding.Topic == null || !DoorbellMonitor.MatchesTopic(message, Binding.Topic)) return false;
+            if (Binding.Topic == null) return false;
+            if (!DoorbellMonitor.MatchesTopic(message, Binding.Topic))
+            {
+                if (string.Equals(DoorbellMonitor.Topic(message), Binding.Topic, StringComparison.Ordinal) &&
+                    DoorbellMonitor.MotionState(message, includeInitialized: true) == DoorbellMonitor.MotionEvent.Ended)
+                    lastMotion = null;
+                return false;
+            }
             var motion = DoorbellMonitor.MotionState(message);
             if (motion == null) return true;
             if (motion == DoorbellMonitor.MotionEvent.Ended)

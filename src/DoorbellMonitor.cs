@@ -89,13 +89,14 @@ internal sealed class DoorbellMonitor(OnvifClient camera, ILogger<DoorbellMonito
 
     internal enum MotionEvent { Active, Ended, Update }
 
-    public static MotionEvent? MotionState(XElement message)
+    public static MotionEvent? MotionState(XElement message, bool includeInitialized = false)
     {
         var topic = Topic(message);
         if (topic?.EndsWith("/MotionAlarm") != true && topic?.EndsWith("/Motion") != true) return null;
         var schema = OnvifClient.Schema;
         var data = message.Descendants(schema + "Message").FirstOrDefault();
-        if (data?.Attribute("PropertyOperation")?.Value is "Initialized" or "Deleted") return null;
+        var operation = data?.Attribute("PropertyOperation")?.Value;
+        if (operation == "Deleted" || (operation == "Initialized" && !includeInitialized)) return null;
         var state = data?.Element(schema + "Data")?.Elements(schema + "SimpleItem")
             .FirstOrDefault(e => (string?)e.Attribute("Name") is "IsMotion" or "State" or "Motion")?.Attribute("Value")?.Value;
         return state?.ToLowerInvariant() switch

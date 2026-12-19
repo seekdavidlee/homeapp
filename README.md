@@ -121,9 +121,10 @@ The browser loops or cuts the sound to the selected duration. Motion updates
 don't extend it. A motion-end notification rearms the next alert without
 stopping playback. A new motion event restarts that sound rather than
 overlapping it. Until the camera reports its first motion end, a 30-second
-gap between motion notifications also rearms the alert. Initialization and
-deletion notifications don't play a sound. Linux Docker needs no audio
-device. The classic chime uses HomeApp's generated WAV. The bundled
+gap between motion notifications also rearms the alert. If the camera reports
+that motion is idle on reconnect, the next motion can play an alert again.
+Initialization and deletion notifications don't play a sound. Linux Docker
+needs no audio device. The classic chime uses HomeApp's generated WAV. The bundled
 [Doorbell by frosty ham](https://opengameart.org/content/doorbell) is
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Both work offline.
 

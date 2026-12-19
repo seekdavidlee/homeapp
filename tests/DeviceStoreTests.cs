@@ -290,6 +290,39 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    [DataRow("Camera/Motion", "false", true)]
+    [DataRow("Camera/Motion", "true", false)]
+    [DataRow("Other/Motion", "false", false)]
+    public void GivenMotionEndWasPreviouslyReported_WhenSubscriptionRestarts_OnlyMatchingIdleStateRearms(
+        string snapshotTopic, string snapshotState, bool playsAfterRecovery)
+    {
+        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+            { Sound = new("classic", 80), DurationSeconds = 1 });
+        var now = DateTimeOffset.UtcNow;
+        var message = XElement.Parse("""
+            <NotificationMessage xmlns:tt="http://www.onvif.org/ver10/schema">
+              <Topic>Camera/Motion</Topic>
+              <tt:Message PropertyOperation="Changed"><tt:Data><tt:SimpleItem Name="IsMotion" Value="false"/></tt:Data></tt:Message>
+            </NotificationMessage>
+            """);
+        var operation = message.Descendants(OnvifClient.Schema + "Message").Single();
+        var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
+        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        state.SetAttributeValue("Value", "true");
+        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(1), message));
+
+        message.Element("Topic")!.Value = snapshotTopic;
+        operation.SetAttributeValue("PropertyOperation", "Initialized");
+        state.SetAttributeValue("Value", snapshotState);
+        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(45), message));
+
+        message.Element("Topic")!.Value = "Camera/Motion";
+        operation.SetAttributeValue("PropertyOperation", "Changed");
+        state.SetAttributeValue("Value", "true");
+        Assert.AreEqual(playsAfterRecovery, trigger.ShouldPlay(now.AddSeconds(46), message));
+    }
+
+    [TestMethod]
     public void GivenSharedAction_WhenAssigned_UsesEachDevicesObservedTopicAfterReopen()
     {
         const string sas = "https://example.blob.core.windows.net/clips?sr=c&sig=fake";
