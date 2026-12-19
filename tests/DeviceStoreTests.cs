@@ -291,79 +291,43 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(0, reopened.ObservedEventTopics(back).Count);
     }
 
+    /// <summary>Checks that the initial migration can be undone and reapplied on a populated database.</summary>
     [TestMethod]
-    public void GivenOldActions_WhenUpgradedAndRolledBack_PreservesAssignedTriggers()
+    public void GivenInitialSchema_WhenRolledBack_CanReapplyMigration()
     {
         var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
-        var upgrade = Path.Combine(migrations, "20261218205222");
-        var previous = root.CreateSubdirectory("previous");
-        foreach (var path in Directory.GetDirectories(migrations).Where(path => StringComparer.Ordinal.Compare(path, upgrade) < 0))
-        {
-            var destination = previous.CreateSubdirectory(Path.GetFileName(path));
-            foreach (var script in Directory.GetFiles(path))
-                File.Copy(script, Path.Combine(destination.FullName, Path.GetFileName(script)));
-        }
-
-        using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True;Pooling=False");
+        var initial = Directory.GetDirectories(migrations).Single();
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         connection.Open();
-        SchemaInitializer.Initialize(connection, previous.FullName);
+        SchemaInitializer.Initialize(connection, migrations);
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
             VALUES (1, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
-            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Topic)
-            VALUES ('00000000000000000000000000000001', 'Exact', 'protected', '', 'Camera/Alarm'),
-                   ('00000000000000000000000000000002', 'Motion', 'protected', '', NULL);
-            INSERT INTO DeviceRecordingActions (DeviceId, ActionId) SELECT 1, Id FROM RecordingActions;
-            INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
-            VALUES (1, 'Event', 0, 'Camera/Motion Initialized', ''),
-                   (1, 'Event', 0, 'Camera/Motion Changed', ''),
-                   (1, 'Event', 0, '[redacted] Changed', ''), (1, 'Event', 0, 'No topic', '');
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix)
+            VALUES ('alarm', 'Alarm', 'protected', '');
+            INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic) VALUES (1, 'alarm', 'Camera/Alarm');
             """;
         command.ExecuteNonQuery();
 
-        var upgraded = Open();
-        var bindings = upgraded.RecordingActionBindings(1);
-        CollectionAssert.AreEqual(new string?[] { "Camera/Alarm", null }, bindings.Select(binding => binding.Topic).ToArray());
-        CollectionAssert.AreEqual(new[] { 30, 30 }, bindings.Select(binding => binding.QuietSeconds).ToArray());
-        CollectionAssert.AreEqual(new[] { "Camera/Motion" }, upgraded.ObservedEventTopics(1));
-        upgraded.AssignRecordingActions(1, bindings);
-
-        var back = upgraded.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
-        upgraded.Append(back, new("Event", DateTimeOffset.Now, "Camera/Motion Changed", Topic: "Camera/Motion"));
-        upgraded.AssignRecordingActions(back, [new(bindings[0].ActionId, "Camera/Motion", 60)]);
-        // Reload the schema upgraded by DeviceStore on a separate connection before running DDL.
-        connection.Close();
-        connection.Open();
-        var rollback = File.ReadAllText(Path.Combine(upgrade, "rollback.sql"));
-        var laterRollbacks = string.Join(Environment.NewLine, Directory.GetDirectories(migrations)
-            .Where(path => StringComparer.Ordinal.Compare(path, upgrade) > 0)
-            .OrderDescending(StringComparer.Ordinal)
-            .Select(path => File.ReadAllText(Path.Combine(path, "rollback.sql"))));
-        using (var incompatible = connection.BeginTransaction())
+        using (var transaction = connection.BeginTransaction())
         {
-            command.Transaction = incompatible;
-            command.CommandText = laterRollbacks;
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(initial, "rollback.sql"));
             command.ExecuteNonQuery();
-            command.CommandText = rollback;
-            Assert.ThrowsExactly<SqliteException>(() => command.ExecuteNonQuery());
-            incompatible.Rollback();
+            transaction.Commit();
         }
-        upgraded.AssignRecordingActions(back, []);
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name <> 'SchemaMigrations'";
+        Assert.AreEqual(0L, command.ExecuteScalar());
 
-        using var transaction = connection.BeginTransaction();
-        command.Transaction = transaction;
-        command.CommandText = laterRollbacks;
-        command.ExecuteNonQuery();
-        command.CommandText = rollback;
-        command.ExecuteNonQuery();
-        command.CommandText = "SELECT Topic FROM RecordingActions WHERE Name = 'Exact'";
-        Assert.AreEqual("Camera/Alarm", command.ExecuteScalar());
-        command.CommandText = "PRAGMA foreign_key_check";
-        Assert.IsNull(command.ExecuteScalar());
-        transaction.Commit();
         SchemaInitializer.Initialize(connection, migrations);
-        Assert.AreEqual(2, upgraded.RecordingActionBindings(1).Count);
+        command.CommandText = "SELECT Version FROM SchemaMigrations";
+        Assert.AreEqual(Path.GetFileName(initial), command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM DeviceRecordingActions";
+        Assert.AreEqual(0L, command.ExecuteScalar());
     }
 
     [TestMethod]

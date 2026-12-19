@@ -13,21 +13,18 @@ device store, not from environment settings.
 * `Devices` assigns a stable integer ID to each integration. Edits update
   the display name, endpoint and credentials in place. A revision check
   prevents an older editor from overwriting a newer save.
-  Migration `20261219005321` adds a nullable ONVIF default stream token.
-  Existing devices use automatic selection for live video. The token doesn't
-  affect event recordings. Rolling back discards saved defaults.
+  A null ONVIF default stream token selects the live stream automatically.
+  The token doesn't affect event recordings.
 * `DeviceLogs` references `Devices.Id`. An index on device, category and
   descending log ID supports per-device history. Each insert and its pruning
   run in one transaction. Limits are 40 connection entries, 8 motion entries
   and 100 ONVIF notifications per device. Receipt times use Unix milliseconds.
 * `RecordingActions` stores Save to Blob destinations when `Sound` is null.
   Play Sound actions store a sound key and volume, not audio or credentials.
-  Rolling back `20261218230521` removes sound actions and their assignments.
   `DeviceRecordingActions` links reusable actions to saved devices and stores
   their triggers, recording quiet times (default 30 seconds) and sound playback
-  durations (1 to 300 seconds). Migration `20261218232549` defaults playback to
-  2 seconds for existing assignments. Rolling it back discards custom durations.
-  A null topic preserves an existing motion-detection trigger.
+  durations (1 to 300 seconds, default 2 seconds).
+  A null topic selects motion detection as the trigger.
   `DeviceEventTopics` stores the distinct topics reported by each device,
   independently of the recent diagnostics. The recording queue is on disk,
   outside the database.
@@ -42,6 +39,8 @@ anyone with the database and keys may recover credentials.
 
 ## Migration contract
 
+Release 0.3.0 introduces the database with a single initial migration,
+[`20261219005321`](../src/Migrations/20261219005321), for fresh databases.
 HomeApp follows the Eklee Home Maintenance startup pattern: timestamped
 directories, paired SQL scripts, ordered history and one immediate transaction.
 It doesn't expose the reference project's developer migration controls.
@@ -91,11 +90,6 @@ Prefer restoring the pre-upgrade directory with the matching app version.
 For a manual downgrade on a copy, enable foreign keys, begin an immediate
 transaction and run only the latest applied `rollback.sql`. Verify that
 history lost exactly that version and `PRAGMA foreign_key_check` returns
-no rows before committing. Repeat one version at a time if needed. Rolling
-back the quiet-time migration discards custom quiet times, not assignments. The
-device-trigger rollback drops the observed-topic catalog and refuses to run if
-an action has different triggers on different devices. Restore a pre-upgrade
-backup rather than trying to force that downgrade. Rolling back the recording
-actions migration drops actions and their assignments. The initial rollback
-drops all devices and logs. Starting a newer build again reapplies its pending
-migrations, not the lost data.
+no rows before committing. Rolling back 0.3.0 drops all devices, logs, actions,
+assignments and observed topics, leaving an empty `SchemaMigrations` table.
+Restarting HomeApp recreates the schema but doesn't restore the data.
