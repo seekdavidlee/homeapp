@@ -2,13 +2,16 @@
 @inject DeviceStore Store
 @implements IDisposable
 
-<header><h1>Dashboard</h1></header>
+@if (!TilesOnly)
+{
+    <header><h1>Dashboard</h1></header>
+}
 <SoundControls />
 @if (loadFailed)
 {
     <p role="alert" class="warning">Could not load devices. Check database storage.</p>
 }
-else if (devices.Count == 0)
+else if (devices.Count == 0 && !TilesOnly)
 {
     <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
@@ -25,6 +28,8 @@ else
 }
 
 @code {
+    [Parameter] public bool TilesOnly { get; set; }
+
     private List<Device> devices = [];
     private bool loadFailed;
 

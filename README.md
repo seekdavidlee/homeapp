@@ -59,6 +59,9 @@ or one per row on narrow screens. Select a name to open the device's details.
 Each tile has its own reconnect control. ONVIF tiles use the camera's saved
 default stream. Live video requires an H.264 RTSP stream.
 
+Open `/dashboard` for the same live camera tiles at full page width, without the
+sidebar or page heading.
+
 If you used the old Front door dashboard, add that camera in **Device integrations**
 and assign **Save to Blob** and **Play Sound** actions as needed. HomeApp no
 longer starts a separate recorder, uploader or Windows chime from environment

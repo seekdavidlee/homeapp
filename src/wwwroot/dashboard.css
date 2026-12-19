@@ -2,6 +2,7 @@
 * { box-sizing: border-box; }
 body, h1, h2, ol, dl, dd { margin: 0; }
 main { width: min(1180px, 94%); margin: 4vh auto; }
+.camera-wall { width: 100%; }
 header, footer, li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 header { margin-bottom: 24px; }
 .sound-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
@@ -51,7 +52,7 @@ a { color: #72ebc8; }
 .integrations form p { margin: 0; }
 .integrations form a { margin-left: 16px; }
 .integrations input { min-width: 0; border-radius: 8px; border: 1px solid #384b58; background: #0e151b; padding: 10px 14px; font: inherit; }
-.integrations .monitor { aspect-ratio: 16/9; }
+.integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
 @media (max-width: 860px) {
