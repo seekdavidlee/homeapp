@@ -421,6 +421,34 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void GivenDifferentIdCounters_WhenRestored_DoesNotReuseAnIdFromEitherDatabase(bool olderBackup)
+    {
+        var store = Open();
+        const string endpoint = "rtsp://192.168.1.20/live";
+        var firstId = store.Save(null, "First", "RTSP", endpoint, "", "");
+        var backup = Path.Combine(root.FullName, "backup.db");
+        if (olderBackup) store.Snapshot(backup);
+        var retiredId = store.Save(null, "Retired", "RTSP", endpoint, "", "");
+        store.Delete(store.List().Single(device => device.Id == retiredId));
+        if (!olderBackup)
+        {
+            store.Snapshot(backup);
+            store = new DeviceStore(Path.Combine(root.FullName, "replacement.db"),
+                DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
+            store.Initialize();
+        }
+
+        store.Restore(backup);
+        Assert.AreEqual(firstId, store.List().Single().Id);
+        var newId = store.Save(null, "New", "RTSP", endpoint, "", "");
+        Assert.IsTrue(newId > retiredId, $"New device ID {newId} must be greater than retired ID {retiredId}.");
+        Assert.ThrowsExactly<SqliteException>(() => store.Append(retiredId, new("Connection", DateTimeOffset.UtcNow, "Late log")));
+        Assert.AreEqual(0, store.Logs(newId).Count);
+    }
+
+    [TestMethod]
     public void GivenNotifications_WhenHistoryIsCleared_OnlyDistinctValidTopicsRemainForTheDevice()
     {
         var store = Open();

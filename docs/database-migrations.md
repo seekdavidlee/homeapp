@@ -17,6 +17,7 @@ device store, not from environment settings.
   The token doesn't affect event recordings.
   `DeviceIdSequence` prevents a new device from taking a deleted device's ID
   in the live database, so stale viewers cannot write logs to its replacement.
+  Restoring a backup keeps the higher of the live and backup ID counters.
   Deleting a device cascades to its logs, observed topics and action assignments,
   but not to shared actions, recordings or backups.
 * `DeviceLogs` references `Devices.Id`. An index on device, category and
