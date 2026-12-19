@@ -33,6 +33,37 @@ and stream preferences. The full-width view is empty until you add a camera.
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
+## Start the optional HomeApp Vision service on Ubuntu
+
+This Python service checks that the vision libraries load. It doesn't analyze
+streams or raise events yet. HomeApp runs independently.
+
+Use a local Docker Engine with Docker Compose v2.20 or newer, permission to
+run Docker, and a free port 8000. From the repository root, run:
+
+```bash
+bash vision/setup.sh
+curl -fsS http://127.0.0.1:8000/health
+```
+
+The script builds the image, starts the service and waits for a healthy
+response. Check the library versions and ONNX Runtime providers in the JSON.
+Only the host loopback interface publishes port 8000.
+
+To connect a running HomeApp container on the same Docker host, use its name
+from `docker ps` in place of `homeapp`:
+
+```bash
+bash vision/setup.sh homeapp
+docker run --rm --network homeapp-network curlimages/curl -fsS http://homeapp-vision:8000/health
+```
+
+You can rerun setup after updates. It reuses `homeapp-network` and doesn't
+change HomeApp's published ports. If you recreate HomeApp, pass
+`--network homeapp-network` to `docker run` or rerun setup with its name.
+Use `docker logs homeapp-vision` to troubleshoot startup. To remove Vision
+without removing the shared network, run `docker compose -f vision/compose.yaml down`.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
