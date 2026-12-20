@@ -46,15 +46,37 @@ the tile after the countdown ends, the cutoff still applies, but the
 dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
-If a connection fails, select **Reconnect** on that tile.
-Select a camera name to open its details.
+On the home page (`/`), select **Reconnect** if a connection fails, or select a
+camera name to open its details.
 
-For a full-width view without the sidebar or heading, open
+For a full-width, read-only view without the sidebar or heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
-and stream preferences. The full-width view is empty until you add a camera.
+and stream preferences. The full-width view is empty if no cameras are configured
+and weather is off.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Set up dashboard weather
+
+In the sidebar, go to **Settings → Weather** and enter a five-digit US ZIP code,
+select **Look up ZIP code**, then confirm the city and state. Choose units and
+a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
+dashboard**, and save. The full-width dashboard at `/dashboard` loads current
+conditions and the saved forecast range when opened and refreshes them every
+15 minutes while open, even if no cameras are configured. The 24-hour view
+shows a fixed **Next hour** card above the
+rotating groups of later hours. When multiple groups are available, the forecast
+shows the next group's local hours and a progress ring that fills until the switch.
+In **Settings → Weather**, choose 1–23 additional hours
+per group (default **5**) and a rotation interval of 15–30 seconds (default
+**15**). The 48-hour and 7-day views do not rotate.
+
+HomeApp saves these preferences in local SQLite storage. It sends the entered
+ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
+and uses the confirmed ZIP location's representative coordinates and time zone
+for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
+are reserved for official NWS alerts, which are not displayed yet.
 
 ## Configure dashboard storage and network access
 
