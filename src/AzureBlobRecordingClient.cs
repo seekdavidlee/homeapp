@@ -32,11 +32,15 @@ internal sealed class AzureBlobRecordingClient(Uri containerSasUri, HttpClient? 
         return await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
     }
 
-    public async Task UploadAsync(string name, Stream content, CancellationToken cancellation)
+    public Task UploadAsync(string name, Stream content, CancellationToken cancellation) =>
+        UploadAsync(name, content, "video/mp4", cancellation);
+
+    internal async Task UploadAsync(string name, Stream content, string contentType, CancellationToken cancellation)
     {
         using var request = Request(HttpMethod.Put, name);
         request.Content = new StreamContent(content);
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        request.Headers.Add("x-ms-blob-content-type", contentType);
         request.Headers.Add("x-ms-blob-type", "BlockBlob");
 
         try

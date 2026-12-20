@@ -7,18 +7,19 @@ namespace HomeApp;
 
 internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> logger)
 {
-    internal string? PlaybackProblem(RecordingPart part) => Resolve(part).Problem;
+    internal string? PlaybackProblem(RecordingPart part) => part.Unavailable
+        ? "This part could not be saved."
+        : Resolve(part.ActionId, part.Container, part.BlobName).Problem;
 
-    private (Uri? Sas, string? Problem) Resolve(RecordingPart part)
+    private (Uri? Sas, string? Problem) Resolve(Guid actionId, string? container, string? blob)
     {
-        if (part.Unavailable) return (null, "This part could not be saved.");
-        var action = store.RecordingActions().Find(action => action.Id == part.ActionId && action.Sound == null);
+        var action = store.RecordingActions().Find(action => action.Id == actionId && action.Sound == null);
         if (action == null) return (null, "The Save to Blob action no longer exists.");
-        if (part.BlobName == null) return (null, "Pending upload.");
+        if (blob == null) return (null, "Pending upload.");
         try
         {
             var sas = store.ActionSas(action);
-            if (BlobDestination.ContainerIdentity(sas) != part.Container)
+            if (BlobDestination.ContainerIdentity(sas) != container)
                 return (null, "This part was uploaded to a different container.");
             return BlobDestination.CanRead(sas)
                 ? (sas, null)
@@ -31,12 +32,12 @@ internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> 
         }
     }
 
-    internal async Task StreamAsync(HttpContext context, string session, int part)
+    internal async Task StreamAsync(HttpContext context, string session, int? part = null)
     {
         var response = context.Response;
         response.Headers.CacheControl = "private, no-store";
         RangeHeaderValue? range = null;
-        if (context.Request.Headers.TryGetValue("Range", out var value) &&
+        if (part != null && context.Request.Headers.TryGetValue("Range", out var value) &&
             (!RangeHeaderValue.TryParse(value, out range) || range.Unit != "bytes" || range.Ranges.Count != 1))
         {
             response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
@@ -46,8 +47,24 @@ internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> 
         var cancellation = context.RequestAborted;
         try
         {
-            var recording = store.RecordingParts(session, part).SingleOrDefault();
-            if (recording?.BlobName is not { } blob || Resolve(recording).Sas is not { } sas)
+            string? blob = null;
+            Uri? sas = null;
+            var contentType = part == null ? "image/jpeg" : "video/mp4";
+            if (part == null)
+            {
+                if (store.RecordingThumbnail(session) is { } thumbnail)
+                {
+                    blob = thumbnail.BlobName;
+                    (sas, _) = Resolve(thumbnail.Action, thumbnail.Container, blob);
+                }
+            }
+            else if (store.RecordingParts(session, part).SingleOrDefault() is { Unavailable: false } recording)
+            {
+                blob = recording.BlobName;
+                if (blob != null)
+                    (sas, _) = Resolve(recording.ActionId, recording.Container, blob);
+            }
+            if (blob == null || sas == null)
             {
                 response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -57,18 +74,18 @@ internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> 
             if (source.StatusCode is HttpStatusCode.OK or HttpStatusCode.PartialContent or HttpStatusCode.RequestedRangeNotSatisfiable)
             {
                 response.StatusCode = (int)source.StatusCode;
-                response.Headers.AcceptRanges = "bytes";
+                if (part != null) response.Headers.AcceptRanges = "bytes";
                 if (source.Content.Headers.ContentRange is { } contentRange)
                     response.Headers.ContentRange = contentRange.ToString();
                 if (source.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) return;
-                response.ContentType = "video/mp4";
+                response.ContentType = contentType;
                 response.ContentLength = source.Content.Headers.ContentLength;
                 await source.Content.CopyToAsync(response.Body, cancellation);
             }
             else
             {
-                logger.LogWarning("Azure playback for {Session} part {Part} returned HTTP {Status}",
-                    session, part, (int)source.StatusCode);
+                logger.LogWarning("Azure playback for {Session} ({Media}) returned HTTP {Status}",
+                    session, part is int number ? $"part {number}" : "thumbnail", (int)source.StatusCode);
                 response.StatusCode = source.StatusCode switch
                 {
                     HttpStatusCode.NotFound => StatusCodes.Status404NotFound,
@@ -80,7 +97,8 @@ internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> 
         catch (Exception ex) when (ex is SqliteException or IOException or HttpRequestException ||
             (ex is OperationCanceledException && !cancellation.IsCancellationRequested))
         {
-            logger.LogWarning("Cannot stream {Session} part {Part} ({Reason})", session, part, ex.GetType().Name);
+            logger.LogWarning("Cannot stream {Session} ({Media}): {Reason}", session,
+                part is int number ? $"part {number}" : "thumbnail", ex.GetType().Name);
             if (response.HasStarted) context.Abort();
             else
             {

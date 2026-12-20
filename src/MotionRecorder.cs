@@ -13,7 +13,7 @@ namespace HomeApp;
 internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, string? Topic = null,
     int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds, RecordingHistoryTarget? History = null);
 
-internal sealed record RecordingHistoryTarget(DeviceStore Store, Guid ActionId, string Camera);
+internal sealed record RecordingHistoryTarget(DeviceStore Store, Guid ActionId, string Camera, Action? ThumbnailReady = null);
 
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
     ILogger<MotionRecorder> logger, IReadOnlyList<RecordingTarget> targets) : BackgroundService
@@ -105,6 +105,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         private DateTimeOffset? firstTrigger, latestTrigger;
         private int bytes, part, lastKey;
         private string? visit;
+        private bool thumbnailAttempted;
         private DateTimeOffset quietUntil, segmentStart;
 
         internal RecordingClip(RecordingTarget target, ILogger<MotionRecorder> logger)
@@ -159,6 +160,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             {
                 visit = $"HomeApp-{first.ToLocalTime():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
                 part = 0;
+                thumbnailAttempted = false;
                 SaveHistory(history => history.Store.StartRecording(visit, history.ActionId, history.Camera,
                     Topic ?? "Motion", first));
             }
@@ -196,9 +198,28 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             if (frame.Key) lastKey = frames.Count;
             frames.Add((now, frame.Data));
             bytes += frame.Data.Length;
+            StageThumbnail();
             Status = Topic == null
                 ? visit == null ? "Ready for motion" : "Recording motion"
                 : visit == null ? "Ready for ONVIF event" : "Recording ONVIF event";
+        }
+
+        private void StageThumbnail()
+        {
+            if (visit == null || thumbnailAttempted || frames.Count == 0 || target.History is not { } history) return;
+            thumbnailAttempted = true;
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                var path = Path.Combine(Folder, $"{visit}.h264");
+                File.WriteAllBytes(path + ".partial", frames[0].Data);
+                File.Move(path + ".partial", path);
+                history.ThumbnailReady?.Invoke();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Could not stage a still for recording {Session}", visit);
+            }
         }
 
         private void FinishPart(int fps)
@@ -208,6 +229,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             try
             {
                 if (visit == null) return;
+                StageThumbnail();
                 name = $"{visit}-part{++part:D3}.mp4";
                 SaveHistory(history => history.Store.AddRecordingPart(visit, part, name));
                 Directory.CreateDirectory(Folder);
@@ -275,23 +297,26 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
 
         private void RemoveExpired(DateTime cutoff)
         {
-            foreach (var file in EnumerateRecordings(Folder, includePartial: true))
+            foreach (var file in EnumerateRecordings(Folder, includePartial: true)
+                .Concat(EnumerateRecordings(Folder, includePartial: true, thumbnails: true)))
                 if (file.LastWriteTimeUtc < cutoff &&
                     (!target.UploadEnabled || file.Name.EndsWith(".partial", StringComparison.Ordinal)))
                     file.Delete();
         }
     }
 
-    internal static IEnumerable<FileInfo> EnumerateRecordings(string folder, bool includePartial)
+    internal static IEnumerable<FileInfo> EnumerateRecordings(string folder, bool includePartial, bool thumbnails = false)
     {
         if (!Directory.Exists(folder)) yield break;
         var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("HomeApp-*", options))
+        var pattern = thumbnails ? @"\AHomeApp-\d{8}-\d{6}-[a-f0-9]{32}\.h264\z"
+            : @"\AHomeApp-\d{8}-\d{6}-[a-f0-9]{32}-part\d{3,}\.mp4\z";
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles(thumbnails ? "HomeApp-*.h264*" : "HomeApp-*.mp4*", options))
         {
             var name = file.Name;
             if (includePartial && name.EndsWith(".partial", StringComparison.Ordinal))
                 name = name[..^".partial".Length];
-            if (Regex.IsMatch(name, @"\AHomeApp-\d{8}-\d{6}-[a-f0-9]{32}-part\d{3,}\.mp4\z"))
+            if (Regex.IsMatch(name, pattern))
                 yield return file;
         }
     }

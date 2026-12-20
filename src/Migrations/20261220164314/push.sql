@@ -4,7 +4,8 @@ CREATE TABLE RecordingSessions (
     Camera TEXT NOT NULL,
     Topic TEXT NOT NULL,
     TriggerTicks INTEGER NOT NULL,
-    Thumbnail BLOB
+    ThumbnailContainer TEXT,
+    ThumbnailBlobName TEXT
 );
 CREATE INDEX RecordingSessionsRecent ON RecordingSessions (TriggerTicks DESC, Id DESC);
 CREATE INDEX RecordingSessionsByAction ON RecordingSessions (ActionId, TriggerTicks DESC, Id DESC);

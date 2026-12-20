@@ -26,7 +26,8 @@ builder.Services.AddSingleton(provider => new DatabaseBackups(devices, dataRoot,
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DatabaseBackups>());
 builder.Services.AddSingleton<DeviceMonitoring>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DeviceMonitoring>());
-builder.Services.AddHostedService<RecordingActionUploads>();
+builder.Services.AddSingleton<RecordingActionUploads>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<RecordingActionUploads>());
 builder.Services.AddSingleton<RecordingMedia>();
 builder.Services.AddHttpClient<WeatherGeocoding>(client =>
 {
@@ -70,12 +71,8 @@ app.Use(async (context, next) =>
 app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapGet("/classic.wav", () => Results.File(DoorbellChime.Melody, "audio/wav"));
-app.MapGet("/recordings/thumbnail/{session}", (string session, DeviceStore store, HttpContext context) =>
-{
-    context.Response.Headers.CacheControl = "private, no-store";
-    return store.RecordingThumbnail(session) is { } thumbnail
-        ? Results.File(thumbnail, "image/jpeg") : Results.NotFound();
-});
+app.MapGet("/recordings/thumbnail/{session}", (HttpContext context, RecordingMedia media, string session) =>
+    media.StreamAsync(context, session));
 app.MapGet("/recordings/video/{session}/{part:int}", (HttpContext context, RecordingMedia media, string session, int part) =>
     media.StreamAsync(context, session, part));
 app.MapRazorComponents<HomeApp.App>().AddInteractiveServerRenderMode();

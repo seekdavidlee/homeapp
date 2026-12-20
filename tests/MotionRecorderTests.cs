@@ -59,6 +59,42 @@ public sealed class MotionRecorderTests
     }
 
     [TestMethod]
+    public void MotionStagesOneDecodableFrameBeforeTheFirstVideoPartFinishes()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var protector = DataProtectionProvider.Create(root).CreateProtector("RecorderTest");
+            var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"), protector);
+            store.Initialize();
+            var action = Guid.NewGuid();
+            var notifications = 0;
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true,
+                History: new(store, action, "Front door", () => notifications++)), NullLogger<MotionRecorder>.Instance);
+            var start = DateTimeOffset.UtcNow;
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+            clip.Accept(key, start, firstFrame: true, fps: 10);
+            clip.Trigger(start.AddMilliseconds(100));
+            clip.Accept(delta, start.AddMilliseconds(100), firstFrame: false, fps: 10);
+
+            var session = store.RecordingHistory(action, 0).Single();
+            var staged = MotionRecorder.EnumerateRecordings(clip.Folder, includePartial: false, thumbnails: true).Single();
+            Assert.AreEqual($"{session.Id}.h264", staged.Name);
+            CollectionAssert.AreEqual(key.Data, File.ReadAllBytes(staged.FullName));
+            Assert.HasCount(0, store.RecordingParts(session.Id));
+
+            clip.Trigger(start.AddMilliseconds(200));
+            clip.Accept(key, start.AddMilliseconds(200), firstFrame: false, fps: 10);
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void GivenCustomQuietTime_WhenRetriggered_FinalizesAtNewDeadline()
     {
         var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");

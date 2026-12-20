@@ -44,7 +44,10 @@ public sealed class DeviceStoreTests
         store.AddRecordingPart("session6", 3, "failed.mp4");
         store.MarkRecordingUnavailable("failed.mp4");
         const string container = "https://example.blob.core.windows.net/clips";
-        store.CompleteRecordingUpload(action, "first.mp4", container, "front/first.mp4", [1, 2, 3]);
+        store.CompleteThumbnailUpload(action, "session6", container, "front/session6.jpg");
+        Assert.IsTrue(store.RecordingHistory(action, 0)[0].HasThumbnail);
+        Assert.IsNull(store.RecordingParts("session6", 1).Single().BlobName);
+        store.CompleteRecordingUpload(action, "first.mp4", container, "front/first.mp4");
 
         var reopened = Open();
         var firstPage = reopened.RecordingHistory(action, 0);
@@ -54,13 +57,43 @@ public sealed class DeviceStoreTests
         Assert.AreEqual("other-action", reopened.RecordingHistory(null, 0)[0].Id);
         Assert.AreEqual(new RecordingSession("session6", action, "Front door", "Camera/Motion",
             start.AddMinutes(6), true, 3), firstPage[0]);
-        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, reopened.RecordingThumbnail("session6"));
+        Assert.AreEqual((action, container, "front/session6.jpg"), reopened.RecordingThumbnail("session6")!.Value);
         CollectionAssert.AreEqual(new RecordingPart[]
         {
             new(action, 1, false, container, "front/first.mp4"),
             new(action, 2, false, null, null),
             new(action, 3, true, null, null)
         }, reopened.RecordingParts("session6"));
+    }
+
+    [TestMethod]
+    public void RecordingHistoryMigrationAppliesAndRollsBackThumbnailReferencesWithSessions()
+    {
+        const string migration = "20261220164314";
+        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO RecordingSessions (Id, ActionId, Camera, Topic, TriggerTicks, ThumbnailContainer, ThumbnailBlobName)
+            VALUES ('session', 'action', 'Front', 'Motion', 0, 'container', 'session.jpg');
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction())
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, migration, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('RecordingSessions', 'RecordingParts')";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(ThumbnailBlobName) FROM RecordingSessions";
+        Assert.AreEqual(0L, command.ExecuteScalar());
     }
 
     [TestMethod]
@@ -177,8 +210,10 @@ public sealed class DeviceStoreTests
         command.ExecuteNonQuery();
 
         var logger = new MonitoringLockLogger();
-        using var monitoring = new DeviceMonitoring(store, new MonitoringConfiguration(root.FullName),
-            logger, NullLogger<MotionRecorder>.Instance);
+        var configuration = new MonitoringConfiguration(root.FullName);
+        using var uploads = new RecordingActionUploads(store, configuration, NullLogger<RecordingActionUploads>.Instance,
+            NullLogger<BlobRecordingUploader>.Instance);
+        using var monitoring = new DeviceMonitoring(store, configuration, logger, NullLogger<MotionRecorder>.Instance, uploads);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await monitoring.StartAsync(timeout.Token);
         try

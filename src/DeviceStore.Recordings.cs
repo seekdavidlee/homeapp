@@ -48,38 +48,34 @@ internal sealed partial class DeviceStore
         command.ExecuteNonQuery();
     }
 
-    internal bool NeedsRecordingThumbnail(Guid action, string fileName)
+    internal void CompleteThumbnailUpload(Guid action, string session, string container, string blobName)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT EXISTS (SELECT 1 FROM RecordingParts p JOIN RecordingSessions s ON s.Id=p.SessionId
-                WHERE s.ActionId=$action AND p.FileName=$file AND s.Thumbnail IS NULL)
+            UPDATE RecordingSessions SET ThumbnailContainer=$container, ThumbnailBlobName=$blob
+            WHERE Id=$id AND ActionId=$action
             """;
-        command.Parameters.AddWithValue("$file", fileName);
+        command.Parameters.AddWithValue("$id", session);
         command.Parameters.AddWithValue("$action", action.ToString("N"));
-        return command.ExecuteScalar() is 1L;
+        command.Parameters.AddWithValue("$container", container);
+        command.Parameters.AddWithValue("$blob", blobName);
+        command.ExecuteNonQuery();
     }
 
-    internal void CompleteRecordingUpload(Guid action, string fileName, string container, string blobName, byte[]? thumbnail)
+    internal void CompleteRecordingUpload(Guid action, string fileName, string container, string blobName)
     {
         using var connection = Open();
-        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = """
             UPDATE RecordingParts SET Container=$container, BlobName=$blob, Unavailable=0 WHERE FileName=$file
                 AND SessionId IN (SELECT Id FROM RecordingSessions WHERE ActionId=$action);
-            UPDATE RecordingSessions SET Thumbnail=$thumbnail WHERE ActionId=$action AND Thumbnail IS NULL
-                AND $thumbnail IS NOT NULL AND Id=(SELECT SessionId FROM RecordingParts WHERE FileName=$file);
             """;
         command.Parameters.AddWithValue("$container", container);
         command.Parameters.AddWithValue("$blob", blobName);
         command.Parameters.AddWithValue("$file", fileName);
         command.Parameters.AddWithValue("$action", action.ToString("N"));
-        command.Parameters.AddWithValue("$thumbnail", (object?)thumbnail ?? DBNull.Value);
         command.ExecuteNonQuery();
-        transaction.Commit();
     }
 
     internal List<RecordingSession> RecordingHistory(Guid? action, int page, string? session = null)
@@ -87,7 +83,8 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT s.Id, s.ActionId, s.Camera, s.Topic, s.TriggerTicks, s.Thumbnail IS NOT NULL,
+            SELECT s.Id, s.ActionId, s.Camera, s.Topic, s.TriggerTicks,
+                s.ThumbnailBlobName IS NOT NULL,
                 (SELECT COUNT(*) FROM RecordingParts p WHERE p.SessionId=s.Id)
             FROM RecordingSessions s WHERE ($action IS NULL OR s.ActionId=$action)
                 AND ($id IS NULL OR s.Id=$id)
@@ -125,12 +122,16 @@ internal sealed partial class DeviceStore
         return parts;
     }
 
-    internal byte[]? RecordingThumbnail(string session)
+    internal (Guid Action, string Container, string BlobName)? RecordingThumbnail(string session)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Thumbnail FROM RecordingSessions WHERE Id=$id";
+        command.CommandText = """
+            SELECT ActionId, ThumbnailContainer, ThumbnailBlobName FROM RecordingSessions
+            WHERE Id=$id AND ThumbnailContainer IS NOT NULL AND ThumbnailBlobName IS NOT NULL
+            """;
         command.Parameters.AddWithValue("$id", session);
-        return command.ExecuteScalar() as byte[];
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? (Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2)) : null;
     }
 }

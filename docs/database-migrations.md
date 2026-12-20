@@ -76,5 +76,5 @@ no rows before committing. Review the rollback script for data loss before
 running it. Reapplying a migration does not restore deleted data.
 
 Rolling back the recording history migration (`20261220164314`) deletes
-session metadata, part references, and thumbnails. It does not delete Azure
-blobs or staged MP4s.
+session metadata and references to video and thumbnail blobs. It does not
+delete Azure blobs or staged recording files.

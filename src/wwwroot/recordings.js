@@ -5,3 +5,14 @@ if (recording && message) {
     recording.addEventListener("error", showError);
     if (recording.error) showError();
 }
+
+for (const image of document.querySelectorAll(".recording-tile img")) {
+    const showPlaceholder = () => {
+        const placeholder = document.createElement("span");
+        placeholder.className = "recording-placeholder";
+        placeholder.textContent = "No still available";
+        image.replaceWith(placeholder);
+    };
+    image.addEventListener("error", showPlaceholder, { once: true });
+    if (image.complete && !image.naturalWidth) showPlaceholder();
+}
