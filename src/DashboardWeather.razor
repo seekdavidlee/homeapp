@@ -2,6 +2,7 @@
 @using System.Text.Json
 @inject DeviceStore Store
 @inject WeatherForecast Forecasts
+@inject TimeProvider Clock
 @implements IDisposable
 
 @if (preferences is not null || settingsFailed)
@@ -53,12 +54,12 @@
                         units.ForecastDays == 1 ? "24-hour forecast · Later hours" : "48-hour forecast")
                     @if (hourlyRotation is { LaterPages: { Length: > 1 } pages })
                     {
-                        var nextPage = pages[NextHourlyPage(pages.Length)];
+                        var nextPage = pages[(HourlyPage(pages.Length) + 1) % pages.Length];
                         var nextHours = nextPage.Length == 1 ? nextPage[0].LocalTime.ToString("ddd h tt") :
                             $"{nextPage[0].LocalTime:ddd h tt} – {nextPage[^1].LocalTime:ddd h tt}";
                         <small>
                             &middot; Next: @nextHours
-                            <svg @key="hourlyPage" class="rotation-timer" viewBox="0 0 20 20"
+                            <svg @key="rotationTick" class="rotation-timer" viewBox="0 0 20 20"
                                  style="--rotation-duration:@(units.ForecastRotationSeconds)s"
                                  role="img" aria-label="Time until the next forecast group">
                                 <circle cx="10" cy="10" r="8" />
@@ -87,7 +88,8 @@
                             }
                             else
                             {
-                                @foreach (var hour in hourlyRotation is { } rotating ? rotating.LaterPages[hourlyPage] : weather.Hourly)
+                                @foreach (var hour in hourlyRotation is { } rotating
+                                    ? rotating.LaterPages[HourlyPage(rotating.LaterPages.Length)] : weather.Hourly)
                                 {
                                     <tr>
                                         <th scope="row">@hour.LocalTime.ToString("ddd h tt")</th>
@@ -113,7 +115,7 @@
     private WeatherPreferences? preferences;
     private WeatherForecast.Forecast? forecast;
     private (WeatherForecast.ForecastHour NextHour, WeatherForecast.ForecastHour[][] LaterPages)? hourlyRotation;
-    private int hourlyPage;
+    private long rotationTick;
     private bool rotationStarted;
     private bool loading, settingsFailed;
     private string? error;
@@ -135,45 +137,74 @@
         return Task.CompletedTask;
     }
 
-    protected override Task OnAfterRenderAsync(bool firstRender)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (rotationStarted || hourlyRotation is not { LaterPages: { Length: > 1 } pages } || preferences is not { } saved)
-            return Task.CompletedTask;
+        if (preferences is not { } saved) return;
 
-        rotationStarted = true;
-        return RotateAsync(pages.Length, saved.ForecastRotationSeconds, lifetime.Token);
+        var cancellationToken = lifetime.Token;
+        var rotation = Task.CompletedTask;
+        if (!rotationStarted && hourlyRotation is { LaterPages.Length: > 1 })
+        {
+            rotationStarted = true;
+            rotation = RotateAsync(saved.ForecastRotationSeconds, cancellationToken);
+        }
+        if (firstRender)
+            await Task.WhenAll(rotation, RefreshAsync(saved, cancellationToken));
+        else
+            await rotation;
     }
 
-    private async Task RotateAsync(int pageCount, int seconds, CancellationToken cancellationToken)
+    private async Task RefreshAsync(WeatherPreferences saved, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                await LoadForecastAsync(saved);
+                if (!cancellationToken.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    private async Task RotateAsync(int seconds, CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(seconds));
         try
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                if (cancellationToken.IsCancellationRequested) return;
-                hourlyPage = NextHourlyPage(pageCount);
+                if (cancellationToken.IsCancellationRequested || hourlyRotation is not { LaterPages.Length: > 1 }) return;
+                rotationTick++;
                 StateHasChanged();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        finally { rotationStarted = false; }
     }
 
-    private int NextHourlyPage(int pageCount) => (hourlyPage + 1) % pageCount;
+    private int HourlyPage(int pageCount) => (int)(rotationTick % pageCount);
 
     private async Task LoadForecastAsync(WeatherPreferences saved)
     {
         var cancellationToken = lifetime.Token;
-        loading = true;
+        loading = forecast is null && error is null;
         try
         {
             var weather = await Forecasts.GetAsync(saved, cancellationToken);
+            if (cancellationToken.IsCancellationRequested) return;
             if (saved.ForecastDays == 1) hourlyRotation = weather.GetHourlyRotation(saved.AdditionalForecastHours);
             forecast = weather;
+            error = null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
         {
+            forecast = null;
+            hourlyRotation = null;
+            rotationTick = 0;
             error = "Open-Meteo weather is unavailable.";
         }
         finally { loading = false; }

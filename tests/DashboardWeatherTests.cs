@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
@@ -134,30 +136,80 @@ public sealed class DashboardWeatherTests
         Assert.IsFalse(html.Contains("<table", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public async Task GivenOpenDashboard_WhenRefreshFailsThenRecovers_UpdatesThePinnedHour()
+    {
+        var requests = 0;
+        using var handler = new ForecastHandler(() => ++requests switch
+        {
+            1 => ForecastResponse(),
+            2 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            _ => ForecastResponse(rainChanceHours: 48, observedHour: 1)
+        });
+        var clock = new RefreshClock();
+        await using var services = CreateServices(Settings, handler, clock);
+        await using var renderer = new InteractiveRenderer(services);
+        var component = await renderer.StartAsync<DashboardWeather>();
+        Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
+
+        await renderer.WaitForUpdateAsync(clock.Tick);
+        Assert.IsFalse(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
+        Assert.IsTrue(await renderer.HasAttributeAsync(component, "role", "alert"));
+
+        await renderer.WaitForUpdateAsync(clock.Tick);
+        Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T09:00:00"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(component, "role", "alert"));
+    }
+
+    [TestMethod]
+    [DataRow("2")]
+    [DataRow("7")]
+    public async Task GivenInvalidRotationEdits_WhenSavingNonRotatingRange_PreservesSavedRotation(string range)
+    {
+        var saved = Settings with { AdditionalForecastHours = 8, ForecastRotationSeconds = 24 };
+        using var handler = new ForecastHandler(() => throw new AssertFailedException("Unexpected forecast request."));
+        await using var services = CreateServices(saved, handler, TimeProvider.System);
+        await using var renderer = new InteractiveRenderer(services);
+        var component = await renderer.StartAsync<DashboardWeatherPreferences>();
+
+        await renderer.ChangeAsync(component, "input", "8", "24");
+        await renderer.ChangeAsync(component, "input", "24", "31", max: "30");
+        await renderer.ChangeAsync(component, "select", "1", range);
+        await renderer.SubmitAsync(component);
+
+        Assert.AreEqual(saved with { ForecastDays = int.Parse(range) },
+            services.GetRequiredService<DeviceStore>().GetWeatherPreferences());
+    }
+
     private async Task<string> RenderAsync(WeatherPreferences? preferences, ForecastHandler handler)
     {
-        var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
-            DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
-        store.Initialize();
-        if (preferences is not null) store.SaveWeatherPreferences(preferences);
-        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.open-meteo.com/") };
-        await using var services = new ServiceCollection().AddLogging()
-            .AddSingleton(store).AddSingleton(new WeatherForecast(client)).BuildServiceProvider();
+        await using var services = CreateServices(preferences, handler, TimeProvider.System);
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
             WebUtility.HtmlDecode((await renderer.RenderComponentAsync<DashboardWeather>()).ToHtmlString()));
     }
 
+    private ServiceProvider CreateServices(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock)
+    {
+        var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
+            DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
+        store.Initialize();
+        if (preferences is not null) store.SaveWeatherPreferences(preferences);
+        return new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
+            .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
+            .AddSingleton<WeatherForecast>().AddSingleton<WeatherGeocoding>().BuildServiceProvider();
+    }
+
     private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 48);
 
-    private static HttpResponseMessage ForecastResponse(int rainChanceHours)
+    private static HttpResponseMessage ForecastResponse(int rainChanceHours, int observedHour = 0)
     {
         var start = new DateTime(2026, 12, 20, 7, 0, 0);
         return new(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new
             {
-                current = new { time = start.AddMinutes(15), temperature_2m = 36, wind_speed_10m = 12, weather_code = 2 },
+                current = new { time = start.AddHours(observedHour).AddMinutes(15), temperature_2m = 36, wind_speed_10m = 12, weather_code = 2 },
                 hourly = new
                 {
                     time = Enumerable.Range(0, 48).Select(hour => start.AddHours(hour)),
@@ -185,4 +237,90 @@ public sealed class DashboardWeatherTests
             return Task.FromResult(response());
         }
     }
+
+    private sealed class RefreshClock : TimeProvider
+    {
+        private ManualTimer? timer;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.AreEqual(TimeSpan.FromMinutes(15), dueTime);
+            Assert.AreEqual(dueTime, period);
+            return timer = new(callback, state);
+        }
+
+        internal void Tick() => (timer ?? throw new AssertFailedException("No refresh timer started.")).Tick();
+
+        private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
+        {
+            internal void Tick() => callback(state);
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+#pragma warning disable BL0006 // Exercise interactive lifecycle and form events that HtmlRenderer does not dispatch.
+    private sealed class InteractiveRenderer(IServiceProvider services)
+        : Renderer(services, services.GetRequiredService<ILoggerFactory>())
+    {
+        private TaskCompletionSource? nextUpdate;
+        public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
+
+        internal Task<int> StartAsync<T>() where T : IComponent => Dispatcher.InvokeAsync(async () =>
+        {
+            var id = AssignRootComponentId(InstantiateComponent(typeof(T)));
+            await RenderRootComponentAsync(id);
+            return id;
+        });
+
+        private IEnumerable<RenderTreeFrame> Frames(int id)
+        {
+            var frames = GetCurrentRenderTreeFrames(id);
+            return frames.Array.Take(frames.Count);
+        }
+
+        internal Task<bool> HasAttributeAsync(int id, string name, string value) =>
+            Dispatcher.InvokeAsync(() => Frames(id).Any(frame => frame.FrameType == RenderTreeFrameType.Attribute &&
+                frame.AttributeName == name && Equals(frame.AttributeValue, value)));
+
+        internal async Task WaitForUpdateAsync(Action trigger)
+        {
+            var update = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                nextUpdate = update;
+                trigger();
+            });
+            await update.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        internal Task ChangeAsync(int id, string element, string oldValue, string value, string? max = null) =>
+            DispatchAsync(id, element, "onchange", new ChangeEventArgs { Value = value },
+                attributes => attributes.Any(frame => frame.AttributeName == "value" && frame.AttributeValue?.ToString() == oldValue) &&
+                    (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
+
+        internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
+
+        private Task DispatchAsync(int id, string element, string eventName, EventArgs args,
+            Func<RenderTreeFrame[], bool> matches) => Dispatcher.InvokeAsync(() =>
+        {
+            var frames = Frames(id).ToArray();
+            var handler = frames.Select((frame, index) => (frame, index))
+                .Where(pair => pair.frame.FrameType == RenderTreeFrameType.Element && pair.frame.ElementName == element)
+                .Select(pair => frames.Skip(pair.index + 1).TakeWhile(frame => frame.FrameType == RenderTreeFrameType.Attribute).ToArray())
+                .Where(matches).SelectMany(attributes => attributes).Single(frame => frame.AttributeName == eventName);
+            return DispatchEventAsync(handler.AttributeEventHandlerId, null, args);
+        });
+
+        protected override void HandleException(Exception exception) => throw new AssertFailedException("Render failed.", exception);
+
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch)
+        {
+            nextUpdate?.TrySetResult();
+            nextUpdate = null;
+            return Task.CompletedTask;
+        }
+    }
+#pragma warning restore BL0006
 }

@@ -52,7 +52,7 @@
                 </label>
                 <label>
                     Default forecast range
-                    <select @bind="forecastDays">
+                    <select @bind="forecastDays" @bind:after="RestoreInvalidRotationSettings">
                         <option value="1">24 hours</option>
                         <option value="2">48 hours</option>
                         <option value="7">7 days</option>
@@ -102,6 +102,8 @@
     private int forecastDays = 1;
     private int additionalForecastHours = WeatherPreferences.DefaultAdditionalForecastHours;
     private int forecastRotationSeconds = WeatherPreferences.DefaultForecastRotationSeconds;
+    private (int Hours, int Seconds) savedRotation =
+        (WeatherPreferences.DefaultAdditionalForecastHours, WeatherPreferences.DefaultForecastRotationSeconds);
     private double? overrideLatitude, overrideLongitude;
     private string? zipError, error, notice;
 
@@ -121,6 +123,7 @@
                 forecastDays = saved.ForecastDays;
                 additionalForecastHours = saved.AdditionalForecastHours;
                 forecastRotationSeconds = saved.ForecastRotationSeconds;
+                savedRotation = (additionalForecastHours, forecastRotationSeconds);
                 overrideLatitude = saved.OverrideLatitude;
                 overrideLongitude = saved.OverrideLongitude;
             }
@@ -131,6 +134,15 @@
 
     private static string LocationLabel(WeatherLocation location) =>
         FormattableString.Invariant($"{location.City}, {location.State} ({location.Latitude}, {location.Longitude})");
+
+    private void RestoreInvalidRotationSettings()
+    {
+        if (forecastDays == 1) return;
+        if (!WeatherPreferences.ValidAdditionalForecastHours(additionalForecastHours))
+            additionalForecastHours = savedRotation.Hours;
+        if (!WeatherPreferences.ValidForecastRotationSeconds(forecastRotationSeconds))
+            forecastRotationSeconds = savedRotation.Seconds;
+    }
 
     private void ZipChanged()
     {
@@ -180,6 +192,7 @@
             Store.SaveWeatherPreferences(new(enabled, zip, locations[selectedLocation], overrideLatitude,
                 overrideLongitude, temperature == Temperature.Celsius, windSpeed == WindSpeed.Kmh, forecastDays, showAlerts,
                 additionalForecastHours, forecastRotationSeconds));
+            savedRotation = (additionalForecastHours, forecastRotationSeconds);
             notice = "Weather preferences saved.";
         }
         catch (InvalidDataException ex) { error = ex.Message; }

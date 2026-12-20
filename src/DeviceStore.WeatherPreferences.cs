@@ -22,6 +22,8 @@ internal sealed record WeatherPreferences(
     internal const int MaxForecastRotationSeconds = 30;
 
     internal static bool ValidZip(string zip) => zip.Length == 5 && zip.All(char.IsAsciiDigit);
+    internal static bool ValidAdditionalForecastHours(int hours) => hours is >= 1 and <= MaxAdditionalForecastHours;
+    internal static bool ValidForecastRotationSeconds(int seconds) => seconds is >= DefaultForecastRotationSeconds and <= MaxForecastRotationSeconds;
 }
 
 internal sealed partial class DeviceStore
@@ -54,9 +56,9 @@ internal sealed partial class DeviceStore
             throw new InvalidDataException("Enter both coordinates: latitude from -90 to 90 and longitude from -180 to 180.");
         if (preferences.ForecastDays is not (1 or 2 or 7))
             throw new InvalidDataException("Choose a default forecast range.");
-        if (preferences.AdditionalForecastHours is < 1 or > WeatherPreferences.MaxAdditionalForecastHours)
+        if (!WeatherPreferences.ValidAdditionalForecastHours(preferences.AdditionalForecastHours))
             throw new InvalidDataException($"Choose 1 to {WeatherPreferences.MaxAdditionalForecastHours} additional forecast hours.");
-        if (preferences.ForecastRotationSeconds is < WeatherPreferences.DefaultForecastRotationSeconds or > WeatherPreferences.MaxForecastRotationSeconds)
+        if (!WeatherPreferences.ValidForecastRotationSeconds(preferences.ForecastRotationSeconds))
             throw new InvalidDataException($"Choose a forecast rotation interval from {WeatherPreferences.DefaultForecastRotationSeconds} to {WeatherPreferences.MaxForecastRotationSeconds} seconds.");
 
         using var connection = Open();
