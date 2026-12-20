@@ -65,8 +65,11 @@ select **Look up ZIP code**, then confirm the city and state. Choose units and
 a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
 dashboard**, and save. The full-width dashboard at `/dashboard` loads current
 conditions and the saved forecast range when opened and refreshes them every
-15 minutes while open, even if no cameras are configured. When enabled, the city
-and current conditions appear beside the cameras on wide screens and below them
+30 minutes by default while open, even if no cameras are configured. Dashboards
+on the same server share an in-memory forecast when the location, time zone,
+and units match. Set `HOMEAPP_WEATHER_CACHE_MINUTES` to change both how long the
+server caches each forecast and how often open dashboards refresh. When enabled,
+the city and current conditions appear beside the cameras on wide screens and below them
 on narrower screens when both camera tiles are present. The 24-hour view also
 shows a fixed **Next hour** card in this summary. The forecast stays at the bottom
 of the dashboard. When multiple groups are available, the forecast
@@ -95,6 +98,8 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   in dashboard requests. Omit the scheme, port and path.
 * `PORT` sets the dashboard listen port (`1`–`65535`). Some hosting platforms
   already set `PORT`, so check its value if HomeApp listens on an unexpected port.
+* `HOMEAPP_WEATHER_CACHE_MINUTES` sets the weather cache and dashboard refresh
+  interval in whole minutes (`1`–`71582`, default `30`).
 
 For direct LAN access with .NET, set both network options and use the
 configured hostname or IP address in your browser. The dashboard has no

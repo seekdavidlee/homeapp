@@ -33,7 +33,9 @@ builder.Services.AddHttpClient<WeatherGeocoding>(client =>
     client.Timeout = TimeSpan.FromSeconds(10);
 }).RemoveAllLoggers();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddHttpClient<WeatherForecast>(client =>
+builder.Services.AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
+    provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration));
+builder.Services.AddHttpClient(nameof(WeatherForecast), client =>
 {
     client.BaseAddress = new Uri("https://api.open-meteo.com/");
     client.Timeout = TimeSpan.FromSeconds(10);
