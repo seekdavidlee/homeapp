@@ -27,12 +27,15 @@ else
         @if (secondary != null)
         {
             <div class="rotating-camera">
+                <div role="status" class="rotation-announcement">
+                    @if (rotationNotice != null) { <span @key="rotationId">@rotationNotice</span> }
+                </div>
                 @foreach (var camera in new[] { secondary, standby })
                 {
                     if (camera is null) continue;
                     var active = camera == secondary;
                     <CascadingValue Value="camera" IsFixed="true" @key="camera">
-                        <DeviceVideo DashboardRole="Rotating camera" RotationStandby="@(!active)"
+                        <DeviceVideo @ref="rotationVideos[camera.Id]" DashboardRole="Rotating camera" RotationStandby="@(!active)"
                                      NextCameraName="@(active ? NextCamera?.Name : null)"
                                      RotationNotice="@(active ? rotationNotice : null)"
                                      RotationTimer="@(active && NextCamera != null ? (rotationId, rotationSeconds) : null)"
@@ -49,6 +52,7 @@ else
 
     private Device? main, secondary, standby;
     private List<Device> otherCameras = [];
+    private readonly Dictionary<long, DeviceVideo> rotationVideos = [];
     private int rotationSeconds;
     private long rotationId;
     private long? rotationCursor;
@@ -103,6 +107,7 @@ else
             {
                 rotationId++;
                 standby = null;
+                rotationVideos.Clear();
                 rotationNotice = null;
             }
             loadFailed = false;
@@ -111,6 +116,7 @@ else
         {
             rotationId++;
             standby = null;
+            rotationVideos.Clear();
             rotationNotice = null;
             loadFailed = true;
         }
@@ -122,14 +128,21 @@ else
         standby = NextCamera;
     }
 
-    private void AdvanceRotation((long Id, bool Ready) rotation)
+    private bool AdvanceRotation(long id, int? readyPlayback)
     {
-        if (disposed || loadFailed || rotation.Id != rotationId || standby is not { } next) return;
+        if (disposed || loadFailed || id != rotationId || standby is not { } next) return true;
+        if (readyPlayback is not null &&
+            (!rotationVideos.TryGetValue(next.Id, out var video) || video.ReadyPlayback != readyPlayback))
+            return false;
+
         rotationCursor = next.Id;
-        if (rotation.Ready) secondary = next;
-        rotationNotice = rotation.Ready ? null : $"Skipped {next.Name}: no video available.";
+        if (readyPlayback is not null) secondary = next;
+        rotationNotice = readyPlayback is not null ? null : $"Skipped {next.Name}: no video available.";
         standby = null;
+        rotationVideos.Clear();
         rotationId++;
+        StateHasChanged();
+        return true;
     }
 
     public void Dispose()

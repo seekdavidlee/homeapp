@@ -23,7 +23,7 @@ public partial class DeviceVideo
     /// <summary>Supplies the identity and duration of the current rotation interval.</summary>
     [Parameter] public (long Id, int Seconds)? RotationTimer { get; set; }
     [Parameter] public EventCallback<long> RotationWarming { get; set; }
-    [Parameter] public EventCallback<(long Id, bool Ready)> RotationElapsed { get; set; }
+    [Parameter] public Func<long, int?, bool>? RotationElapsed { get; set; }
     [CascadingParameter] private Device Device { get; set; } = default!;
     private OnvifClient? savedCamera;
     private ConnectionParameters? rtspConnection;
@@ -41,6 +41,8 @@ public partial class DeviceVideo
     private ElementReference rotationRing;
     private long? watchedRotationId, failedRotationId;
     private bool live, failed;
+    private int playbackVersion;
+    internal int? ReadyPlayback => live ? playbackVersion : null;
     private DateTimeOffset? lastFrame;
     private bool DefaultStreamUnavailable =>
         defaultStreamToken != null && profiles.Length > 0 && !profiles.Any(p => p.Token == defaultStreamToken);
@@ -76,13 +78,8 @@ public partial class DeviceVideo
     {
         try
         {
-            if (!await JS.InvokeAsync<bool>("doorVideo.waitForRotationWarmup", cancellation, ring) ||
-                cancellation.IsCancellationRequested || RotationTimer?.Id != id)
-                return;
-            await RotationWarming.InvokeAsync(id);
-            var ready = await JS.InvokeAsync<bool?>("doorVideo.waitForRotation", cancellation, ring);
-            if (ready is { } result && !cancellation.IsCancellationRequested && RotationTimer?.Id == id)
-                await RotationElapsed.InvokeAsync((id, result));
+            using var observer = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("doorVideo.watchRotation", cancellation, ring, observer, id);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (JSDisconnectedException) { }
@@ -94,6 +91,22 @@ public partial class DeviceVideo
                 StateHasChanged();
             }
         }
+    }
+
+    [JSInvokable]
+    public async Task<bool> WarmRotation(long id)
+    {
+        if (lifetime.IsCancellationRequested || RotationTimer?.Id != id) return false;
+        await RotationWarming.InvokeAsync(id);
+        return true;
+    }
+
+    [JSInvokable]
+    public bool TryAdvanceRotation(long id, int? readyPlayback)
+    {
+        if (lifetime.IsCancellationRequested || RotationTimer?.Id != id) return true;
+        var advance = RotationElapsed ?? throw new InvalidOperationException("Camera rotation callback is missing.");
+        return advance(id, readyPlayback);
     }
 
     private async Task ConnectAsync()
@@ -261,6 +274,7 @@ public partial class DeviceVideo
             if (!live)
             {
                 Record("Video live");
+                playbackVersion++;
                 live = true;
                 failed = false;
                 StateHasChanged();

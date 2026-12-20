@@ -17,6 +17,7 @@ h2 { font-size: 1.2rem; }
 .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .camera-grid > :only-child { grid-column: 1 / -1; }
 .rotating-camera { position: relative; isolation: isolate; }
+.rotation-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .rotating-camera > section { position: relative; z-index: 1; }
 .rotating-camera > section[data-rotation-standby] { position: absolute; inset: 0; z-index: 0; }
 .camera-grid header { margin: 0; padding: 14px 20px; }

@@ -41,7 +41,9 @@ progress ring fills until the switch. Both the countdown and rotation pause
 while focus is inside the rotating tile and resume when focus leaves.
 The next feed starts connecting five seconds before the switch. The current
 feed stays visible until the next feed has video; if it is still not ready
-five seconds after the countdown ends, rotation skips it.
+five seconds after the countdown ends, rotation skips it. If focus enters
+the tile after the countdown ends, the cutoff still applies, but the
+dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
 If a connection fails, select **Reconnect** on that tile.
@@ -283,6 +285,12 @@ or a network connection.
 
 ```shell
 dotnet test tests/HomeApp.Tests.csproj
+```
+
+With Node.js, run the JavaScript camera rotation tests:
+
+```shell
+node --test tests/CameraRotation.test.cjs
 ```
 
 GitHub Actions runs the unit tests on every branch push. Release Promotion
