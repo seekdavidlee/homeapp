@@ -33,6 +33,16 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<Databa
 builder.Services.AddSingleton<DeviceMonitoring>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DeviceMonitoring>());
 builder.Services.AddHostedService<RecordingActionUploads>();
+builder.Services.AddHttpClient<WeatherGeocoding>(client =>
+{
+    client.BaseAddress = new Uri("https://geocoding-api.open-meteo.com/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RemoveAllLoggers();
+builder.Services.AddHttpClient<WeatherForecast>(client =>
+{
+    client.BaseAddress = new Uri("https://api.open-meteo.com/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RemoveAllLoggers();
 builder.WebHost.UseStaticWebAssets();
 builder.WebHost.ConfigureKestrel(options =>
 {

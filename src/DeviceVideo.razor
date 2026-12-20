@@ -26,7 +26,14 @@
                         }
                     }
                 </small>
-                <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
+                @if (ReadOnly)
+                {
+                    <h2>@Device.Name</h2>
+                }
+                else
+                {
+                    <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
+                }
             </div>
         }
         @if (live) { <span role="status" class="badge active">Live</span> }
@@ -44,14 +51,14 @@
         {
             <div class="overlay">
                 <p role="status">@status</p>
-                @if (failed)
+                @if (failed && !ReadOnly)
                 {
                     <button @onclick="ConnectAsync">Reconnect</button>
                 }
             </div>
         }
     </div>
-    @if (DashboardRole == null)
+    @if (DashboardRole == null && !ReadOnly)
     {
         <footer>
             @if (Device.Protocol == "ONVIF" && profiles.Length > 0)

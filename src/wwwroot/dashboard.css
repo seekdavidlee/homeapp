@@ -67,6 +67,33 @@ a { color: #72ebc8; }
 .integrations form p { margin: 0; }
 .integrations form a { margin-left: 16px; }
 .integrations input { min-width: 0; border-radius: 8px; border: 1px solid #384b58; background: #0e151b; padding: 10px 14px; font: inherit; }
+.integrations label.weather-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.integrations .weather-switch input {
+    appearance: none; flex: 0 0 auto; width: 44px; height: 24px; margin: 0; padding: 2px;
+    border: 1px solid #8195a3; border-radius: 12px; background: #384b58; cursor: pointer;
+}
+.weather-switch input::before {
+    content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+}
+.integrations .weather-switch input:checked { background: #72ebc8; border-color: #72ebc8; }
+.weather-switch input:checked::before { transform: translateX(20px); background: #072920; }
+.weather-switch input:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.weather-switch input:disabled { opacity: .45; cursor: not-allowed; }
+@media (forced-colors: active) {
+    .integrations .weather-switch input { appearance: auto; }
+    .weather-switch input::before { content: none; }
+}
+.weather-zip-lookup { display: grid; gap: 8px; margin-bottom: 8px; }
+.dashboard-weather { margin-top: 16px; }
+.dashboard-weather header { margin-bottom: 0; }
+.dashboard-next-hour { width: fit-content; padding: 12px 16px; border-inline-start: 4px solid #72ebc8; background: #0e151b; }
+.dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
+.dashboard-next-hour p { margin: 0; }
+.dashboard-next-hour strong { color: #edf5f5; }
+.dashboard-forecast { max-height: 20rem; overflow: auto; margin-top: 12px; }
+.dashboard-forecast table { width: 100%; border-collapse: collapse; text-align: left; }
+.dashboard-forecast :is(th, td) { padding: 8px; border-bottom: 1px solid #293640; }
+.dashboard-forecast thead { position: sticky; top: 0; background: #131d25; }
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }

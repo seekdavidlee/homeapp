@@ -14,8 +14,10 @@ namespace HomeApp;
 
 public partial class DeviceVideo
 {
-    /// <summary>Labels a dashboard tile and shows its device link instead of device-detail controls.</summary>
+    /// <summary>Labels a dashboard tile and hides device-detail controls.</summary>
     [Parameter] public string? DashboardRole { get; set; }
+    /// <summary>Hides camera links and controls in the full-width dashboard.</summary>
+    [Parameter] public bool ReadOnly { get; set; }
     /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
     [Parameter] public string? NextCameraName { get; set; }
     /// <summary>Supplies the identity and duration of the current rotation interval.</summary>

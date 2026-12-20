@@ -21,13 +21,13 @@ else
         @if (main != null)
         {
             <CascadingValue Value="main" IsFixed="true" @key="main">
-                <DeviceVideo DashboardRole="Main camera" />
+                <DeviceVideo DashboardRole="Main camera" ReadOnly="TilesOnly" />
             </CascadingValue>
         }
         @if (secondary != null)
         {
             <CascadingValue Value="secondary" IsFixed="true" @key="secondary">
-                <DeviceVideo DashboardRole="Rotating camera" NextCameraName="@(NextCamera?.Name)"
+                <DeviceVideo DashboardRole="Rotating camera" ReadOnly="TilesOnly" NextCameraName="@(NextCamera?.Name)"
                              RotationTimer="@(NextCamera == null ? null : (rotationId, rotationSeconds))"
                              RotationElapsed="AdvanceRotation" />
             </CascadingValue>
