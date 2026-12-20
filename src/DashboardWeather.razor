@@ -19,61 +19,15 @@ else if (preferences is not null)
 {
     <p role="alert" class="warning">Could not load weather settings. Check database storage.</p>
 }
-else if (forecast is { } weather && preferences is { } units && hourlyRotation is not { LaterPages.Length: 0 })
+else if (forecast is not null && preferences is { } units)
 {
     <section class="panel dashboard-weather" aria-labelledby="dashboard-forecast-heading">
         <p id="dashboard-forecast-heading">
             @(units.ForecastDays == 7 ? "7-day forecast" :
-                units.ForecastDays == 1 ? "24-hour forecast · Later hours" : "48-hour forecast")
-            @if (hourlyRotation is { LaterPages: { Length: > 1 } pages })
-            {
-                var nextPage = pages[(HourlyPage(pages.Length) + 1) % pages.Length];
-                var nextHours = nextPage.Length == 1 ? nextPage[0].LocalTime.ToString("ddd h tt") :
-                    $"{nextPage[0].LocalTime:ddd h tt} – {nextPage[^1].LocalTime:ddd h tt}";
-                <small>
-                    &middot; Next: @nextHours
-                    <svg @key="rotationTick" class="rotation-timer" viewBox="0 0 20 20"
-                         style="--rotation-duration:@(units.ForecastRotationSeconds)s"
-                         role="img" aria-label="Time until the next forecast group">
-                        <circle cx="10" cy="10" r="8" />
-                        <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
-                                transform="rotate(-90 10 10)" />
-                    </svg>
-                </small>
-            }
+                units.ForecastDays == 1 ? "24-hour forecast" : "48-hour forecast")
         </p>
-        <div class="dashboard-forecast" role="region" aria-label="Weather forecast" tabindex="0">
-            <table aria-label="@(hourlyRotation is null ? "Forecast in local time" : "Later hours in local time")">
-                <thead>
-                    <tr><th scope="col">Local time</th><th scope="col">@(units.ForecastDays == 7 ? "High / Low" : "Temperature")</th><th scope="col">Precipitation chance</th></tr>
-                </thead>
-                <tbody>
-                    @if (units.ForecastDays == 7)
-                    {
-                        @foreach (var day in weather.Daily)
-                        {
-                            <tr>
-                                <th scope="row">@day.LocalDate.ToString("ddd, MMM d")</th>
-                                <td>@Temperature(day.High) / @Temperature(day.Low)</td>
-                                <td>@Precipitation(day.RainChance)</td>
-                            </tr>
-                        }
-                    }
-                    else
-                    {
-                        @foreach (var hour in hourlyRotation is { } rotating
-                            ? rotating.LaterPages[HourlyPage(rotating.LaterPages.Length)] : weather.Hourly)
-                        {
-                            <tr>
-                                <th scope="row">@hour.LocalTime.ToString("ddd h tt")</th>
-                                <td>@Temperature(hour.Temperature)</td>
-                                <td>@Precipitation(hour.RainChance)</td>
-                            </tr>
-                        }
-                    }
-                </tbody>
-            </table>
-        </div>
+        <WeatherForecastChart Points="chartPoints" Daily="@(units.ForecastDays == 7)"
+                              TemperatureUnit="@(units.Celsius ? "°C" : "°F")" />
     </section>
 }
 
@@ -105,14 +59,13 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
                 Wind @($"{weather.Current.Wind:0} {(units.KilometersPerHour ? "km/h" : "mph")}")
             </p>
             <p>Current conditions as of @weather.Current.LocalTime.ToString("g") (local time)</p>
-            @if (hourlyRotation is { } rotation)
+            @if (nextHour is { } upcoming)
             {
-                var nextHour = rotation.NextHour;
                 <section class="dashboard-next-hour" aria-labelledby="dashboard-next-hour-heading">
                     <h3 id="dashboard-next-hour-heading">Next hour</h3>
                     <p>
-                        <time datetime="@nextHour.LocalTime.ToString("s")">@nextHour.LocalTime.ToString("ddd h tt")</time> ·
-                        <strong>@Temperature(nextHour.Temperature)</strong> · Precipitation chance: @Precipitation(nextHour.RainChance)
+                        <time datetime="@upcoming.LocalTime.ToString("s")">@upcoming.LocalTime.ToString("ddd h tt")</time> ·
+                        <strong>@Temperature(upcoming.Temperature)</strong> · Precipitation chance: @Precipitation(upcoming.RainChance)
                     </p>
                 </section>
             }
@@ -123,9 +76,8 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
     private readonly CancellationTokenSource lifetime = new();
     private WeatherPreferences? preferences;
     private WeatherForecast.Forecast? forecast;
-    private (WeatherForecast.ForecastHour NextHour, WeatherForecast.ForecastHour[][] LaterPages)? hourlyRotation;
-    private long rotationTick;
-    private PeriodicTimer? rotationTimer;
+    private WeatherForecast.ForecastHour? nextHour;
+    private WeatherForecastChart.Point[] chartPoints = [];
     private bool loading, settingsFailed;
     private string? error;
 
@@ -146,21 +98,8 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
         return Task.CompletedTask;
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (preferences is not { } saved) return;
-
-        var cancellationToken = lifetime.Token;
-        var rotation = Task.CompletedTask;
-        if (rotationTimer is null && hourlyRotation is { LaterPages.Length: > 1 })
-        {
-            rotation = RotateAsync(saved.ForecastRotationSeconds);
-        }
-        if (firstRender)
-            await Task.WhenAll(rotation, RefreshAsync(saved, cancellationToken));
-        else
-            await rotation;
-    }
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender && preferences is { } saved ? RefreshAsync(saved, lifetime.Token) : Task.CompletedTask;
 
     private async Task RefreshAsync(WeatherPreferences saved, CancellationToken cancellationToken)
     {
@@ -177,33 +116,6 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    private async Task RotateAsync(int seconds)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(seconds), Clock);
-        rotationTimer = timer;
-        try
-        {
-            while (await timer.WaitForNextTickAsync() && rotationTimer == timer && hourlyRotation is { LaterPages.Length: > 1 })
-            {
-                rotationTick++;
-                StateHasChanged();
-            }
-        }
-        finally
-        {
-            if (rotationTimer == timer) rotationTimer = null;
-        }
-    }
-
-    private void StopRotation()
-    {
-        var timer = rotationTimer;
-        rotationTimer = null;
-        timer?.Dispose();
-    }
-
-    private int HourlyPage(int pageCount) => (int)(rotationTick % pageCount);
-
     private async Task LoadForecastAsync(WeatherPreferences saved)
     {
         var cancellationToken = lifetime.Token;
@@ -212,10 +124,17 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
         {
             var weather = await Forecasts.GetAsync(saved, cancellationToken);
             if (cancellationToken.IsCancellationRequested) return;
-            if (saved.ForecastDays == 1)
+            if (saved.ForecastDays == 7)
             {
-                hourlyRotation = weather.GetHourlyRotation(saved.AdditionalForecastHours);
-                if (hourlyRotation is not { LaterPages.Length: > 1 }) StopRotation();
+                chartPoints = weather.Daily.Select(day => new WeatherForecastChart.Point(
+                    day.LocalDate.ToDateTime(TimeOnly.MinValue), day.High, day.Low, day.RainChance)).ToArray();
+            }
+            else
+            {
+                var hours = weather.GetUpcomingHours(saved.ForecastDays * 24);
+                nextHour = saved.ForecastDays == 1 ? hours[0] : null;
+                chartPoints = hours.Where((_, index) => index % saved.ForecastDays == 0)
+                    .Select(hour => new WeatherForecastChart.Point(hour.LocalTime, hour.Temperature, null, hour.RainChance)).ToArray();
             }
             forecast = weather;
             error = null;
@@ -224,9 +143,7 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
         {
             forecast = null;
-            hourlyRotation = null;
-            StopRotation();
-            rotationTick = 0;
+            nextHour = null;
             error = "Open-Meteo weather is unavailable.";
         }
         finally { loading = false; }
@@ -239,7 +156,6 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
 
     public void Dispose()
     {
-        StopRotation();
         lifetime.Cancel();
         lifetime.Dispose();
     }

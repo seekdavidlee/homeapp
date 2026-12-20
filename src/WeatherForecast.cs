@@ -4,7 +4,8 @@ namespace HomeApp;
 
 internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider clock, TimeSpan cacheDuration)
 {
-    internal const int HourlyCount = 48;
+    // Open-Meteo starts at the current hour; request one extra for 48 upcoming hours.
+    internal const int HourlyCount = 49;
     internal const int DailyCount = 7;
 
     private readonly Dictionary<string, CacheEntry> cache = new(StringComparer.Ordinal);
@@ -75,12 +76,12 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
 
     internal sealed record Forecast(CurrentConditions Current, ForecastHour[] Hourly, ForecastDay[] Daily, long RequestedAt)
     {
-        internal (ForecastHour NextHour, ForecastHour[][] LaterPages) GetHourlyRotation(int groupSize)
+        internal ForecastHour[] GetUpcomingHours(int count)
         {
-            var upcoming = Hourly.Where(hour => hour.LocalTime > Current.LocalTime).Take(24).ToArray();
-            if (upcoming.Length == 0) throw new InvalidDataException("Open-Meteo returned no upcoming forecast hours.");
-
-            return (upcoming[0], upcoming.Skip(1).Chunk(groupSize).ToArray());
+            var start = Array.FindIndex(Hourly, hour => hour.LocalTime > Current.LocalTime);
+            if (start < 0 || Hourly.Length - start < count)
+                throw new InvalidDataException("Open-Meteo returned an incomplete upcoming hourly forecast.");
+            return Hourly[start..(start + count)];
         }
     }
     internal sealed record CurrentConditions(DateTime LocalTime, double Temperature, double Wind, int Code)
