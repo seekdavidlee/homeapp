@@ -157,5 +157,20 @@ window.doorVideo = (() => {
             console.error(reason);
         }
     }
-    return { reset, push, pushMp4, capture };
+    async function waitForRotation(ring) {
+        if (!ring?.isConnected) return false;
+        const tile = ring.closest("section");
+        const [animation] = ring.querySelector(".rotation-timer-progress").getAnimations();
+        if (!animation) throw new Error("Camera rotation animation is unavailable.");
+        try { await animation.finished; }
+        catch (error) {
+            if (error.name === "AbortError" && !ring.isConnected) return false;
+            throw error;
+        }
+        while (ring.isConnected && tile.matches(":focus-within"))
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        return ring.isConnected;
+    }
+
+    return { reset, push, pushMp4, capture, waitForRotation };
 })();

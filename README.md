@@ -26,7 +26,8 @@ a saved camera's **Devices** page. Until you choose one, or if the chosen
 camera is deleted, the first camera by display name is used. With only one
 camera, the second tile is hidden. With two cameras, both stay visible.
 When the second tile rotates, its header shows which camera is next and a
-progress ring fills until the switch.
+progress ring fills until the switch. Both the countdown and rotation pause
+while focus is inside the rotating tile and resume when focus leaves.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
 If a connection fails, select **Reconnect** on that tile.

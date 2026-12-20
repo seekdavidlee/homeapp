@@ -1,4 +1,3 @@
-@using System.Diagnostics
 @using Microsoft.Data.Sqlite
 @inject DeviceStore Store
 @implements IDisposable
@@ -29,7 +28,8 @@ else
         {
             <CascadingValue Value="secondary" IsFixed="true" @key="secondary">
                 <DeviceVideo DashboardRole="Rotating camera" NextCameraName="@(NextCamera?.Name)"
-                             RotationTimer="@(rotation == null ? null : (rotationStartedAt, rotationSeconds))" />
+                             RotationTimer="@(NextCamera == null ? null : (rotationId, rotationSeconds))"
+                             RotationElapsed="AdvanceRotation" />
             </CascadingValue>
         }
     </div>
@@ -41,8 +41,7 @@ else
     private Device? main, secondary;
     private List<Device> otherCameras = [];
     private int rotationSeconds;
-    private long rotationStartedAt;
-    private CancellationTokenSource? rotation;
+    private long rotationId;
     private bool loadFailed, disposed;
 
     private Device? NextCamera => otherCameras.Count > 1
@@ -77,43 +76,21 @@ else
             main = nextMain;
             secondary = nextSecondary;
             rotationSeconds = settings.RotationSeconds;
-            if (reset || otherCameras.Count < 2) StopRotation();
-            if (otherCameras.Count > 1 && rotation == null)
-            {
-                rotation = new();
-                rotationStartedAt = Stopwatch.GetTimestamp();
-                _ = RotateAsync(rotation.Token);
-            }
+            if (reset || otherCameras.Count < 2) rotationId++;
             loadFailed = false;
         }
         catch (Exception ex) when (ex is SqliteException or InvalidDataException)
         {
-            StopRotation();
+            rotationId++;
             loadFailed = true;
         }
     }
 
-    private async Task RotateAsync(CancellationToken cancellation)
+    private void AdvanceRotation(long completedId)
     {
-        try
-        {
-            while (!cancellation.IsCancellationRequested)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(rotationSeconds), cancellation);
-                if (cancellation.IsCancellationRequested) return;
-                secondary = NextCamera;
-                rotationStartedAt = Stopwatch.GetTimestamp();
-                StateHasChanged();
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-    }
-
-    private void StopRotation()
-    {
-        rotation?.Cancel();
-        rotation?.Dispose();
-        rotation = null;
+        if (disposed || loadFailed || completedId != rotationId || NextCamera is not { } next) return;
+        secondary = next;
+        rotationId++;
     }
 
     public void Dispose()
@@ -121,6 +98,5 @@ else
         disposed = true;
         Store.DevicesChanged -= Refresh;
         Store.DashboardSettingsChanged -= Refresh;
-        StopRotation();
     }
 }

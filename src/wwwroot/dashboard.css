@@ -21,8 +21,9 @@ h2 { font-size: 1.2rem; }
 .rotation-timer circle:first-child { opacity: .3; }
 .rotation-timer-progress {
     stroke-dasharray: 1;
-    animation: rotation-progress var(--rotation-duration) linear var(--rotation-delay) both;
+    animation: rotation-progress var(--rotation-duration) linear both;
 }
+.camera-grid section:focus-within .rotation-timer-progress { animation-play-state: paused; }
 @keyframes rotation-progress {
     from { stroke-dashoffset: 1; }
     to { stroke-dashoffset: 0; }
