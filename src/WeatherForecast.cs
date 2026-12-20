@@ -4,7 +4,6 @@ namespace HomeApp;
 
 internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider clock, TimeSpan cacheDuration)
 {
-    internal TimeSpan CacheDuration { get; } = cacheDuration;
     internal const int HourlyCount = 48;
     internal const int DailyCount = 7;
 
@@ -33,7 +32,7 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
                 foreach (var (key, cached) in cache)
                     if (IsExpired(cached, now))
                         cache.Remove(key);
-                cache[request] = entry = new(now, new(() => FetchAsync(request)));
+                cache[request] = entry = new(now, new(() => FetchAsync(request, now)));
             }
             else
                 entry = existing;
@@ -45,9 +44,16 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
 
     private bool IsExpired(CacheEntry entry, long now) =>
         entry.Fetch.IsValueCreated && entry.Fetch.Value.IsCompleted &&
-        (!entry.Fetch.Value.IsCompletedSuccessfully || clock.GetElapsedTime(entry.RequestedAt, now) >= CacheDuration);
+        (!entry.Fetch.Value.IsCompletedSuccessfully || clock.GetElapsedTime(entry.RequestedAt, now) >= cacheDuration);
 
-    private async Task<Forecast> FetchAsync(string request)
+    internal TimeSpan GetRefreshDelay(Forecast? forecast)
+    {
+        if (forecast is null) return cacheDuration;
+        var remaining = cacheDuration - clock.GetElapsedTime(forecast.RequestedAt);
+        return remaining <= TimeSpan.Zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+    }
+
+    private async Task<Forecast> FetchAsync(string request, long requestedAt)
     {
         using var client = clients.CreateClient(nameof(WeatherForecast));
         var response = await client.GetFromJsonAsync<ForecastResponse>(request);
@@ -61,12 +67,13 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
 
         return new(new(observedAt, currentTemperature, currentWind, code),
             hourly.Time.Select((time, i) => new ForecastHour(time, hourly.Temperature[i], hourly.RainChance[i])).ToArray(),
-            daily.Time.Select((date, i) => new ForecastDay(date, daily.High[i], daily.Low[i], daily.RainChance[i])).ToArray());
+            daily.Time.Select((date, i) => new ForecastDay(date, daily.High[i], daily.Low[i], daily.RainChance[i])).ToArray(),
+            requestedAt);
     }
 
     private sealed record CacheEntry(long RequestedAt, Lazy<Task<Forecast>> Fetch);
 
-    internal sealed record Forecast(CurrentConditions Current, ForecastHour[] Hourly, ForecastDay[] Daily)
+    internal sealed record Forecast(CurrentConditions Current, ForecastHour[] Hourly, ForecastDay[] Daily, long RequestedAt)
     {
         internal (ForecastHour NextHour, ForecastHour[][] LaterPages) GetHourlyRotation(int groupSize)
         {

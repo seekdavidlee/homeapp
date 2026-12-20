@@ -64,11 +64,11 @@ In the sidebar, go to **Settings → Weather** and enter a five-digit US ZIP cod
 select **Look up ZIP code**, then confirm the city and state. Choose units and
 a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
 dashboard**, and save. The full-width dashboard at `/dashboard` loads current
-conditions and the saved forecast range when opened and refreshes them every
-30 minutes by default while open, even if no cameras are configured. Dashboards
-on the same server share an in-memory forecast when the location, time zone,
-and units match. Set `HOMEAPP_WEATHER_CACHE_MINUTES` to change both how long the
-server caches each forecast and how often open dashboards refresh. When enabled,
+conditions and the saved forecast range when opened, even if no cameras are
+configured. Dashboards on the same server share an in-memory forecast when the
+location, time zone, and units match. Open dashboards refresh when that forecast
+expires (30 minutes after it was requested by default). Set
+`HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
 the city and current conditions appear beside the cameras on wide screens and below them
 on narrower screens when both camera tiles are present. The 24-hour view also
 shows a fixed **Next hour** card in this summary. The forecast stays at the bottom

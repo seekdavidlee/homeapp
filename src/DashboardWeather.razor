@@ -164,11 +164,11 @@ else if (forecast is { } weather && preferences is { } units && hourlyRotation i
 
     private async Task RefreshAsync(WeatherPreferences saved, CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(Forecasts.CacheDuration, Clock);
         try
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken))
+            while (!cancellationToken.IsCancellationRequested)
             {
+                await Task.Delay(Forecasts.GetRefreshDelay(forecast), Clock, cancellationToken);
                 if (cancellationToken.IsCancellationRequested) return;
                 await LoadForecastAsync(saved);
                 if (!cancellationToken.IsCancellationRequested) StateHasChanged();

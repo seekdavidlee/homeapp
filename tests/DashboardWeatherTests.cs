@@ -278,6 +278,34 @@ public sealed class DashboardWeatherTests
     }
 
     [TestMethod]
+    [DataRow(0, 2)]
+    [DataRow(10, 0)]
+    public async Task OpenDashboard_RefreshesAtSharedCacheExpiry_EvenAfterADelayedTickOrCacheHit(
+        int cachedMinutes, int delayedSeconds)
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        var clock = new DashboardClock();
+        var interval = TimeSpan.FromMinutes(30);
+        await using var services = CreateServices(Settings, handler, clock, interval);
+        if (cachedMinutes > 0)
+        {
+            await services.GetRequiredService<WeatherForecast>().GetAsync(Settings, CancellationToken.None);
+            clock.Advance(TimeSpan.FromMinutes(cachedMinutes));
+        }
+
+        await using var renderer = new InteractiveRenderer(services);
+        await renderer.StartAsync<DashboardWeather>();
+        Assert.AreEqual(1, handler.RequestCount);
+
+        var firstDelay = interval - TimeSpan.FromMinutes(cachedMinutes);
+        await renderer.WaitForUpdateAsync(() => clock.Tick(firstDelay, TimeSpan.FromSeconds(delayedSeconds)));
+        Assert.AreEqual(2, handler.RequestCount);
+
+        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
+        Assert.AreEqual(3, handler.RequestCount);
+    }
+
+    [TestMethod]
     [DataRow("2")]
     [DataRow("7")]
     public async Task GivenInvalidRotationEdits_WhenSavingNonRotatingRange_PreservesSavedRotation(string range)
@@ -369,7 +397,7 @@ public sealed class DashboardWeatherTests
 
     private sealed class DashboardClock : TimeProvider
     {
-        private readonly Dictionary<TimeSpan, ManualTimer> timers = [];
+        private readonly List<ManualTimer> timers = [];
         private long ticks;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -377,25 +405,33 @@ public sealed class DashboardWeatherTests
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            Assert.AreEqual(dueTime, period);
-            var timer = new ManualTimer(callback, state, () => timers.Remove(period));
-            timers.Add(period, timer);
+            var oneShot = period == Timeout.InfiniteTimeSpan;
+            if (!oneShot) Assert.AreEqual(dueTime, period);
+            var timer = new ManualTimer(callback, state, dueTime, ticks + dueTime.Ticks, oneShot, timers);
+            timers.Add(timer);
             return timer;
         }
 
         internal void Advance(TimeSpan interval) => ticks += interval.Ticks;
 
-        internal void Tick(TimeSpan interval)
+        internal void Tick(TimeSpan interval, TimeSpan lateness = default)
         {
-            Advance(interval);
-            timers[interval].Tick();
+            var timer = timers.Single(t => t.Delay == interval);
+            ticks = Math.Max(ticks, timer.DueAt + lateness.Ticks);
+            if (timer.OneShot) timer.Dispose();
+            else timer.DueAt += interval.Ticks;
+            timer.Tick();
         }
 
-        private sealed class ManualTimer(TimerCallback callback, object? state, Action dispose) : ITimer
+        private sealed class ManualTimer(TimerCallback callback, object? state, TimeSpan delay, long dueAt, bool oneShot,
+            List<ManualTimer> timers) : ITimer
         {
+            internal TimeSpan Delay { get; } = delay;
+            internal long DueAt { get; set; } = dueAt;
+            internal bool OneShot { get; } = oneShot;
             internal void Tick() => callback(state);
             public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-            public void Dispose() => dispose();
+            public void Dispose() => timers.Remove(this);
             public ValueTask DisposeAsync()
             {
                 Dispose();
