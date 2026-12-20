@@ -3,7 +3,6 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using System.Xml;
 using System.Xml.Linq;
-using Microsoft.Data.Sqlite;
 using RtspClientSharp.Rtsp;
 using SharpMP4.Builders;
 using SharpMP4.Tracks;
@@ -13,7 +12,7 @@ namespace HomeApp;
 internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, string? Topic = null,
     int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds, RecordingHistoryTarget? History = null);
 
-internal sealed record RecordingHistoryTarget(DeviceStore Store, Guid ActionId, string Camera, Action? ThumbnailReady = null);
+internal sealed record RecordingHistoryTarget(Guid ActionId, string Camera, Action? ThumbnailReady = null);
 
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
     ILogger<MotionRecorder> logger, IReadOnlyList<RecordingTarget> targets) : BackgroundService
@@ -107,7 +106,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         private int bytes, part, lastKey;
         private string? visit;
         private PendingRecordingHistory? pendingSession;
-        private bool sessionSaved, thumbnailStaged;
+        private bool sessionStaged, thumbnailStaged;
         private DateTimeOffset quietUntil, segmentStart;
 
         internal RecordingClip(RecordingTarget target, ILogger<MotionRecorder> logger)
@@ -160,12 +159,12 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
                 var prefix = target.History == null ? "HomeApp-" : TrackedPrefix;
                 visit = $"{prefix}{first.ToLocalTime():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
                 part = 0;
-                sessionSaved = false;
+                sessionStaged = false;
                 thumbnailStaged = false;
                 if (target.History is { } history)
                 {
                     pendingSession = new(visit, history.ActionId, history.Camera, Topic ?? "Motion", first);
-                    TrySaveSession();
+                    TryStageSession();
                 }
             }
             quietUntil = motion.AddSeconds(target.QuietSeconds);
@@ -217,10 +216,10 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             if (visit == null || thumbnailStaged || frames.Count == 0 || target.History is not { } history) return;
             try
             {
-                if (!TrySaveSession()) return;
-                Directory.CreateDirectory(Folder);
+                if (!TryStageSession() || pendingSession is not { } entry) return;
                 var path = Path.Combine(Folder, $"{visit}.h264");
                 File.WriteAllBytes(path + ".partial", frames[0].Data);
+                entry.Stage(Folder, Path.GetFileName(path));
                 File.Move(path + ".partial", path);
                 thumbnailStaged = true;
                 history.ThumbnailReady?.Invoke();
@@ -258,7 +257,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
                     }
                     builder.FinalizeMedia();
                 }
-                if (partHistory != null) SaveHistory(partHistory);
+                partHistory?.Stage(Folder);
                 File.Move(destination + ".partial", destination);
                 LastSaved = name;
                 StorageError = null;
@@ -271,7 +270,7 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
                 logger.LogError(ex, "Failed to finalize recording");
                 if (partHistory != null)
                 {
-                    try { SaveHistory(partHistory with { Unavailable = true }); }
+                    try { (partHistory with { Unavailable = true }).Stage(Folder); }
                     catch (Exception historyError) when (historyError is IOException or UnauthorizedAccessException)
                     {
                         logger.LogError(historyError, "Could not retain history for failed recording part {File}", partHistory.FileName);
@@ -286,30 +285,19 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             }
         }
 
-        private bool TrySaveSession()
+        private bool TryStageSession()
         {
-            if (sessionSaved || pendingSession == null) return true;
+            if (sessionStaged || pendingSession == null) return true;
             try
             {
-                SaveHistory(pendingSession);
-                sessionSaved = true;
+                pendingSession.Stage(Folder);
+                sessionStaged = true;
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 logger.LogError(ex, "Could not retain recording history for {Session}", visit);
                 return false;
-            }
-        }
-
-        private void SaveHistory(PendingRecordingHistory entry)
-        {
-            if (target.History is not { } history) return;
-            try { entry.Save(history.Store); }
-            catch (SqliteException ex)
-            {
-                logger.LogWarning(ex, "Recording history for {Session} will be retried", entry.Session);
-                entry.Stage(Folder);
             }
         }
 

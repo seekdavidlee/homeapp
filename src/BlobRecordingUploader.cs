@@ -37,7 +37,8 @@ internal sealed class BlobRecordingUploader(string folder, ILogger<BlobRecording
                     if (onUploaded != null) await onUploaded(file, blob, cancellation);
 
                     Status = $"Last uploaded: {file.Name}";
-                    file.Delete();
+                    if (onUploaded == null) file.Delete();
+                    else PendingRecordingHistory.DeleteUploadedMedia(file);
                     logger.LogInformation("Uploaded motion recording {Name} to Azure Blob", file.Name);
                 }
                 catch (RecordingUploadException ex)

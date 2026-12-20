@@ -74,8 +74,9 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
                     var blob = $"{prefix}{session}.jpg";
                     using var image = new MemoryStream(thumbnail, writable: false);
                     await client.UploadAsync(blob, image, "image/jpeg", token);
+                    PendingRecordingHistory.ReplayMedia(frame, store, action.Id);
                     store.CompleteThumbnailUpload(action.Id, session, container, blob);
-                    frame.Delete();
+                    PendingRecordingHistory.DeleteUploadedMedia(frame);
                 }
             }
             else
@@ -83,6 +84,7 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
                 using var uploader = new BlobRecordingUploader(folder, uploadLogger, client, prefix,
                     (file, blob, _) =>
                     {
+                        PendingRecordingHistory.ReplayMedia(file, store, action.Id);
                         store.CompleteRecordingUpload(action.Id, file.Name, container, blob);
                         return Task.CompletedTask;
                     });
