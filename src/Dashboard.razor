@@ -15,16 +15,28 @@ else if (main == null && !TilesOnly)
 {
     <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
-else
+@if (TilesOnly)
 {
-    <div class="camera-grid">
-        @if (main != null)
+    <DashboardWeather Context="summary">
+        @CameraGrid(summary)
+    </DashboardWeather>
+}
+else if (!loadFailed && main != null)
+{
+    @CameraGrid(null)
+}
+
+@code {
+    [Parameter] public bool TilesOnly { get; set; }
+
+    private RenderFragment CameraGrid(RenderFragment? weatherSummary) => @<div class="camera-grid">
+        @if (!loadFailed && main != null)
         {
             <CascadingValue Value="main" IsFixed="true" @key="main">
                 <DeviceVideo DashboardRole="Main camera" ReadOnly="TilesOnly" />
             </CascadingValue>
         }
-        @if (secondary != null)
+        @if (!loadFailed && secondary != null)
         {
             <div class="rotating-camera">
                 <div role="status" class="rotation-announcement">
@@ -45,11 +57,8 @@ else
                 }
             </div>
         }
-    </div>
-}
-
-@code {
-    [Parameter] public bool TilesOnly { get; set; }
+        @weatherSummary
+    </div>;
 
     private Device? main, secondary, standby;
     private List<Device> otherCameras = [];

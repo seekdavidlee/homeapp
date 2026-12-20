@@ -31,6 +31,7 @@ public sealed class DashboardCameraTests
             var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"), _ => null, client);
             await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
                 .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
+                .AddSingleton(TimeProvider.System).AddSingleton(new WeatherForecast(client))
                 .AddSingleton<IJSRuntime, UnusedJsRuntime>().BuildServiceProvider();
             await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
             var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Dashboard.TilesOnly)] = readOnly });
@@ -43,7 +44,7 @@ public sealed class DashboardCameraTests
         finally { root.Delete(recursive: true); }
     }
 
-    private sealed class UnusedJsRuntime : IJSRuntime
+    internal sealed class UnusedJsRuntime : IJSRuntime
     {
         public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) =>
             throw new AssertFailedException($"Unexpected JS call: {identifier}");

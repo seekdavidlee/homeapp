@@ -65,9 +65,11 @@ select **Look up ZIP code**, then confirm the city and state. Choose units and
 a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
 dashboard**, and save. The full-width dashboard at `/dashboard` loads current
 conditions and the saved forecast range when opened and refreshes them every
-15 minutes while open, even if no cameras are configured. The 24-hour view
-shows a fixed **Next hour** card above the
-rotating groups of later hours. When multiple groups are available, the forecast
+15 minutes while open, even if no cameras are configured. When enabled, the city
+and current conditions appear beside the cameras on wide screens and below them
+on narrower screens when both camera tiles are present. The 24-hour view also
+shows a fixed **Next hour** card in this summary. The forecast stays at the bottom
+of the dashboard. When multiple groups are available, the forecast
 shows the next group's local hours and a progress ring that fills until the
 forecast switches automatically.
 In **Settings → Weather**, choose 1–23 additional hours

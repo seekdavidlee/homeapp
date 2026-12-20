@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
@@ -22,6 +23,44 @@ public sealed class DashboardWeatherTests
 
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task FullWidthDashboard_PutsOnlyTheEnabledWeatherSummaryBesideBothCameras(bool enabled)
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"), _ => null, client);
+        await using var services = CreateRegistrations(Settings with { Enabled = enabled }, handler, TimeProvider.System)
+            .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
+        var store = services.GetRequiredService<DeviceStore>();
+        store.Save(null, "Front door", "RTSP", "rtsp://192.168.1.1/live", "", "");
+        store.Save(null, "Back door", "RTSP", "rtsp://192.168.1.2/live", "", "");
+
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Dashboard.TilesOnly)] = true });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            WebUtility.HtmlDecode((await renderer.RenderComponentAsync<Dashboard>(parameters)).ToHtmlString()));
+
+        var grid = Regex.Match(html, """<div class="camera-grid">[\s\S]*?</div>\s*(?=<section class="panel dashboard-weather"|$)""");
+        StringAssert.Contains(grid.Value, "Main camera");
+        StringAssert.Contains(grid.Value, "Rotating camera");
+        if (enabled)
+        {
+            StringAssert.Matches(grid.Value, new Regex(
+                """class="rotating-camera"[\s\S]*?</section>\s*</div>\s*<section class="panel dashboard-weather-summary"[\s\S]*Boston, Massachusetts[\s\S]*36°F[\s\S]*Next hour"""));
+            Assert.IsFalse(grid.Value.Contains("<table", StringComparison.Ordinal));
+            StringAssert.Matches(html[(grid.Index + grid.Length)..], new Regex(
+                """class="panel dashboard-weather"[\s\S]*class="rotation-timer"[\s\S]*<table aria-label="Later hours in local time">"""));
+        }
+        else
+        {
+            Assert.IsFalse(html.Contains("dashboard-weather", StringComparison.Ordinal));
+            Assert.IsNull(handler.Request);
+        }
+    }
 
     [TestMethod]
     [DataRow(1, 5, false, "24-hour forecast")]
@@ -207,7 +246,10 @@ public sealed class DashboardWeatherTests
             WebUtility.HtmlDecode((await renderer.RenderComponentAsync<DashboardWeather>()).ToHtmlString()));
     }
 
-    private ServiceProvider CreateServices(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock)
+    private ServiceProvider CreateServices(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock) =>
+        CreateRegistrations(preferences, handler, clock).BuildServiceProvider();
+
+    private IServiceCollection CreateRegistrations(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock)
     {
         var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
             DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
@@ -215,7 +257,7 @@ public sealed class DashboardWeatherTests
         if (preferences is not null) store.SaveWeatherPreferences(preferences);
         return new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
-            .AddSingleton<WeatherForecast>().AddSingleton<WeatherGeocoding>().BuildServiceProvider();
+            .AddSingleton<WeatherForecast>().AddSingleton<WeatherGeocoding>();
     }
 
     private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 48);
