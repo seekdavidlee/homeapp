@@ -49,7 +49,7 @@ Both settings are shared across dashboard sessions. Narrow screens stack the til
 On the home page (`/`), select **Reconnect** if a connection fails, or select a
 camera name to open its details.
 
-For a full-width, read-only view without the sidebar or heading, open
+For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
 and stream preferences. On the full-width view, Tab to the rotating camera tile
 to pause it, and move focus away to resume. The full-width view is empty if no
@@ -68,10 +68,8 @@ conditions and the saved forecast range when opened and refreshes them every
 15 minutes while open, even if no cameras are configured. The 24-hour view
 shows a fixed **Next hour** card above the
 rotating groups of later hours. When multiple groups are available, the forecast
-shows the next group's local hours and a progress ring that fills until the switch.
-Use **Pause forecast rotation** to keep the current group on screen and
-**Resume forecast rotation** to start a new countdown. This does not stop the
-15-minute weather refresh.
+shows the next group's local hours and a progress ring that fills until the
+forecast switches automatically.
 In **Settings → Weather**, choose 1–23 additional hours
 per group (default **5**) and a rotation interval of 15–30 seconds (default
 **15**). The 48-hour and 7-day views do not rotate.

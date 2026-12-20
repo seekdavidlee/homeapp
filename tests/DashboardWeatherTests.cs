@@ -37,8 +37,7 @@ public sealed class DashboardWeatherTests
         StringAssert.Contains(html, heading);
         Assert.AreEqual(range == 1, html.Contains(">Next hour</h3>", StringComparison.Ordinal));
         Assert.AreEqual(range == 1, html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-        Assert.AreEqual(range == 1, html.Contains(">Pause forecast rotation</button>", StringComparison.Ordinal));
-        Assert.IsFalse(Regex.IsMatch(html, @"<(select|a)\b"));
+        Assert.IsFalse(Regex.IsMatch(html, @"<(button|select|a)\b"));
         StringAssert.Contains(html, "Boston, Massachusetts");
         StringAssert.Contains(html, metric ? "36°C" : "36°F");
         StringAssert.Contains(html, metric ? "Wind 12 km/h" : "Wind 12 mph");
@@ -87,18 +86,17 @@ public sealed class DashboardWeatherTests
     }
 
     [TestMethod]
-    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowRotationControls()
+    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowCountdown()
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var html = await RenderAsync(Settings with { AdditionalForecastHours = 23 }, handler);
 
         StringAssert.Contains(html, "Later hours in local time");
         Assert.IsFalse(html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-        Assert.IsFalse(html.Contains(">Pause forecast rotation</button>", StringComparison.Ordinal));
     }
 
     [TestMethod]
-    public async Task GivenRotatingForecast_WhenPausedAndResumed_KeepsGroupUntilNextCountdown()
+    public async Task GivenRotatingForecast_WhenCountdownsEnd_AdvancesAutomatically()
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var clock = new DashboardClock();
@@ -109,15 +107,7 @@ public sealed class DashboardWeatherTests
 
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
-        await renderer.ClickAsync(component);
-        Assert.IsTrue(await renderer.HasTextAsync(component, "Resume forecast rotation"));
-        Assert.IsFalse(await renderer.HasAttributeAsync(component, "class", "rotation-timer"));
-        Assert.IsFalse(clock.IsRunning(interval));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
-
-        await renderer.ClickAsync(component);
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "class", "rotation-timer"));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsTrue(await renderer.HasTextAsync(component, "48°F"));
         Assert.IsFalse(await renderer.HasTextAsync(component, "43°F"));
@@ -278,7 +268,6 @@ public sealed class DashboardWeatherTests
             return timer;
         }
 
-        internal bool IsRunning(TimeSpan interval) => timers.ContainsKey(interval);
         internal void Tick(TimeSpan interval) => timers[interval].Tick();
 
         private sealed class ManualTimer(TimerCallback callback, object? state, Action dispose) : ITimer
@@ -338,8 +327,6 @@ public sealed class DashboardWeatherTests
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
         internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
-
-        internal Task ClickAsync(int id) => DispatchAsync(id, "button", "onclick", new MouseEventArgs(), _ => true);
 
         private Task DispatchAsync(int id, string element, string eventName, EventArgs args,
             Func<RenderTreeFrame[], bool> matches) => Dispatcher.InvokeAsync(() =>
