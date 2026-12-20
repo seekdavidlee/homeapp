@@ -36,7 +36,7 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
         }
     }
 
-    private async Task UploadActionsAsync(bool thumbnails, CancellationToken stoppingToken)
+    internal async Task UploadActionsAsync(bool thumbnails, CancellationToken stoppingToken)
     {
         try
         {
@@ -66,14 +66,13 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
                 {
                     token.ThrowIfCancellationRequested();
                     var thumbnail = await RecordingThumbnail.CreateAsync(frame, logger, token);
-                    if (thumbnail != null)
-                    {
-                        var session = Path.GetFileNameWithoutExtension(frame.Name);
-                        var blob = $"{prefix}{session}.jpg";
-                        using var image = new MemoryStream(thumbnail, writable: false);
-                        await client.UploadAsync(blob, image, "image/jpeg", token);
-                        store.CompleteThumbnailUpload(action.Id, session, container, blob);
-                    }
+                    if (thumbnail == null) continue;
+
+                    var session = Path.GetFileNameWithoutExtension(frame.Name);
+                    var blob = $"{prefix}{session}.jpg";
+                    using var image = new MemoryStream(thumbnail, writable: false);
+                    await client.UploadAsync(blob, image, "image/jpeg", token);
+                    store.CompleteThumbnailUpload(action.Id, session, container, blob);
                     frame.Delete();
                 }
             }

@@ -232,9 +232,11 @@ When an event starts a recording, HomeApp stages its first decodable frame
 JPEG per session without waiting for the video to finish. The JPEG uses the
 same Azure Blob container and folder prefix as the clips, and SQLite keeps
 only its location.
-The Docker image includes FFmpeg; for a direct installation, install `ffmpeg`
-on the application's `PATH` to generate stills. Without it, recordings still
-upload and can be played. To view uploaded stills or play video, add **Read**
+The Linux Docker image includes FFmpeg; for a direct installation, install
+`ffmpeg` on the application's `PATH` to generate stills. Without it, video
+uploads and playback still work. HomeApp keeps staged frames and retries
+thumbnail generation and upload; watch disk space if failures persist.
+To view uploaded stills or play video, add **Read**
 to the action's container SAS while keeping **Create** and **Write**. Existing
 upload-only SAS URLs can still upload. HomeApp serves both without exposing
 the private SAS to the browser. If the blob is deleted in Azure, or the action

@@ -43,9 +43,9 @@ internal static class RecordingThumbnail
         {
             logger.LogWarning("Thumbnail extraction timed out for {Recording}", frame.Name);
         }
-        catch (Exception ex) when (ex is Win32Exception or IOException)
+        catch (Win32Exception ex)
         {
-            logger.LogWarning(ex, "Could not extract a still from {Recording}. Check that FFmpeg is installed.", frame.Name);
+            throw new IOException("Could not run FFmpeg. Check that it is installed on HomeApp's PATH.", ex);
         }
         return null;
     }

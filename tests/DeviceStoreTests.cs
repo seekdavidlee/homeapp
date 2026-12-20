@@ -67,6 +67,27 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public async Task FailedStillExtractionPreservesStagedFrameForRetry()
+    {
+        var store = Open();
+        store.SaveRecordingAction(null, "Front door", "https://example.blob.core.windows.net/clips?sr=c&sig=fake", "");
+        var action = store.RecordingActions().Single().Id;
+        const string session = "HomeApp-20261220-140811-00112233445566778899aabbccddeeff";
+        store.StartRecording(session, action, "Front door", "Camera/Motion", DateTimeOffset.UtcNow);
+        var folder = MotionRecorder.RecordingFolder(RecordingAction.VideosRoot(root.FullName, action));
+        Directory.CreateDirectory(folder);
+        var frame = Path.Combine(folder, $"{session}.h264");
+        await File.WriteAllBytesAsync(frame, []);
+        using var uploads = new RecordingActionUploads(store, new MonitoringConfiguration(root.FullName),
+            NullLogger<RecordingActionUploads>.Instance, NullLogger<BlobRecordingUploader>.Instance);
+
+        await uploads.UploadActionsAsync(thumbnails: true, CancellationToken.None);
+
+        Assert.IsTrue(File.Exists(frame));
+        Assert.IsNull(store.RecordingThumbnail(session));
+    }
+
+    [TestMethod]
     public void RecordingHistoryMigrationAppliesAndRollsBackThumbnailReferencesWithSessions()
     {
         const string migration = "20261220164314";
