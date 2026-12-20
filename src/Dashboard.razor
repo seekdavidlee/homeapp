@@ -9,19 +9,27 @@
 <SoundControls />
 @if (loadFailed)
 {
-    <p role="alert" class="warning">Could not load devices. Check database storage.</p>
+    <p role="alert" class="warning">Could not load dashboard cameras or settings. Check database storage.</p>
 }
-else if (devices.Count == 0 && !TilesOnly)
+else if (main == null && !TilesOnly)
 {
     <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
 else
 {
     <div class="camera-grid">
-        @foreach (var device in devices)
+        @if (main != null)
         {
-            <CascadingValue Value="device" IsFixed="true" @key="device">
-                <DeviceVideo IsDashboardTile="true" />
+            <CascadingValue Value="main" IsFixed="true" @key="main">
+                <DeviceVideo DashboardRole="Main camera" />
+            </CascadingValue>
+        }
+        @if (secondary != null)
+        {
+            <CascadingValue Value="secondary" IsFixed="true" @key="secondary">
+                <DeviceVideo DashboardRole="Rotating camera" NextCameraName="@(NextCamera?.Name)"
+                             RotationTimer="@(NextCamera == null ? null : (rotationId, rotationSeconds))"
+                             RotationElapsed="AdvanceRotation" />
             </CascadingValue>
         }
     </div>
@@ -30,17 +38,26 @@ else
 @code {
     [Parameter] public bool TilesOnly { get; set; }
 
-    private List<Device> devices = [];
-    private bool loadFailed;
+    private Device? main, secondary;
+    private List<Device> otherCameras = [];
+    private int rotationSeconds;
+    private long rotationId;
+    private bool loadFailed, disposed;
+
+    private Device? NextCamera => otherCameras.Count > 1
+        ? otherCameras[(otherCameras.FindIndex(device => device.Id == secondary?.Id) + 1) % otherCameras.Count]
+        : null;
 
     protected override void OnInitialized()
     {
         Store.DevicesChanged += Refresh;
+        Store.DashboardSettingsChanged += Refresh;
         Load();
     }
 
     private void Refresh() => _ = InvokeAsync(() =>
     {
+        if (disposed) return;
         Load();
         StateHasChanged();
     });
@@ -49,11 +66,37 @@ else
     {
         try
         {
-            devices = Store.List();
+            var settings = Store.GetDashboardSettings();
+            var devices = Store.List();
+            var nextMain = devices.Find(device => device.Id == settings.MainDeviceId) ?? devices.FirstOrDefault();
+            otherCameras = devices.FindAll(device => device.Id != nextMain?.Id);
+            var nextSecondary = otherCameras.Find(device => device.Id == secondary?.Id) ?? otherCameras.FirstOrDefault();
+            var reset = nextMain?.Id != main?.Id || nextSecondary?.Id != secondary?.Id ||
+                settings.RotationSeconds != rotationSeconds;
+            main = nextMain;
+            secondary = nextSecondary;
+            rotationSeconds = settings.RotationSeconds;
+            if (reset || otherCameras.Count < 2) rotationId++;
             loadFailed = false;
         }
-        catch (SqliteException) { loadFailed = true; }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            rotationId++;
+            loadFailed = true;
+        }
     }
 
-    public void Dispose() => Store.DevicesChanged -= Refresh;
+    private void AdvanceRotation(long completedId)
+    {
+        if (disposed || loadFailed || completedId != rotationId || NextCamera is not { } next) return;
+        secondary = next;
+        rotationId++;
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Store.DevicesChanged -= Refresh;
+        Store.DashboardSettingsChanged -= Refresh;
+    }
 }

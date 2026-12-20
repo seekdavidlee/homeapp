@@ -14,8 +14,14 @@ namespace HomeApp;
 
 public partial class DeviceVideo
 {
-    /// <summary>Shows the dashboard device link instead of device-detail controls.</summary>
-    [Parameter] public bool IsDashboardTile { get; set; }
+    /// <summary>Labels a dashboard tile and shows its device link instead of device-detail controls.</summary>
+    [Parameter] public string? DashboardRole { get; set; }
+    /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
+    [Parameter] public string? NextCameraName { get; set; }
+    /// <summary>Supplies the identity and duration of the current rotation interval.</summary>
+    [Parameter] public (long Id, int Seconds)? RotationTimer { get; set; }
+    /// <summary>Signals that the current rotation interval completed without focus in the tile.</summary>
+    [Parameter] public EventCallback<long> RotationElapsed { get; set; }
     [CascadingParameter] private Device Device { get; set; } = default!;
     private OnvifClient? savedCamera;
     private ConnectionParameters? rtspConnection;
@@ -30,6 +36,8 @@ public partial class DeviceVideo
     private Profile[] profiles = [];
     private string? defaultStreamToken;
     private string status = "Connecting";
+    private ElementReference rotationRing;
+    private long? watchedRotationId, failedRotationId;
     private bool live, failed;
     private DateTimeOffset? lastFrame;
     private bool DefaultStreamUnavailable =>
@@ -54,8 +62,33 @@ public partial class DeviceVideo
     protected override void OnInitialized() => defaultStreamToken = Device.DefaultStreamToken;
 
     /// <inheritdoc/>
-    protected override Task OnAfterRenderAsync(bool firstRender) =>
-        firstRender ? ConnectAsync() : Task.CompletedTask;
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        var video = firstRender ? ConnectAsync() : Task.CompletedTask;
+        if (RotationTimer is not { } timer || timer.Id == watchedRotationId) return video;
+        watchedRotationId = timer.Id;
+        return Task.WhenAll(video, WatchRotationAsync(timer.Id, lifetime.Token));
+    }
+
+    private async Task WatchRotationAsync(long id, CancellationToken cancellation)
+    {
+        try
+        {
+            if (await JS.InvokeAsync<bool>("doorVideo.waitForRotation", cancellation, rotationRing) &&
+                !cancellation.IsCancellationRequested && RotationTimer?.Id == id)
+                await RotationElapsed.InvokeAsync(id);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (JSDisconnectedException) { }
+        catch (JSException)
+        {
+            if (!cancellation.IsCancellationRequested && RotationTimer?.Id == id)
+            {
+                failedRotationId = id;
+                StateHasChanged();
+            }
+        }
+    }
 
     private async Task ConnectAsync()
     {

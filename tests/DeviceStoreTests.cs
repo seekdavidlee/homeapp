@@ -30,6 +30,39 @@ public sealed class DeviceStoreTests
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
 
+    [TestMethod]
+    public void GivenDashboardMainCamera_WhenReplacedOrDeleted_KeepsOneSelectionAndPreservesInterval()
+    {
+        var store = Open();
+        var front = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var side = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.21/live", "", "");
+        store.SetMainDevice(front);
+        store.SetRotationSeconds(45);
+        store.SetMainDevice(side);
+
+        var reopened = Open();
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+        reopened.Delete(reopened.List().Single(device => device.Id == front));
+        Assert.ThrowsExactly<InvalidDataException>(() => reopened.SetMainDevice(front));
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+
+        reopened.Delete(reopened.List().Single(device => device.Id == side));
+        Assert.AreEqual(new DashboardSettings(null, 45), Open().GetDashboardSettings());
+    }
+
+    [TestMethod]
+    public void GivenDashboardRotationInterval_WhenSaved_EnforcesInclusiveBounds()
+    {
+        var store = Open();
+        store.SetRotationSeconds(10);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(9));
+        Assert.AreEqual(10, store.GetDashboardSettings().RotationSeconds);
+
+        store.SetRotationSeconds(60);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(61));
+        Assert.AreEqual(60, store.GetDashboardSettings().RotationSeconds);
+    }
+
     /// <summary>Verifies that startup resumes after a database lock without another change notification.</summary>
     [TestMethod]
     public async Task GivenLockedDatabase_WhenLockClears_MonitoringStartsCamera()
@@ -362,6 +395,113 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public void GivenDeviceWithLogsAndSharedAction_WhenDeleted_OnlyItsLiveDataIsRemoved()
+    {
+        var store = Open();
+        var other = store.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
+        var id = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        var device = store.List().Single(item => item.Id == id);
+        const string topic = "Camera/Motion";
+        var now = DateTimeOffset.UtcNow;
+        store.Append(id, new("Connection", now, "Connected"));
+        store.Append(id, new("Motion", now, "Motion detected"));
+        store.Append(id, new("Event", now, "Motion changed", Topic: topic));
+        store.Append(other, new("Event", now, "Motion changed", Topic: topic));
+        store.SaveRecordingAction(null, "Chime", "", "", new("classic", 80));
+        var action = store.RecordingActions().Single();
+        var binding = new RecordingActionBinding(action.Id, topic);
+        store.AssignRecordingActions(id, [binding]);
+        store.AssignRecordingActions(other, [binding]);
+
+        var refreshes = 0;
+        store.DevicesChanged += () =>
+        {
+            Assert.AreEqual(other, store.List().Single().Id);
+            refreshes++;
+        };
+        store.Delete(device);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(device));
+        Assert.AreEqual(1, refreshes);
+
+        var reopened = Open();
+        Assert.AreEqual(other, reopened.List().Single().Id);
+        Assert.AreEqual(0, reopened.Logs(id).Count);
+        Assert.AreEqual(0, reopened.ObservedEventTopics(id).Count);
+        Assert.AreEqual(0, reopened.RecordingActionBindings(id).Count);
+        Assert.AreEqual(topic, reopened.ObservedEventTopics(other).Single());
+        Assert.AreEqual("Motion changed", reopened.Logs(other).Single().Label);
+        Assert.AreEqual(binding, reopened.RecordingActionBindings(other).Single() with { Sound = null });
+        Assert.AreEqual(action, reopened.RecordingActions().Single());
+
+        var replacement = reopened.Save(null, "Replacement", "RTSP", "rtsp://192.168.1.22/live", "", "");
+        Assert.AreNotEqual(id, replacement);
+        Assert.ThrowsExactly<SqliteException>(() => store.Append(id, new("Connection", now, "Late log")));
+        Assert.AreEqual(0, reopened.Logs(replacement).Count);
+    }
+
+    [TestMethod]
+    public void GivenStaleDevice_WhenDeleted_PreservesNewerEdit()
+    {
+        var store = Open();
+        store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var stale = store.List().Single();
+        store.Save(stale, "Renamed", stale.Protocol, stale.Endpoint.AbsoluteUri, "", "");
+
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(stale));
+        Assert.AreEqual("Renamed", store.List().Single().Name);
+        store.Delete(store.List().Single());
+        Assert.AreEqual(0, store.List().Count);
+    }
+
+    [TestMethod]
+    [DataRow(null, "main-profile")]
+    [DataRow("main-profile", null)]
+    [DataRow("main-profile", "other-profile")]
+    public void GivenStaleDevice_WhenDeleted_PreservesNewerDefaultStream(string? previous, string? next)
+    {
+        var store = Open();
+        store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "secret");
+        if (previous != null)
+            store.SaveDefaultStream(store.List().Single(), previous);
+        var stale = store.List().Single();
+        store.SaveDefaultStream(stale, next);
+
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(stale));
+        var current = store.List().Single();
+        Assert.AreEqual(next, current.DefaultStreamToken);
+        store.Delete(current);
+        Assert.AreEqual(0, store.List().Count);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void GivenDifferentIdCounters_WhenRestored_DoesNotReuseAnIdFromEitherDatabase(bool olderBackup)
+    {
+        var store = Open();
+        const string endpoint = "rtsp://192.168.1.20/live";
+        var firstId = store.Save(null, "First", "RTSP", endpoint, "", "");
+        var backup = Path.Combine(root.FullName, "backup.db");
+        if (olderBackup) store.Snapshot(backup);
+        var retiredId = store.Save(null, "Retired", "RTSP", endpoint, "", "");
+        store.Delete(store.List().Single(device => device.Id == retiredId));
+        if (!olderBackup)
+        {
+            store.Snapshot(backup);
+            store = new DeviceStore(Path.Combine(root.FullName, "replacement.db"),
+                DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
+            store.Initialize();
+        }
+
+        store.Restore(backup);
+        Assert.AreEqual(firstId, store.List().Single().Id);
+        var newId = store.Save(null, "New", "RTSP", endpoint, "", "");
+        Assert.IsTrue(newId > retiredId, $"New device ID {newId} must be greater than retired ID {retiredId}.");
+        Assert.ThrowsExactly<SqliteException>(() => store.Append(retiredId, new("Connection", DateTimeOffset.UtcNow, "Late log")));
+        Assert.AreEqual(0, store.Logs(newId).Count);
+    }
+
+    [TestMethod]
     public void GivenNotifications_WhenHistoryIsCleared_OnlyDistinctValidTopicsRemainForTheDevice()
     {
         var store = Open();
@@ -389,8 +529,7 @@ public sealed class DeviceStoreTests
     [TestMethod]
     public void GivenInitialSchema_WhenRolledBack_CanReapplyMigration()
     {
-        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
-        var initial = Directory.GetDirectories(migrations).Single();
+        var (migrations, initial) = CopyInitialMigration();
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
@@ -422,6 +561,90 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(Path.GetFileName(initial), command.ExecuteScalar());
         command.CommandText = "SELECT COUNT(*) FROM DeviceRecordingActions";
         Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void GivenExistingDatabase_WhenUpgraded_AllocatesAboveThePreviousHighestDeviceId()
+    {
+        var (migrations, _) = CopyInitialMigration();
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True"))
+        {
+            connection.Open();
+            SchemaInitializer.Initialize(connection, migrations);
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+                VALUES (42, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+                INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
+                VALUES (42, 'Connection', 0, 'Connected', '');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var store = Open();
+        var existing = store.List().Single();
+        Assert.AreEqual(42L, existing.Id);
+        Assert.AreEqual("Connected", store.Logs(existing.Id).Single().Label);
+        Assert.AreEqual(new DashboardSettings(null, 30), store.GetDashboardSettings());
+        store.Delete(existing);
+        Assert.IsTrue(Open().Save(null, "New", "RTSP", "rtsp://192.168.1.21/live", "", "") > existing.Id);
+    }
+
+    [TestMethod]
+    public void GivenReleaseSchema_WhenRolledBack_ReappliesAsOneMigrationWithoutLosingDevices()
+    {
+        const string release = "20261219224438";
+        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES (42, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+            UPDATE DeviceIdSequence SET LastId = 50;
+            UPDATE DashboardSettings SET MainDeviceId = 42, RotationSeconds = 45;
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, release, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT Version FROM SchemaMigrations";
+        using (var history = command.ExecuteReader())
+        {
+            Assert.IsTrue(history.Read());
+            Assert.AreEqual("20261219005321", history.GetString(0));
+            Assert.IsFalse(history.Read());
+        }
+        command.CommandText = "SELECT DisplayName FROM Devices WHERE Id = 42";
+        Assert.AreEqual("Front", command.ExecuteScalar());
+        command.CommandText = "PRAGMA foreign_key_check";
+        Assert.IsNull(command.ExecuteScalar());
+
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations";
+        Assert.AreEqual(2L, command.ExecuteScalar());
+        command.CommandText = "SELECT LastId FROM DeviceIdSequence";
+        Assert.AreEqual(42L, command.ExecuteScalar());
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings WHERE MainDeviceId IS NULL";
+        Assert.AreEqual(30L, command.ExecuteScalar());
+    }
+
+    private (string Root, string Initial) CopyInitialMigration()
+    {
+        var migrations = Path.Combine(root.FullName, "initial-migrations");
+        const string version = "20261219005321";
+        var initial = Directory.CreateDirectory(Path.Combine(migrations, version)).FullName;
+        foreach (var script in new[] { "push.sql", "rollback.sql" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Migrations", version, script), Path.Combine(initial, script));
+        return (migrations, initial);
     }
 
     [TestMethod]
