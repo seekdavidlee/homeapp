@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Xml.Linq;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
@@ -29,6 +32,131 @@ public sealed class DeviceStoreTests
     /// <summary>Removes the isolated test database and keys.</summary>
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
+
+    [TestMethod]
+    public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
+    {
+        var store = Open();
+        var action = Guid.NewGuid();
+        var start = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 7; i++)
+            store.StartRecording($"session{i}", action, "Front door", "Camera/Motion", start.AddMinutes(i));
+        store.StartRecording("other-action", Guid.NewGuid(), "Back door", "Camera/Motion", start.AddMinutes(8));
+        store.AddRecordingPart("session6", 2, "second.mp4");
+        store.AddRecordingPart("session6", 1, "first.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4", unavailable: true);
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.CompleteThumbnailUpload(action, "session6", container, "front/session6.jpg");
+        Assert.IsTrue(store.RecordingHistory(action, 0)[0].HasThumbnail);
+        Assert.IsNull(store.RecordingParts("session6", 1).Single().BlobName);
+        store.CompleteRecordingUpload(action, "first.mp4", container, "front/first.mp4");
+
+        var reopened = Open();
+        var firstPage = reopened.RecordingHistory(action, 0);
+        CollectionAssert.AreEqual(new[] { "session6", "session5", "session4", "session3", "session2", "session1" },
+            firstPage.Take(6).Select(session => session.Id).ToArray());
+        Assert.AreEqual("session0", reopened.RecordingHistory(action, 1).Single().Id);
+        Assert.AreEqual("other-action", reopened.RecordingHistory(null, 0)[0].Id);
+        Assert.AreEqual(new RecordingSession("session6", action, "Front door", "Camera/Motion",
+            start.AddMinutes(6), true, 3), firstPage[0]);
+        Assert.AreEqual((action, container, "front/session6.jpg"), reopened.RecordingThumbnail("session6")!.Value);
+        CollectionAssert.AreEqual(new RecordingPart[]
+        {
+            new(action, 1, false, container, "front/first.mp4"),
+            new(action, 2, false, null, null),
+            new(action, 3, true, null, null)
+        }, reopened.RecordingParts("session6"));
+    }
+
+    [TestMethod]
+    [DataRow(14, "2026-12-20 2:17 PM")]
+    [DataRow(0, "2026-12-20 12:17 AM")]
+    public async Task RecordingTileAndPlayerDisplayLocalTimeWithoutSecondsOrOffset(int hour, string expected)
+    {
+        var store = Open();
+        const string session = "session";
+        var triggered = new DateTimeOffset(new DateTime(2026, 12, 20, hour, 17, 22, DateTimeKind.Local));
+        store.StartRecording(session, Guid.NewGuid(), "Front door", "Camera/Motion", triggered.ToUniversalTime());
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<RecordingMedia>().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Recordings.SessionId)] = session });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Recordings>(parameters)).ToHtmlString());
+
+        StringAssert.Contains(html, $"<span>{expected}</span>");
+        StringAssert.Contains(html, $"<p>{expected}</p>");
+    }
+
+    [TestMethod]
+    public async Task FailedStillExtractionPreservesStagedFrameForRetry()
+    {
+        var store = Open();
+        store.SaveRecordingAction(null, "Front door", "https://example.blob.core.windows.net/clips?sr=c&sig=fake", "");
+        var action = store.RecordingActions().Single().Id;
+        const string session = "HomeApp-20261220-140811-00112233445566778899aabbccddeeff";
+        store.StartRecording(session, action, "Front door", "Camera/Motion", DateTimeOffset.UtcNow);
+        var folder = MotionRecorder.RecordingFolder(RecordingAction.VideosRoot(root.FullName, action));
+        Directory.CreateDirectory(folder);
+        var frame = Path.Combine(folder, $"{session}.h264");
+        await File.WriteAllBytesAsync(frame, []);
+        using var uploads = new RecordingActionUploads(store, new MonitoringConfiguration(root.FullName),
+            NullLogger<RecordingActionUploads>.Instance, NullLogger<BlobRecordingUploader>.Instance);
+
+        await uploads.UploadActionsAsync(thumbnails: true, CancellationToken.None);
+
+        Assert.IsTrue(File.Exists(frame));
+        Assert.IsNull(store.RecordingThumbnail(session));
+    }
+
+    [TestMethod]
+    public void RecordingHistoryMigrationAppliesAndRollsBackThumbnailReferencesWithSessions()
+    {
+        const string migration = "20261220164314";
+        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO RecordingSessions (Id, ActionId, Camera, Topic, TriggerTicks, ThumbnailContainer, ThumbnailBlobName)
+            VALUES ('session', 'action', 'Front', 'Motion', 0, 'container', 'session.jpg');
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction())
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, migration, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('RecordingSessions', 'RecordingParts')";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(ThumbnailBlobName) FROM RecordingSessions";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void PlaybackRequiresReadAndNeverUsesCredentialsForADifferentContainer()
+    {
+        var store = Open();
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.SaveRecordingAction(null, "Front door", container + "?sr=c&sp=cw&sig=fake", "current");
+        var action = store.RecordingActions().Single().Id;
+        var part = new RecordingPart(action, 1, false, container, "original/clip.mp4");
+        var media = new RecordingMedia(store, NullLogger<RecordingMedia>.Instance);
+        Assert.AreEqual("Pending upload.", media.PlaybackProblem(part with { BlobName = null }));
+        StringAssert.Contains(media.PlaybackProblem(part), "Add Read permission");
+
+        store.SaveRecordingAction(action, "Front door", container + "/?sr=c&sp=rcw&sig=rotated", "new-prefix");
+        Assert.IsNull(media.PlaybackProblem(part));
+        store.SaveRecordingAction(action, "Front door", "https://example.blob.core.windows.net/other?sr=c&sp=rcw&sig=fake", "");
+        StringAssert.Contains(media.PlaybackProblem(part), "different container");
+    }
 
     [TestMethod]
     public void GivenDashboardMainCamera_WhenReplacedOrDeleted_KeepsOneSelectionAndPreservesInterval()
@@ -126,8 +254,10 @@ public sealed class DeviceStoreTests
         command.ExecuteNonQuery();
 
         var logger = new MonitoringLockLogger();
-        using var monitoring = new DeviceMonitoring(store, new MonitoringConfiguration(root.FullName),
-            logger, NullLogger<MotionRecorder>.Instance);
+        var configuration = new MonitoringConfiguration(root.FullName);
+        using var uploads = new RecordingActionUploads(store, configuration, NullLogger<RecordingActionUploads>.Instance,
+            NullLogger<BlobRecordingUploader>.Instance);
+        using var monitoring = new DeviceMonitoring(store, configuration, logger, NullLogger<MotionRecorder>.Instance, uploads);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await monitoring.StartAsync(timeout.Token);
         try

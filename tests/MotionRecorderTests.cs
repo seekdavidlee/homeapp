@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -14,16 +16,25 @@ public sealed class MotionRecorderTests
         var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
         try
         {
-            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true, "Camera/Motion", QuietSeconds: 360),
+            var protector = DataProtectionProvider.Create(root).CreateProtector("RecorderTest");
+            var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"), protector);
+            store.Initialize();
+            var action = Guid.NewGuid();
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true, "Camera/Motion", QuietSeconds: 350,
+                History: new(store, action, "Front door")),
                 NullLogger<MotionRecorder>.Instance);
             var start = DateTimeOffset.UtcNow;
             var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
             var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
 
             clip.Trigger(start);
+            clip.Trigger(start.AddSeconds(1));
             clip.Accept(key, start, firstFrame: true, fps: 1);
             for (var second = 1; second < rolloverSecond; second++)
+            {
+                if (second == 10) clip.Trigger(start.AddSeconds(second));
                 clip.Accept(second % 2 == 1 ? key : delta, start.AddSeconds(second), firstFrame: false, fps: 1);
+            }
             Assert.IsNull(clip.LastSaved);
 
             clip.Accept(key, start.AddSeconds(rolloverSecond), firstFrame: false, fps: 1);
@@ -37,6 +48,46 @@ public sealed class MotionRecorderTests
             Assert.AreEqual("Ready for ONVIF event", clip.Status);
             Assert.AreEqual(secondPart, clip.LastSaved);
             Assert.HasCount(2, Directory.GetFiles(clip.Folder, "*.mp4"));
+            var session = store.RecordingHistory(action, 0).Single();
+            Assert.AreEqual(start, session.Triggered);
+            Assert.AreEqual("Front door", session.Camera);
+            CollectionAssert.AreEqual(new[] { 1, 2 }, store.RecordingParts(session.Id).Select(part => part.Number).ToArray());
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void MotionStagesOneDecodableFrameBeforeTheFirstVideoPartFinishes()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var protector = DataProtectionProvider.Create(root).CreateProtector("RecorderTest");
+            var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"), protector);
+            store.Initialize();
+            var action = Guid.NewGuid();
+            var notifications = 0;
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true,
+                History: new(store, action, "Front door", () => notifications++)), NullLogger<MotionRecorder>.Instance);
+            var start = DateTimeOffset.UtcNow;
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+            clip.Accept(key, start, firstFrame: true, fps: 10);
+            clip.Trigger(start.AddMilliseconds(100));
+            clip.Accept(delta, start.AddMilliseconds(100), firstFrame: false, fps: 10);
+
+            var session = store.RecordingHistory(action, 0).Single();
+            var staged = MotionRecorder.EnumerateRecordings(clip.Folder, includePartial: false, thumbnails: true).Single();
+            Assert.AreEqual($"{session.Id}.h264", staged.Name);
+            CollectionAssert.AreEqual(key.Data, File.ReadAllBytes(staged.FullName));
+            Assert.HasCount(0, store.RecordingParts(session.Id));
+
+            clip.Trigger(start.AddMilliseconds(200));
+            clip.Accept(key, start.AddMilliseconds(200), firstFrame: false, fps: 10);
+            Assert.AreEqual(1, notifications);
         }
         finally
         {
@@ -69,6 +120,122 @@ public sealed class MotionRecorderTests
             Assert.AreEqual("Ready for ONVIF event", clip.Status);
             Assert.IsNotNull(clip.LastSaved);
             Assert.IsTrue(File.Exists(Path.Combine(clip.Folder, clip.LastSaved)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void TriggerAfterQuietDeadlinePreservesPreRollForTheNextVisit()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true, QuietSeconds: 5),
+                NullLogger<MotionRecorder>.Instance);
+            var start = DateTimeOffset.UtcNow;
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+            clip.Trigger(start);
+            clip.Accept(key, start, firstFrame: true, fps: 10);
+            clip.Accept(delta, start.AddSeconds(1), firstFrame: false, fps: 10);
+
+            clip.Trigger(start.AddSeconds(5));
+            clip.Accept(delta, start.AddSeconds(5), firstFrame: false, fps: 10);
+            clip.StreamEnded(10);
+
+            var parts = MotionRecorder.EnumerateRecordings(clip.Folder, includePartial: false).ToArray();
+            Assert.HasCount(2, parts);
+            Assert.IsTrue(parts.All(part => part.Name.EndsWith("-part001.mp4", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void ThumbnailStagingRetriesWhenStorageRecovers()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var protector = DataProtectionProvider.Create(root).CreateProtector("RecorderTest");
+            var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"), protector);
+            store.Initialize();
+            var notifications = 0;
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true,
+                History: new(store, Guid.NewGuid(), "Front door", () => notifications++)), NullLogger<MotionRecorder>.Instance);
+            var start = DateTimeOffset.UtcNow;
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+            File.WriteAllText(clip.Folder, "Blocks creation of the recording directory");
+
+            clip.Trigger(start);
+            clip.Accept(key, start, firstFrame: true, fps: 10);
+            Assert.AreEqual(0, notifications);
+            File.Delete(clip.Folder);
+            clip.Accept(delta, start.AddSeconds(1), firstFrame: false, fps: 10);
+            clip.Accept(delta, start.AddSeconds(2), firstFrame: false, fps: 10);
+
+            var staged = MotionRecorder.EnumerateRecordings(clip.Folder, includePartial: false, thumbnails: true).Single();
+            CollectionAssert.AreEqual(key.Data, File.ReadAllBytes(staged.FullName));
+            Assert.AreEqual(1, notifications);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void FailedHistoryWritesCanBeRecoveredFromDiskByANewStore()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var protector = DataProtectionProvider.Create(root).CreateProtector("RecorderTest");
+            var database = Path.Combine(root.FullName, "devices.db");
+            var store = new DeviceStore(database, protector);
+            store.Initialize();
+            using var connection = new SqliteConnection($"Data Source={database}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                    CREATE TRIGGER BlockRecordingHistory BEFORE INSERT ON RecordingSessions
+                    BEGIN SELECT RAISE(ABORT, 'Simulated write failure'); END;
+                    """;
+            command.ExecuteNonQuery();
+            var action = Guid.NewGuid();
+            var clip = new MotionRecorder.RecordingClip(new(root.FullName, true,
+                History: new(store, action, "Front door")), NullLogger<MotionRecorder>.Instance);
+            var start = DateTimeOffset.UtcNow;
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            clip.Trigger(start);
+            clip.Accept(key, start, firstFrame: true, fps: 10);
+            clip.StreamEnded(10);
+            Assert.IsNotNull(clip.LastSaved);
+            var staged = MotionRecorder.EnumerateRecordings(clip.Folder, includePartial: false, thumbnails: true).Single();
+            var sessionId = Path.GetFileNameWithoutExtension(staged.Name);
+            Assert.HasCount(0, store.RecordingHistory(action, 0));
+            Assert.ThrowsExactly<InvalidDataException>(() => store.CompleteThumbnailUpload(action, sessionId, "container", "still.jpg"));
+            Assert.ThrowsExactly<InvalidDataException>(() => store.CompleteRecordingUpload(action, clip.LastSaved, "container", "part.mp4"));
+            store.CompleteRecordingUpload(action, "legacy-part001.mp4", "container", "legacy-part001.mp4");
+
+            command.CommandText = "DROP TRIGGER BlockRecordingHistory";
+            command.ExecuteNonQuery();
+            var reopened = new DeviceStore(database, protector);
+            PendingRecordingHistory.Retry(clip.Folder, reopened, action, default);
+            reopened.CompleteThumbnailUpload(action, sessionId, "container", "still.jpg");
+            reopened.CompleteRecordingUpload(action, clip.LastSaved, "container", "part.mp4");
+
+            var session = reopened.RecordingHistory(action, 0).Single();
+            Assert.AreEqual(start, session.Triggered);
+            Assert.IsTrue(session.HasThumbnail);
+            Assert.AreEqual("part.mp4", reopened.RecordingParts(session.Id).Single().BlobName);
+            Assert.HasCount(0, Directory.GetFiles(clip.Folder, "*.history.json"));
         }
         finally
         {

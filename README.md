@@ -220,6 +220,32 @@ a SAS, edit its action. Pending clips use the saved destination on retry.
 SAS URLs are protected using the HomeApp keys. Use localhost or a secure
 connection when entering them.
 
+Open [Recordings](http://localhost:5180/recordings) to browse the newest six
+triggered Save to Blob sessions at a time, or choose **View recordings** on an
+action to see its own history. Select a tile to see the camera, event, time,
+and all video parts in order. Recording times use the server's local time,
+for example `2026-12-20 2:17 PM`. Repeated triggers within the quiet time extend
+the same session. Use **Refresh** to check for new sessions or pending uploads.
+History starts with new events after upgrading; existing blobs are not imported.
+If SQLite is temporarily unavailable, HomeApp stages recording metadata on disk
+and retries it. New tracked media is removed locally only after upload and a
+successful history update.
+
+When an event starts a recording, HomeApp stages its first decodable frame
+(which can come from the buffered video just before the event) and uploads one
+JPEG per session without waiting for the video to finish. The JPEG uses the
+same Azure Blob container and folder prefix as the clips, and SQLite keeps
+only its location.
+The Linux Docker image includes FFmpeg; for a direct installation, install
+`ffmpeg` on the application's `PATH` to generate stills. Without it, video
+uploads and playback still work. HomeApp keeps staged frames and retries
+thumbnail generation and upload; watch disk space if failures persist.
+To view uploaded stills or play video, add **Read**
+to the action's container SAS while keeping **Create** and **Write**. Existing
+upload-only SAS URLs can still upload. HomeApp serves both without exposing
+the private SAS to the browser. If the blob is deleted in Azure, or the action
+or its original container is no longer available, that media cannot be viewed.
+
 ## Back up and restore the database
 
 Open [Database](http://localhost:5180/database) on the trusted dashboard.
@@ -238,8 +264,9 @@ zone, especially in Docker. The dashboard's .NET background service runs only
 while the dashboard is running. Missed times aren't replayed. Use **Back up now**
 to test the saved destination. Backups use `yyyy/MM/dd/devices-HHmmss-<id>.db.protected`
 under the selected prefix and contain saved devices, stream preferences, logs,
-event topics, actions and their assignments. They don't include MP4 recordings,
-browser sound preferences, backup settings or keys.
+event topics, actions and their assignments, and recording history with thumbnail
+references. They don't include Azure media files, browser sound preferences,
+backup settings or keys.
 Protected snapshots are limited to 64 MiB. **Keep backups for (days)** defaults to
 60 when blank and accepts 1–90 days. The background service checks hourly while
 HomeApp is running and deletes matching backup blobs only when their Azure last

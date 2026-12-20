@@ -1,7 +1,8 @@
 namespace HomeApp;
 
 internal sealed class BlobRecordingUploader(string folder, ILogger<BlobRecordingUploader> logger,
-    IRecordingUploadClient? client, string prefix = "") : BackgroundService
+    IRecordingUploadClient? client, string prefix = "",
+    Func<FileInfo, string, CancellationToken, Task>? onUploaded = null) : BackgroundService
 {
     public bool Enabled => client != null;
     public string Status { get; private set; } = "Waiting for finalized recordings";
@@ -30,8 +31,10 @@ internal sealed class BlobRecordingUploader(string folder, ILogger<BlobRecording
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
+                    var blob = prefix + file.Name;
                     using (var content = file.OpenRead())
-                        await client.UploadAsync(prefix + file.Name, content, cancellation);
+                        await client.UploadAsync(blob, content, cancellation);
+                    if (onUploaded != null) await onUploaded(file, blob, cancellation);
 
                     Status = $"Last uploaded: {file.Name}";
                     file.Delete();
