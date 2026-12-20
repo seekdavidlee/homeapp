@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Web
 @using Microsoft.Data.Sqlite
 @using System.Text.Json
 @inject DeviceStore Store
@@ -59,14 +60,18 @@
                             $"{nextPage[0].LocalTime:ddd h tt} – {nextPage[^1].LocalTime:ddd h tt}";
                         <small>
                             &middot; Next: @nextHours
-                            <svg @key="rotationTick" class="rotation-timer" viewBox="0 0 20 20"
-                                 style="--rotation-duration:@(units.ForecastRotationSeconds)s"
-                                 role="img" aria-label="Time until the next forecast group">
-                                <circle cx="10" cy="10" r="8" />
-                                <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
-                                        transform="rotate(-90 10 10)" />
-                            </svg>
+                            @if (!rotationPaused)
+                            {
+                                <svg @key="rotationTick" class="rotation-timer" viewBox="0 0 20 20"
+                                     style="--rotation-duration:@(units.ForecastRotationSeconds)s"
+                                     role="img" aria-label="Time until the next forecast group">
+                                    <circle cx="10" cy="10" r="8" />
+                                    <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
+                                            transform="rotate(-90 10 10)" />
+                                </svg>
+                            }
                         </small>
+                        <button type="button" @onclick="ToggleRotation">@(rotationPaused ? "Resume forecast rotation" : "Pause forecast rotation")</button>
                     }
                 </p>
                 <div class="dashboard-forecast" role="region" aria-label="Weather forecast" tabindex="0">
@@ -116,7 +121,8 @@
     private WeatherForecast.Forecast? forecast;
     private (WeatherForecast.ForecastHour NextHour, WeatherForecast.ForecastHour[][] LaterPages)? hourlyRotation;
     private long rotationTick;
-    private bool rotationStarted;
+    private PeriodicTimer? rotationTimer;
+    private bool rotationPaused;
     private bool loading, settingsFailed;
     private string? error;
 
@@ -143,10 +149,9 @@
 
         var cancellationToken = lifetime.Token;
         var rotation = Task.CompletedTask;
-        if (!rotationStarted && hourlyRotation is { LaterPages.Length: > 1 })
+        if (!rotationPaused && rotationTimer is null && hourlyRotation is { LaterPages.Length: > 1 })
         {
-            rotationStarted = true;
-            rotation = RotateAsync(saved.ForecastRotationSeconds, cancellationToken);
+            rotation = RotateAsync(saved.ForecastRotationSeconds);
         }
         if (firstRender)
             await Task.WhenAll(rotation, RefreshAsync(saved, cancellationToken));
@@ -169,20 +174,35 @@
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    private async Task RotateAsync(int seconds, CancellationToken cancellationToken)
+    private async Task RotateAsync(int seconds)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(seconds));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(seconds), Clock);
+        rotationTimer = timer;
         try
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken))
+            while (await timer.WaitForNextTickAsync() && rotationTimer == timer && hourlyRotation is { LaterPages.Length: > 1 })
             {
-                if (cancellationToken.IsCancellationRequested || hourlyRotation is not { LaterPages.Length: > 1 }) return;
                 rotationTick++;
                 StateHasChanged();
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        finally { rotationStarted = false; }
+        finally
+        {
+            if (rotationTimer == timer) rotationTimer = null;
+        }
+    }
+
+    private void ToggleRotation()
+    {
+        rotationPaused = !rotationPaused;
+        if (rotationPaused) StopRotation();
+    }
+
+    private void StopRotation()
+    {
+        var timer = rotationTimer;
+        rotationTimer = null;
+        timer?.Dispose();
     }
 
     private int HourlyPage(int pageCount) => (int)(rotationTick % pageCount);
@@ -195,7 +215,11 @@
         {
             var weather = await Forecasts.GetAsync(saved, cancellationToken);
             if (cancellationToken.IsCancellationRequested) return;
-            if (saved.ForecastDays == 1) hourlyRotation = weather.GetHourlyRotation(saved.AdditionalForecastHours);
+            if (saved.ForecastDays == 1)
+            {
+                hourlyRotation = weather.GetHourlyRotation(saved.AdditionalForecastHours);
+                if (hourlyRotation is not { LaterPages.Length: > 1 }) StopRotation();
+            }
             forecast = weather;
             error = null;
         }
@@ -204,6 +228,7 @@
         {
             forecast = null;
             hourlyRotation = null;
+            StopRotation();
             rotationTick = 0;
             error = "Open-Meteo weather is unavailable.";
         }
@@ -217,6 +242,7 @@
 
     public void Dispose()
     {
+        StopRotation();
         lifetime.Cancel();
         lifetime.Dispose();
     }

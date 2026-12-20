@@ -5,6 +5,7 @@
 @implements IDisposable
 
 <section aria-label="@Device.Name" inert="@RotationStandby"
+         tabindex="@(ReadOnly && !RotationStandby && RotationTimer.HasValue ? "0" : null)"
          data-rotation-standby="@(RotationStandby ? "true" : null)"
          data-rotation-ready="@(RotationStandby ? ReadyPlayback : null)">
     <header>
