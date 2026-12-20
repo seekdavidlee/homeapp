@@ -106,7 +106,8 @@
     private bool hasOlder;
     private string? error, playbackProblem;
 
-    private static string DisplayTime(RecordingSession session) => session.Triggered.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz");
+    private static string DisplayTime(RecordingSession session) =>
+        session.Triggered.ToLocalTime().ToString("yyyy-MM-dd h:mm tt", CultureInfo.InvariantCulture);
 
     private string HistoryLink(int page, string? session = null, int? part = null, bool jumpToPlayer = true)
     {

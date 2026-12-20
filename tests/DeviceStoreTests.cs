@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Xml.Linq;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
@@ -64,6 +67,26 @@ public sealed class DeviceStoreTests
             new(action, 2, false, null, null),
             new(action, 3, true, null, null)
         }, reopened.RecordingParts("session6"));
+    }
+
+    [TestMethod]
+    [DataRow(14, "2026-12-20 2:17 PM")]
+    [DataRow(0, "2026-12-20 12:17 AM")]
+    public async Task RecordingTileAndPlayerDisplayLocalTimeWithoutSecondsOrOffset(int hour, string expected)
+    {
+        var store = Open();
+        const string session = "session";
+        var triggered = new DateTimeOffset(new DateTime(2026, 12, 20, hour, 17, 22, DateTimeKind.Local));
+        store.StartRecording(session, Guid.NewGuid(), "Front door", "Camera/Motion", triggered.ToUniversalTime());
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<RecordingMedia>().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Recordings.SessionId)] = session });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Recordings>(parameters)).ToHtmlString());
+
+        StringAssert.Contains(html, $"<span>{expected}</span>");
+        StringAssert.Contains(html, $"<p>{expected}</p>");
     }
 
     [TestMethod]
