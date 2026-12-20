@@ -1,0 +1,148 @@
+@using Microsoft.Data.Sqlite
+@using Microsoft.AspNetCore.WebUtilities
+@using System.Globalization
+@inject DeviceStore Store
+@inject RecordingMedia Media
+@inject ILogger<Recordings> Logger
+
+<main class="integrations" data-enhance-nav="false">
+    <MainNavigation Current="Recordings" />
+    <div>
+        <header>
+            <div><small>HOMEAPP / RECORDINGS</small><h1>Recordings</h1></div>
+            <a href="@HistoryLink(Page, selected?.Id, playing?.Number, jumpToPlayer: false)">Refresh</a>
+        </header>
+        @if (ActionId != null)
+        {
+            <p>Showing recordings for one Save to Blob action. <a href="/recordings">Show all recordings</a></p>
+        }
+        @if (error != null)
+        {
+            <p class="warning" role="alert">@error</p>
+        }
+        @if (selected is { } session)
+        {
+            <section class="panel recording-player" id="recording-player" aria-label="Selected recording" tabindex="-1">
+                <header>
+                    <div><small>@session.Topic</small><h2>@session.Camera</h2></div>
+                    <a href="@HistoryLink(Page)">Close player</a>
+                </header>
+                <p>@DisplayTime(session)</p>
+                @if (parts.Count == 0)
+                {
+                    <p>No video parts have been saved for this event yet.</p>
+                }
+                else
+                {
+                    <div class="recording-controls" role="group" aria-label="Recording parts">
+                        @foreach (var part in parts)
+                        {
+                            <a href="@HistoryLink(Page, session.Id, part.Number)" aria-current="@(playing?.Number == part.Number ? "true" : null)">
+                                Part @part.Number@(part.Unavailable ? " (unavailable)" : part.BlobName == null ? " (pending upload)" : "")
+                            </a>
+                        }
+                    </div>
+                    @if (playbackProblem != null)
+                    {
+                        <p role="status">@playbackProblem</p>
+                    }
+                    else if (playing is { } active)
+                    {
+                        var url = $"/recordings/video/{session.Id}/{active.Number}";
+                        <video controls playsinline preload="metadata" src="@url" data-recording-video
+                               aria-label="@($"{session.Camera} recording part {active.Number}")"></video>
+                        <p role="status" hidden data-recording-error>
+                            This part could not be played. Check that the blob still exists and the action’s container SAS is valid and allows Read.
+                        </p>
+                    }
+                }
+            </section>
+        }
+        @if (sessions.Count == 0 && error == null)
+        {
+            <p>@(Page == 0 ? "No recording events yet. Events that trigger a saved Save to Blob action will appear here."
+                : "No older recording events on this page.")</p>
+        }
+        <div class="recording-grid" aria-label="Recording events">
+            @foreach (var recording in sessions)
+            {
+                <a class="recording-tile" href="@HistoryLink(Page, recording.Id)"
+                   aria-current="@(selected?.Id == recording.Id ? "true" : null)">
+                    @if (recording.HasThumbnail)
+                    {
+                        <img src="/recordings/thumbnail/@recording.Id" alt="" />
+                    }
+                    else
+                    {
+                        <span class="recording-placeholder">No still available</span>
+                    }
+                    <strong>@recording.Camera</strong>
+                    <span>@recording.Topic</span>
+                    <span>@DisplayTime(recording)</span>
+                    <span>@recording.PartCount @(recording.PartCount == 1 ? "part" : "parts")</span>
+                </a>
+            }
+        </div>
+        @if (Page > 0 || hasOlder)
+        {
+            <div class="recording-controls" role="group" aria-label="Recording pages">
+                @if (Page > 0) { <a href="@HistoryLink(Page - 1)">Newer</a> }
+                <span>Page @(Page + 1)</span>
+                @if (hasOlder) { <a href="@HistoryLink(Page + 1)">Older</a> }
+            </div>
+        }
+    </div>
+</main>
+
+@code {
+    [Parameter] public Guid? ActionId { get; set; }
+    [Parameter] public int Page { get; set; }
+    [Parameter] public string? SessionId { get; set; }
+    [Parameter] public int? PartNumber { get; set; }
+    private List<RecordingSession> sessions = [];
+    private List<RecordingPart> parts = [];
+    private RecordingSession? selected;
+    private RecordingPart? playing;
+    private bool hasOlder;
+    private string? error, playbackProblem;
+
+    private static string DisplayTime(RecordingSession session) => session.Triggered.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz");
+
+    private string HistoryLink(int page, string? session = null, int? part = null, bool jumpToPlayer = true)
+    {
+        var path = ActionId is { } action ? $"/recordings/action/{action}" : "/recordings";
+        var query = new Dictionary<string, string?>();
+        if (page > 0) query["page"] = (page + 1).ToString(CultureInfo.InvariantCulture);
+        if (session != null) query["session"] = session;
+        if (part != null) query["part"] = part.Value.ToString(CultureInfo.InvariantCulture);
+        return QueryHelpers.AddQueryString(path, query) + (session != null && jumpToPlayer ? "#recording-player" : "");
+    }
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            var history = Store.RecordingHistory(ActionId, Page);
+            hasOlder = history.Count > DeviceStore.RecordingsPageSize;
+            sessions = history.Take(DeviceStore.RecordingsPageSize).ToList();
+            if (SessionId == null) return;
+            selected = sessions.Find(session => session.Id == SessionId)
+                ?? Store.RecordingHistory(ActionId, 0, SessionId).SingleOrDefault();
+            if (selected == null)
+            {
+                error = "This recording session is unavailable.";
+                return;
+            }
+            parts = Store.RecordingParts(selected.Id);
+            playing = parts.Find(part => part.Number == PartNumber)
+                ?? parts.Find(part => part.BlobName != null && !part.Unavailable) ?? parts.FirstOrDefault();
+            if (playing != null) playbackProblem = Media.PlaybackProblem(playing);
+        }
+        catch (SqliteException ex)
+        {
+            Logger.LogError(ex, "Could not load recording history");
+            error = "Could not load recording history. Check database storage and try again.";
+            selected = null;
+        }
+    }
+}

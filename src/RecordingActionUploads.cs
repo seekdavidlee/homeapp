@@ -29,9 +29,20 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
         if (!Directory.Exists(folder)) return;
         try
         {
-            var client = new AzureBlobRecordingClient(store.ActionSas(action));
-            using var uploader = new BlobRecordingUploader(folder, uploadLogger, client, BlobDestination.Prefix(action.Prefix));
+            var sas = store.ActionSas(action);
+            var client = new AzureBlobRecordingClient(sas);
+            using var uploader = new BlobRecordingUploader(folder, uploadLogger, client, BlobDestination.Prefix(action.Prefix),
+                async (file, blob, cancellation) =>
+                {
+                    var thumbnail = store.NeedsRecordingThumbnail(action.Id, file.Name)
+                        ? await RecordingThumbnail.CreateAsync(file, logger, cancellation) : null;
+                    store.CompleteRecordingUpload(action.Id, file.Name, BlobDestination.ContainerIdentity(sas), blob, thumbnail);
+                });
             await uploader.UploadPendingAsync(token);
+        }
+        catch (SqliteException ex)
+        {
+            logger.LogError(ex, "Could not save upload history for recording action {ActionId}. Will retry.", action.Id);
         }
         catch (Exception ex) when (ex is CryptographicException or InvalidDataException)
         {

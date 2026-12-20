@@ -5,6 +5,8 @@
 @page "/database"
 @page "/database/restore"
 @page "/actions"
+@page "/recordings"
+@page "/recordings/action/{RecordingActionId:guid}"
 @page "/settings"
 @page "/settings/weather"
 @using Microsoft.AspNetCore.Components.Web
@@ -15,7 +17,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
         "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
@@ -52,6 +54,10 @@
     {
         <Actions @rendermode="new InteractiveServerRenderMode(prerender: false)" />
     }
+    else if (RecordingsPage)
+    {
+        <Recordings ActionId="RecordingActionId" Page="RecordingPage" SessionId="@RecordingSessionId" PartNumber="RecordingPartNumber" />
+    }
     else if (DatabasePage)
     {
         <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
@@ -78,6 +84,10 @@
     }
     <script src="@Assets["sounds.js"]"></script>
     <script src="@Assets["video.js"]"></script>
+    @if (RecordingsPage)
+    {
+        <script type="module" src="@Assets["recordings.js"]"></script>
+    }
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 </html>
@@ -87,6 +97,11 @@
     private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
+    private bool RecordingsPage => Context.Request.Path.StartsWithSegments("/recordings");
+    private Guid? RecordingActionId => Guid.TryParse(Context.Request.RouteValues["RecordingActionId"]?.ToString(), out var id) ? id : null;
+    private int RecordingPage => int.TryParse(Context.Request.Query["page"], out var page) && page > 0 ? page - 1 : 0;
+    private string? RecordingSessionId => Context.Request.Query["session"].FirstOrDefault();
+    private int? RecordingPartNumber => int.TryParse(Context.Request.Query["part"], out var part) && part > 0 ? part : null;
     private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
     private bool WeatherPage => Context.Request.Path.StartsWithSegments("/settings/weather");
     private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");

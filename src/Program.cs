@@ -27,6 +27,7 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<Databa
 builder.Services.AddSingleton<DeviceMonitoring>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DeviceMonitoring>());
 builder.Services.AddHostedService<RecordingActionUploads>();
+builder.Services.AddSingleton<RecordingMedia>();
 builder.Services.AddHttpClient<WeatherGeocoding>(client =>
 {
     client.BaseAddress = new Uri("https://geocoding-api.open-meteo.com/");
@@ -69,6 +70,14 @@ app.Use(async (context, next) =>
 app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapGet("/classic.wav", () => Results.File(DoorbellChime.Melody, "audio/wav"));
+app.MapGet("/recordings/thumbnail/{session}", (string session, DeviceStore store, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "private, no-store";
+    return store.RecordingThumbnail(session) is { } thumbnail
+        ? Results.File(thumbnail, "image/jpeg") : Results.NotFound();
+});
+app.MapGet("/recordings/video/{session}/{part:int}", (HttpContext context, RecordingMedia media, string session, int part) =>
+    media.StreamAsync(context, session, part));
 app.MapRazorComponents<HomeApp.App>().AddInteractiveServerRenderMode();
 await app.RunAsync();
 return 0;

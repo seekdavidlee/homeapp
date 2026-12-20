@@ -31,6 +31,57 @@ public sealed class DeviceStoreTests
     public void Cleanup() => root.Delete(recursive: true);
 
     [TestMethod]
+    public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
+    {
+        var store = Open();
+        var action = Guid.NewGuid();
+        var start = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 7; i++)
+            store.StartRecording($"session{i}", action, "Front door", "Camera/Motion", start.AddMinutes(i));
+        store.StartRecording("other-action", Guid.NewGuid(), "Back door", "Camera/Motion", start.AddMinutes(8));
+        store.AddRecordingPart("session6", 2, "second.mp4");
+        store.AddRecordingPart("session6", 1, "first.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4");
+        store.MarkRecordingUnavailable("failed.mp4");
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.CompleteRecordingUpload(action, "first.mp4", container, "front/first.mp4", [1, 2, 3]);
+
+        var reopened = Open();
+        var firstPage = reopened.RecordingHistory(action, 0);
+        CollectionAssert.AreEqual(new[] { "session6", "session5", "session4", "session3", "session2", "session1" },
+            firstPage.Take(6).Select(session => session.Id).ToArray());
+        Assert.AreEqual("session0", reopened.RecordingHistory(action, 1).Single().Id);
+        Assert.AreEqual("other-action", reopened.RecordingHistory(null, 0)[0].Id);
+        Assert.AreEqual(new RecordingSession("session6", action, "Front door", "Camera/Motion",
+            start.AddMinutes(6), true, 3), firstPage[0]);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, reopened.RecordingThumbnail("session6"));
+        CollectionAssert.AreEqual(new RecordingPart[]
+        {
+            new(action, 1, false, container, "front/first.mp4"),
+            new(action, 2, false, null, null),
+            new(action, 3, true, null, null)
+        }, reopened.RecordingParts("session6"));
+    }
+
+    [TestMethod]
+    public void PlaybackRequiresReadAndNeverUsesCredentialsForADifferentContainer()
+    {
+        var store = Open();
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.SaveRecordingAction(null, "Front door", container + "?sr=c&sp=cw&sig=fake", "current");
+        var action = store.RecordingActions().Single().Id;
+        var part = new RecordingPart(action, 1, false, container, "original/clip.mp4");
+        var media = new RecordingMedia(store, NullLogger<RecordingMedia>.Instance);
+        Assert.AreEqual("Pending upload.", media.PlaybackProblem(part with { BlobName = null }));
+        StringAssert.Contains(media.PlaybackProblem(part), "Add Read permission");
+
+        store.SaveRecordingAction(action, "Front door", container + "/?sr=c&sp=rcw&sig=rotated", "new-prefix");
+        Assert.IsNull(media.PlaybackProblem(part));
+        store.SaveRecordingAction(action, "Front door", "https://example.blob.core.windows.net/other?sr=c&sp=rcw&sig=fake", "");
+        StringAssert.Contains(media.PlaybackProblem(part), "different container");
+    }
+
+    [TestMethod]
     public void GivenDashboardMainCamera_WhenReplacedOrDeleted_KeepsOneSelectionAndPreservesInterval()
     {
         var store = Open();

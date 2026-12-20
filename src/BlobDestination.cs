@@ -5,6 +5,12 @@ namespace HomeApp;
 
 internal static class BlobDestination
 {
+    internal static string ContainerIdentity(Uri sas) => sas.GetLeftPart(UriPartial.Path).TrimEnd('/');
+
+    internal static bool CanRead(Uri sas) =>
+        !QueryHelpers.ParseQuery(sas.Query).TryGetValue("sp", out var permissions) ||
+        (permissions.Count == 1 && permissions[0]?.Contains('r') == true);
+
     internal static Uri ContainerSas(string url, bool requireContainerScope = false)
     {
         if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&

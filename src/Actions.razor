@@ -47,7 +47,8 @@
                             <input type="password" autocomplete="new-password" @bind="sas" required="@(selected == null)"
                                    placeholder="@(selected == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
                         </label>
-                        <p>Use a private Azure Blob container and a SAS with Create and Write permissions.</p>
+                        <p>Use a private Azure Blob container and a SAS with Create and Write permissions.
+                            Add Read permission to play recordings in HomeApp.</p>
                         <label>Blob prefix (optional)
                             <input @bind="prefix" maxlength="512" placeholder="cameras/front-door" />
                         </label>
@@ -75,6 +76,7 @@
                 else
                 {
                     <p>Blob prefix: @(action.Prefix.Length == 0 ? "Container root" : action.Prefix)</p>
+                    <a href="/recordings/action/@action.Id" data-enhance-nav="false">View recordings</a>
                 }
             </section>
         }

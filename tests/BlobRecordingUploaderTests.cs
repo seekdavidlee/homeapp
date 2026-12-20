@@ -1,5 +1,6 @@
 using System.Text;
 using System.Net;
+using System.Net.Http.Headers;
 using HomeApp;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -101,6 +102,27 @@ public sealed class BlobRecordingUploaderTests
             Assert.AreEqual("?sr=c&sig=fake", request.RequestUri?.Query);
             Assert.AreEqual("video/mp4", request.Content?.Headers.ContentType?.MediaType);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
+        }
+    }
+
+    [TestMethod]
+    public async Task PlaybackReadsExactBlobAndForwardsByteRange()
+    {
+        using var transport = new HttpClient(new PlaybackTransport());
+        var client = new AzureBlobRecordingClient(new Uri("https://example.blob.core.windows.net/clips?sr=c&sp=rcw&sig=fake"), transport);
+        using var response = await client.ReadAsync($"north door/camera#1/{Clip}", new RangeHeaderValue(256, 511), default);
+        Assert.AreEqual(HttpStatusCode.PartialContent, response.StatusCode);
+    }
+
+    private sealed class PlaybackTransport : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("/clips/north%20door/camera%231/" + Clip, request.RequestUri?.AbsolutePath);
+            Assert.AreEqual("?sr=c&sp=rcw&sig=fake", request.RequestUri?.Query);
+            Assert.AreEqual("bytes=256-511", request.Headers.Range?.ToString());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent));
         }
     }
 

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Data.Sqlite;
 using RtspClientSharp.Rtsp;
 using SharpMP4.Builders;
 using SharpMP4.Tracks;
@@ -10,7 +11,9 @@ using SharpMP4.Tracks;
 namespace HomeApp;
 
 internal sealed record RecordingTarget(string VideosRoot, bool UploadEnabled, string? Topic = null,
-    int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds);
+    int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds, RecordingHistoryTarget? History = null);
+
+internal sealed record RecordingHistoryTarget(DeviceStore Store, Guid ActionId, string Camera);
 
 internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor,
     ILogger<MotionRecorder> logger, IReadOnlyList<RecordingTarget> targets) : BackgroundService
@@ -98,7 +101,8 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         private readonly RecordingTarget target;
         private readonly ILogger<MotionRecorder> logger;
         private readonly List<(DateTimeOffset Received, byte[] Data)> frames = [];
-        private long triggerTicks;
+        private readonly object triggerLock = new();
+        private DateTimeOffset? firstTrigger, latestTrigger;
         private int bytes, part, lastKey;
         private string? visit;
         private DateTimeOffset quietUntil, segmentStart;
@@ -119,32 +123,51 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         internal string? LastSaved { get; private set; }
         internal string? StorageError { get; private set; }
 
-        internal void Trigger(DateTimeOffset time) => Interlocked.Exchange(ref triggerTicks, time.UtcTicks);
+        internal void Trigger(DateTimeOffset time)
+        {
+            lock (triggerLock)
+            {
+                firstTrigger ??= time;
+                latestTrigger = time;
+            }
+        }
 
         internal void StreamEnded(int fps)
         {
             // Motion can arrive just after the final frame when a button press cuts power.
-            ApplyTrigger();
+            ApplyTrigger(fps);
             FinishPart(fps);
             Status = visit == null ? "Recording stream offline. Retrying." : "Visit paused. Waiting for video.";
         }
 
-        private void ApplyTrigger()
+        private void ApplyTrigger(int fps)
         {
-            var ticks = Interlocked.Exchange(ref triggerTicks, 0);
-            if (ticks == 0) return;
-            var motion = new DateTimeOffset(ticks, TimeSpan.Zero);
+            DateTimeOffset first, motion;
+            lock (triggerLock)
+            {
+                if (firstTrigger is not { } start || latestTrigger is not { } latest) return;
+                first = start;
+                motion = latest;
+                firstTrigger = latestTrigger = null;
+            }
+            if (visit != null && first >= quietUntil)
+            {
+                FinishPart(fps);
+                visit = null;
+            }
             if (visit == null)
             {
-                visit = $"HomeApp-{motion.ToLocalTime():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+                visit = $"HomeApp-{first.ToLocalTime():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
                 part = 0;
+                SaveHistory(history => history.Store.StartRecording(visit, history.ActionId, history.Camera,
+                    Topic ?? "Motion", first));
             }
             quietUntil = motion.AddSeconds(target.QuietSeconds);
         }
 
         internal void Accept(VideoFrame frame, DateTimeOffset now, bool firstFrame, int fps)
         {
-            ApplyTrigger();
+            ApplyTrigger(fps);
             if (firstFrame && visit != null) quietUntil = now.AddSeconds(target.QuietSeconds);
             if (visit != null && now >= quietUntil)
             {
@@ -181,11 +204,13 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
         private void FinishPart(int fps)
         {
             if (frames.Count == 0) return;
+            string? name = null;
             try
             {
                 if (visit == null) return;
+                name = $"{visit}-part{++part:D3}.mp4";
+                SaveHistory(history => history.Store.AddRecordingPart(visit, part, name));
                 Directory.CreateDirectory(Folder);
-                var name = $"{visit}-part{++part:D3}.mp4";
                 var destination = Path.Combine(Folder, name);
                 using (var file = new FileStream(destination + ".partial", FileMode.CreateNew, FileAccess.Write))
                 using (var track = new H264Track { TimescaleOverride = 90000, FrameTickOverride = 90000 / fps })
@@ -211,12 +236,23 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             {
                 StorageError = "Could not save a recording. Check storage and the HomeApp console.";
                 logger.LogError(ex, "Failed to finalize recording");
+                if (name != null) SaveHistory(history => history.Store.MarkRecordingUnavailable(name));
             }
             finally
             {
                 frames.Clear();
                 lastKey = 0;
                 bytes = 0;
+            }
+        }
+
+        private void SaveHistory(Action<RecordingHistoryTarget> save)
+        {
+            if (target.History is not { } history) return;
+            try { save(history); }
+            catch (SqliteException ex)
+            {
+                logger.LogError(ex, "Could not save recording history for {Session}", visit);
             }
         }
 
