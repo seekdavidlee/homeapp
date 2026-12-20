@@ -26,11 +26,23 @@ else
         }
         @if (secondary != null)
         {
-            <CascadingValue Value="secondary" IsFixed="true" @key="secondary">
-                <DeviceVideo DashboardRole="Rotating camera" NextCameraName="@(NextCamera?.Name)"
-                             RotationTimer="@(NextCamera == null ? null : (rotationId, rotationSeconds))"
-                             RotationElapsed="AdvanceRotation" />
-            </CascadingValue>
+            <div class="rotating-camera">
+                <div role="status" class="rotation-announcement">
+                    @if (rotationNotice != null) { <span @key="rotationId">@rotationNotice</span> }
+                </div>
+                @foreach (var camera in new[] { secondary, standby })
+                {
+                    if (camera is null) continue;
+                    var active = camera == secondary;
+                    <CascadingValue Value="camera" IsFixed="true" @key="camera">
+                        <DeviceVideo @ref="rotationVideos[camera.Id]" DashboardRole="Rotating camera" RotationStandby="@(!active)"
+                                     NextCameraName="@(active ? NextCamera?.Name : null)"
+                                     RotationNotice="@(active ? rotationNotice : null)"
+                                     RotationTimer="@(active && NextCamera != null ? (rotationId, rotationSeconds) : null)"
+                                     RotationWarming="WarmNextCamera" RotationElapsed="AdvanceRotation" />
+                    </CascadingValue>
+                }
+            </div>
         }
     </div>
 }
@@ -38,15 +50,27 @@ else
 @code {
     [Parameter] public bool TilesOnly { get; set; }
 
-    private Device? main, secondary;
+    private Device? main, secondary, standby;
     private List<Device> otherCameras = [];
+    private readonly Dictionary<long, DeviceVideo> rotationVideos = [];
     private int rotationSeconds;
     private long rotationId;
+    private long? rotationCursor;
+    private string? rotationNotice;
     private bool loadFailed, disposed;
 
-    private Device? NextCamera => otherCameras.Count > 1
-        ? otherCameras[(otherCameras.FindIndex(device => device.Id == secondary?.Id) + 1) % otherCameras.Count]
-        : null;
+    private Device? NextCamera
+    {
+        get
+        {
+            if (secondary is null || otherCameras.Count < 2) return null;
+            var cursor = rotationCursor ?? secondary.Id;
+            var index = otherCameras.FindIndex(device => device.Id == cursor);
+            var next = (index + 1) % otherCameras.Count;
+            if (otherCameras[next].Id == secondary.Id) next = (next + 1) % otherCameras.Count;
+            return otherCameras[next];
+        }
+    }
 
     protected override void OnInitialized()
     {
@@ -68,29 +92,57 @@ else
         {
             var settings = Store.GetDashboardSettings();
             var devices = Store.List();
+            var previousNext = NextCamera;
             var nextMain = devices.Find(device => device.Id == settings.MainDeviceId) ?? devices.FirstOrDefault();
             otherCameras = devices.FindAll(device => device.Id != nextMain?.Id);
             var nextSecondary = otherCameras.Find(device => device.Id == secondary?.Id) ?? otherCameras.FirstOrDefault();
-            var reset = nextMain?.Id != main?.Id || nextSecondary?.Id != secondary?.Id ||
-                settings.RotationSeconds != rotationSeconds;
+            var camerasChanged = nextMain?.Id != main?.Id || nextSecondary != secondary;
+            var intervalChanged = settings.RotationSeconds != rotationSeconds;
             main = nextMain;
             secondary = nextSecondary;
             rotationSeconds = settings.RotationSeconds;
-            if (reset || otherCameras.Count < 2) rotationId++;
+            if (camerasChanged || !otherCameras.Exists(device => device.Id == rotationCursor))
+                rotationCursor = null;
+            if (camerasChanged || intervalChanged || previousNext != NextCamera)
+            {
+                rotationId++;
+                standby = null;
+                rotationVideos.Clear();
+                rotationNotice = null;
+            }
             loadFailed = false;
         }
         catch (Exception ex) when (ex is SqliteException or InvalidDataException)
         {
             rotationId++;
+            standby = null;
+            rotationVideos.Clear();
+            rotationNotice = null;
             loadFailed = true;
         }
     }
 
-    private void AdvanceRotation(long completedId)
+    private void WarmNextCamera(long id)
     {
-        if (disposed || loadFailed || completedId != rotationId || NextCamera is not { } next) return;
-        secondary = next;
+        if (disposed || loadFailed || id != rotationId) return;
+        standby = NextCamera;
+    }
+
+    private bool AdvanceRotation(long id, int? readyPlayback)
+    {
+        if (disposed || loadFailed || id != rotationId || standby is not { } next) return true;
+        if (readyPlayback is not null &&
+            (!rotationVideos.TryGetValue(next.Id, out var video) || video.ReadyPlayback != readyPlayback))
+            return false;
+
+        rotationCursor = next.Id;
+        if (readyPlayback is not null) secondary = next;
+        rotationNotice = readyPlayback is not null ? null : $"Skipped {next.Name}: no video available.";
+        standby = null;
+        rotationVideos.Clear();
         rotationId++;
+        StateHasChanged();
+        return true;
     }
 
     public void Dispose()

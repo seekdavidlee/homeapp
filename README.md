@@ -20,6 +20,17 @@ Open <http://localhost:5180> on the same computer. No `.env` file or camera
 is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
+To listen on a different port, pass `--port` after the `dotnet run` separator
+or set `PORT`:
+
+```shell
+dotnet run --project src/HomeApp.csproj -- --port 8080
+PORT=8080 dotnet run --project src/HomeApp.csproj
+```
+
+Open <http://localhost:8080> for either example. `--port` takes precedence
+over `PORT`, and the default is `5180`.
+
 The dashboard keeps the main camera visible and cycles through the other
 cameras by display name in a second tile. Choose **Set as main camera** on
 a saved camera's **Devices** page. Until you choose one, or if the chosen
@@ -28,6 +39,11 @@ camera, the second tile is hidden. With two cameras, both stay visible.
 When the second tile rotates, its header shows which camera is next and a
 progress ring fills until the switch. Both the countdown and rotation pause
 while focus is inside the rotating tile and resume when focus leaves.
+The next feed starts connecting five seconds before the switch. The current
+feed stays visible until the next feed has video; if it is still not ready
+five seconds after the countdown ends, rotation skips it. If focus enters
+the tile after the countdown ends, the cutoff still applies, but the
+dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
 If a connection fails, select **Reconnect** on that tile.
@@ -51,6 +67,8 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   for same-PC use with .NET. The Docker image sets it to `true` internally.
 * `HOMEAPP_DASHBOARD_HOST` allows one additional hostname or IPv4 address
   in dashboard requests. Omit the scheme, port and path.
+* `PORT` sets the dashboard listen port (`1`–`65535`). Some hosting platforms
+  already set `PORT`, so check its value if HomeApp listens on an unexpected port.
 
 For direct LAN access with .NET, set both network options and use the
 configured hostname or IP address in your browser. The dashboard has no
@@ -235,6 +253,11 @@ on the Docker host. Keep the port published to `127.0.0.1` unless you need
 LAN access. The container needs network access to the cameras' ONVIF
 and RTSP services.
 
+To change only the host port, use `-p 127.0.0.1:8080:5180` without setting
+`PORT`. Docker does not reserve `PORT`; if you pass `--env PORT=8080` or
+append `--port 8080` to the image name, HomeApp listens on `8080` inside the
+container, so the right-hand port in `-p` must also be `8080`.
+
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
 your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
@@ -262,6 +285,12 @@ or a network connection.
 
 ```shell
 dotnet test tests/HomeApp.Tests.csproj
+```
+
+With Node.js, run the JavaScript camera rotation tests:
+
+```shell
+node --test tests/CameraRotation.test.cjs
 ```
 
 GitHub Actions runs the unit tests on every branch push. Release Promotion

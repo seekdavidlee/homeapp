@@ -1,30 +1,39 @@
+using System.Globalization;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
-    internal static async Task<Configuration> LoadAsync()
+    internal static async Task<Configuration> LoadAsync(string[] args)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = 64 * 1024
         };
-        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client);
+        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client, args);
     }
 
     internal static async Task<Configuration> LoadAsync(string envPath,
-        Func<string, string?> readEnvironment, HttpClient client)
+        Func<string, string?> readEnvironment, HttpClient client, string[]? args = null)
     {
+        int? portOverride = args switch
+        {
+            null or [] => null,
+            ["--port", var port] => ParsePort(port, "--port"),
+            [var option] when option.StartsWith("--port=", StringComparison.Ordinal) =>
+                ParsePort(option["--port=".Length..], "--port"),
+            _ => throw new InvalidDataException("The only supported command-line option is --port <port>.")
+        };
         var envLines = new Lazy<string[]>(() => File.Exists(envPath) ? File.ReadAllLines(envPath) : []);
         var location = readEnvironment("CONFIG_FILE") ?? ReadEnvValue(envLines.Value, "CONFIG_FILE");
         var remote = string.IsNullOrWhiteSpace(location) ? null : await ReadRemoteSettingsAsync(client, location);
-        return new Configuration(envLines, readEnvironment, remote);
+        return new Configuration(envLines, readEnvironment, remote, portOverride);
     }
 
     private Configuration(Lazy<string[]> envLines,
-        Func<string, string?> readEnvironment, Dictionary<string, string>? remote)
+        Func<string, string?> readEnvironment, Dictionary<string, string>? remote, int? portOverride)
     {
         string? ReadSetting(string key)
         {
@@ -45,6 +54,7 @@ internal sealed class Configuration : IConfiguration
 
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
+        DashboardPort = portOverride ?? (ReadSetting("PORT") is { } port ? ParsePort(port, "PORT") : 5180);
         DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
                 Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
@@ -54,7 +64,16 @@ internal sealed class Configuration : IConfiguration
 
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
+    internal int DashboardPort { get; }
     public string DataRoot { get; }
+
+    private static int ParsePort(string value, string setting)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
+            port is < 1 or > 65535)
+            throw new InvalidDataException($"Set {setting} to a port number from 1 to 65535.");
+        return port;
+    }
 
     private static async Task<Dictionary<string, string>> ReadRemoteSettingsAsync(HttpClient client, string location)
     {
