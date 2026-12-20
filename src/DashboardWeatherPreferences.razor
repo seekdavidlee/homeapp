@@ -52,25 +52,12 @@
                 </label>
                 <label>
                     Default forecast range
-                    <select @bind="forecastDays" @bind:after="RestoreInvalidRotationSettings">
+                    <select @bind="forecastDays">
                         <option value="1">24 hours</option>
                         <option value="2">48 hours</option>
                         <option value="7">7 days</option>
                     </select>
                 </label>
-                @if (forecastDays == 1)
-                {
-                    <label>
-                        Additional forecast hours per group
-                        <input type="number" min="1" max="@WeatherPreferences.MaxAdditionalForecastHours"
-                               required @bind="additionalForecastHours" />
-                    </label>
-                    <label>
-                        Forecast rotation interval (seconds)
-                        <input type="number" min="@WeatherPreferences.DefaultForecastRotationSeconds"
-                               max="@WeatherPreferences.MaxForecastRotationSeconds" required @bind="forecastRotationSeconds" />
-                    </label>
-                }
                 <label><input type="checkbox" @bind="showAlerts" /> Show official NWS alerts (not yet available)</label>
                 <details open="@(overrideLatitude is not null || overrideLongitude is not null)">
                     <summary>Advanced: override coordinates</summary>
@@ -100,8 +87,6 @@
     private WindSpeed windSpeed;
     private bool showAlerts = true;
     private int forecastDays = 1;
-    private int additionalForecastHours = WeatherPreferences.DefaultAdditionalForecastHours;
-    private int forecastRotationSeconds = WeatherPreferences.DefaultForecastRotationSeconds;
     private (int Hours, int Seconds) savedRotation =
         (WeatherPreferences.DefaultAdditionalForecastHours, WeatherPreferences.DefaultForecastRotationSeconds);
     private double? overrideLatitude, overrideLongitude;
@@ -121,9 +106,7 @@
                 windSpeed = saved.KilometersPerHour ? WindSpeed.Kmh : WindSpeed.Mph;
                 showAlerts = saved.ShowAlerts;
                 forecastDays = saved.ForecastDays;
-                additionalForecastHours = saved.AdditionalForecastHours;
-                forecastRotationSeconds = saved.ForecastRotationSeconds;
-                savedRotation = (additionalForecastHours, forecastRotationSeconds);
+                savedRotation = (saved.AdditionalForecastHours, saved.ForecastRotationSeconds);
                 overrideLatitude = saved.OverrideLatitude;
                 overrideLongitude = saved.OverrideLongitude;
             }
@@ -134,15 +117,6 @@
 
     private static string LocationLabel(WeatherLocation location) =>
         FormattableString.Invariant($"{location.City}, {location.State} ({location.Latitude}, {location.Longitude})");
-
-    private void RestoreInvalidRotationSettings()
-    {
-        if (forecastDays == 1) return;
-        if (!WeatherPreferences.ValidAdditionalForecastHours(additionalForecastHours))
-            additionalForecastHours = savedRotation.Hours;
-        if (!WeatherPreferences.ValidForecastRotationSeconds(forecastRotationSeconds))
-            forecastRotationSeconds = savedRotation.Seconds;
-    }
 
     private void ZipChanged()
     {
@@ -191,8 +165,7 @@
         {
             Store.SaveWeatherPreferences(new(enabled, zip, locations[selectedLocation], overrideLatitude,
                 overrideLongitude, temperature == Temperature.Celsius, windSpeed == WindSpeed.Kmh, forecastDays, showAlerts,
-                additionalForecastHours, forecastRotationSeconds));
-            savedRotation = (additionalForecastHours, forecastRotationSeconds);
+                savedRotation.Hours, savedRotation.Seconds));
             notice = "Weather preferences saved.";
         }
         catch (InvalidDataException ex) { error = ex.Message; }

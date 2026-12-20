@@ -108,10 +108,21 @@ a { color: #72ebc8; }
 .dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
 .dashboard-next-hour p { margin: 0; }
 .dashboard-next-hour strong { color: #edf5f5; }
-.dashboard-forecast { max-height: 20rem; overflow: auto; margin-top: 12px; }
-.dashboard-forecast table { width: 100%; border-collapse: collapse; text-align: left; }
-.dashboard-forecast :is(th, td) { padding: 8px; border-bottom: 1px solid #293640; }
-.dashboard-forecast thead { position: sticky; top: 0; background: #131d25; }
+.forecast-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .875rem; }
+.forecast-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.forecast-legend > span > span { width: 1.5em; border-top: 3px var(--line-style, solid) var(--series-color); }
+.forecast-temperature { --series-color: #ffb57a; }
+.forecast-low { --series-color: #d3b0ff; --line-style: dashed; stroke-dasharray: 9 4; }
+.forecast-precipitation { --series-color: #70d9ff; --line-style: dotted; stroke-dasharray: 2 4; }
+.forecast-chart { display: block; width: 100%; max-height: 25rem; margin: 10px 0; }
+.forecast-chart text { fill: #c4d2de; font-size: 16px; }
+.forecast-grid line { stroke: #506371; }
+.forecast-chart path { fill: none; stroke: var(--series-color); stroke-width: 2.5; }
+.forecast-chart circle { fill: var(--series-color); stroke: #131d25; stroke-width: 1; stroke-dasharray: none; }
+@media (max-width: 520px) {
+    .forecast-chart text { font-size: 19px; }
+    .forecast-time-axis g:nth-of-type(even):not(:last-of-type) { display: none; }
+}
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }

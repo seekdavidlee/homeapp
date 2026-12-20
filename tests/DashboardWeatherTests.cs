@@ -54,7 +54,7 @@ public sealed class DashboardWeatherTests
                 """class="rotating-camera"[\s\S]*?</section>\s*</div>\s*<section class="panel dashboard-weather-summary"[\s\S]*Boston, Massachusetts[\s\S]*36°F[\s\S]*Next hour"""));
             Assert.IsFalse(grid.Value.Contains("<table", StringComparison.Ordinal));
             StringAssert.Matches(html[(grid.Index + grid.Length)..], new Regex(
-                """class="panel dashboard-weather"[\s\S]*class="rotation-timer"[\s\S]*<table aria-label="Later hours in local time">"""));
+                """class="panel dashboard-weather"[\s\S]*<svg class="forecast-chart"[^>]*role="img" """));
         }
         else
         {
@@ -64,107 +64,79 @@ public sealed class DashboardWeatherTests
     }
 
     [TestMethod]
-    [DataRow(1, 5, false, "24-hour forecast")]
-    [DataRow(2, 48, true, "48-hour forecast")]
+    [DataRow(1, 24, false, "24-hour forecast")]
+    [DataRow(2, 24, true, "48-hour forecast")]
     [DataRow(7, 7, false, "7-day forecast")]
     public async Task GivenEnabledWeather_WhenRendered_UsesSavedUnitsAndForecastRange(
-        int range, int expectedRows, bool metric, string heading)
+        int range, int expectedPoints, bool metric, string heading)
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var html = await RenderAsync(Settings with { ForecastDays = range, Celsius = metric, KilometersPerHour = metric }, handler);
 
-        Assert.AreEqual(expectedRows + 1, Regex.Count(html, "<tr>"));
+        Assert.IsFalse(html.Contains("<table", StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains("<details", StringComparison.Ordinal));
         StringAssert.Contains(html, heading);
         Assert.AreEqual(range == 1, html.Contains(">Next hour</h3>", StringComparison.Ordinal));
-        Assert.AreEqual(range == 1, html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-        Assert.IsFalse(Regex.IsMatch(html, @"<(button|select|a)\b"));
+        Assert.IsFalse(html.Contains("rotation-timer", StringComparison.Ordinal));
         StringAssert.Contains(html, "Boston, Massachusetts");
         StringAssert.Contains(html, metric ? "36°C" : "36°F");
         StringAssert.Contains(html, metric ? "Wind 12 km/h" : "Wind 12 mph");
         StringAssert.Contains(html, "Partly cloudy");
-        StringAssert.Contains(html, range == 7 ? "High / Low" : "Temperature");
+        var chart = Regex.Match(html, """<svg class="forecast-chart"[\s\S]*?</svg>""").Value;
+        string[] series = range == 7
+            ? ["High (°F)", "Low (°F)", "Precipitation chance (%)"]
+            : [$"Temperature ({(metric ? "°C" : "°F")})", "Precipitation chance (%)"];
+        var start = new DateTime(2026, 12, 20, 7, 0, 0);
+        var expectedTimes = Enumerable.Range(0, expectedPoints).Select(index => range == 7
+            ? start.AddDays(index).ToString("ddd, MMM d")
+            : start.AddHours(1 + index * range).ToString("ddd, MMM d h tt")).ToArray();
+        foreach (var label in series)
+        {
+            var plot = Regex.Match(chart, $"""aria-label="{Regex.Escape(label)}">[\s\S]*?</g>""").Value;
+            Assert.AreEqual(expectedPoints, Regex.Count(plot, "<circle"), label);
+            var timestamps = Regex.Matches(plot, "<title>([^<]+) · ").Select(match => match.Groups[1].Value).ToArray();
+            CollectionAssert.AreEqual(expectedTimes, timestamps, label);
+        }
+        StringAssert.Contains(chart, range == 7 ? "60%</title>" : "20%</title>");
+        if (range == 7)
+        {
+            StringAssert.Contains(chart, "42°F</title>");
+            StringAssert.Contains(chart, "31°F</title>");
+        }
         var query = QueryHelpers.ParseQuery(handler.Request!.Query);
         Assert.AreEqual("42.35843", query["latitude"].ToString());
         Assert.AreEqual("-71.05977", query["longitude"].ToString());
         Assert.AreEqual("America/New_York", query["timezone"].ToString());
         Assert.AreEqual(metric ? "celsius" : "fahrenheit", query["temperature_unit"].ToString());
         Assert.AreEqual(metric ? "kmh" : "mph", query["wind_speed_unit"].ToString());
-        Assert.AreEqual("48", query["forecast_hours"].ToString());
+        Assert.AreEqual("49", query["forecast_hours"].ToString());
         Assert.AreEqual("7", query["forecast_days"].ToString());
     }
 
     [TestMethod]
-    public async Task GivenCustomGroupSize_WhenRendered_ShowsNextHourOutsideTheRotatingTable()
+    public async Task GivenLegacyRotationSettings_WhenRendered_ShowsNextHourAndTheEntireChart()
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var html = await RenderAsync(Settings with { AdditionalForecastHours = 2 }, handler);
 
         var card = Regex.Match(html, """<section[^>]*aria-labelledby="dashboard-next-hour-heading"[^>]*>[\s\S]*?</section>""");
         StringAssert.Contains(card.Value, "<strong>37°F</strong>");
-        var table = Regex.Match(html, """<table aria-label="Later hours in local time">[\s\S]*?</table>""");
-        Assert.IsTrue(card.Index + card.Length <= table.Index);
-        var temperatures = Regex.Matches(table.Value, @"<td>(\d+)°F</td>").Select(match => match.Groups[1].Value).ToArray();
-        CollectionAssert.AreEqual(new[] { "38", "39" }, temperatures);
+        var chart = Regex.Match(html, """<svg class="forecast-chart"[\s\S]*?</svg>""");
+        Assert.IsTrue(card.Index + card.Length <= chart.Index);
+        var temperatures = Regex.Matches(chart.Value, @"Temperature \(°F\): (\d+)°F</title>")
+            .Select(match => int.Parse(match.Groups[1].Value)).ToArray();
+        CollectionAssert.AreEqual(Enumerable.Range(37, 24).ToArray(), temperatures);
     }
 
     [TestMethod]
-    [DataRow(2, 20)]
-    [DataRow(22, 30)]
-    public async Task GivenMultipleForecastGroups_WhenRendered_ShowsNextGroupAndUsesSavedInterval(int groupSize, int seconds)
+    public async Task GivenUnavailableHourlyReading_WhenRendered_LeavesAGapInTheTemperatureSeries()
     {
-        using var handler = new ForecastHandler(ForecastResponse);
-        var html = await RenderAsync(Settings with
-        {
-            AdditionalForecastHours = groupSize, ForecastRotationSeconds = seconds
-        }, handler);
+        using var handler = new ForecastHandler(() => ForecastResponse(missingTemperatureHour: 3));
+        var html = await RenderAsync(Settings, handler);
 
-        var nextStart = new DateTime(2026, 12, 20, 7, 0, 0).AddHours(groupSize + 2);
-        var nextHours = groupSize == 22 ? $"{nextStart:ddd h tt}" : $"{nextStart:ddd h tt} – {nextStart.AddHours(1):ddd h tt}";
-        StringAssert.Contains(html, $"Next: {nextHours}");
-        StringAssert.Contains(html, $"style=\"--rotation-duration:{seconds}s\"");
-        StringAssert.Contains(html, "aria-label=\"Time until the next forecast group\"");
-    }
-
-    [TestMethod]
-    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowCountdown()
-    {
-        using var handler = new ForecastHandler(ForecastResponse);
-        var html = await RenderAsync(Settings with { AdditionalForecastHours = 23 }, handler);
-
-        StringAssert.Contains(html, "Later hours in local time");
-        Assert.IsFalse(html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    public async Task GivenRotatingForecast_WhenCountdownsEnd_AdvancesAutomatically()
-    {
-        using var handler = new ForecastHandler(ForecastResponse);
-        var clock = new DashboardClock();
-        var interval = TimeSpan.FromSeconds(20);
-        await using var services = CreateServices(Settings with { ForecastRotationSeconds = 20 }, handler, clock);
-        await using var renderer = new InteractiveRenderer(services);
-        var component = await renderer.StartAsync<DashboardWeather>();
-
-        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
-        Assert.IsTrue(await renderer.HasAttributeAsync(component, "class", "rotation-timer"));
-        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "48°F"));
-        Assert.IsFalse(await renderer.HasTextAsync(component, "43°F"));
-    }
-
-    [TestMethod]
-    public async Task Given24HourForecast_WhenGrouped_PinsUpcomingHourAndIncludesPartialFinalGroup()
-    {
-        using var handler = new ForecastHandler(ForecastResponse);
-        await using var services = CreateServices(Settings, handler, TimeProvider.System);
-        var weather = await services.GetRequiredService<WeatherForecast>().GetAsync(Settings, CancellationToken.None);
-
-        var (nextHour, pages) = weather.GetHourlyRotation(5);
-
-        Assert.AreEqual(weather.Hourly[1], nextHour);
-        CollectionAssert.AreEqual(new[] { 5, 5, 5, 5, 3 }, pages.Select(page => page.Length).ToArray());
-        CollectionAssert.AreEqual(weather.Hourly[2..25], pages.SelectMany(page => page).ToArray());
+        var series = Regex.Match(html, """<g class="forecast-temperature"[\s\S]*?</g>""").Value;
+        Assert.AreEqual(23, Regex.Count(series, "<circle"));
+        Assert.AreEqual(2, Regex.Count(Regex.Match(series, """<path d="([^"]+)""").Groups[1].Value, "M "));
     }
 
     [TestMethod]
@@ -243,13 +215,13 @@ public sealed class DashboardWeatherTests
     public async Task GivenUnavailableOrIncompleteForecast_WhenRendered_ShowsErrorWithoutControls(bool incomplete)
     {
         using var handler = new ForecastHandler(() => incomplete
-            ? ForecastResponse(rainChanceHours: 47)
+            ? ForecastResponse(rainChanceHours: 48)
             : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         var html = await RenderAsync(Settings, handler);
 
         StringAssert.Contains(html, "Open-Meteo weather is unavailable.");
         Assert.IsFalse(Regex.IsMatch(html, @"<(button|select|a)\b"));
-        Assert.IsFalse(html.Contains("<table", StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains("forecast-chart", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -260,7 +232,7 @@ public sealed class DashboardWeatherTests
         {
             1 => ForecastResponse(),
             2 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
-            _ => ForecastResponse(rainChanceHours: 48, observedHour: 1)
+            _ => ForecastResponse(observedHour: 1)
         });
         var clock = new DashboardClock();
         var interval = TimeSpan.FromMinutes(5);
@@ -307,9 +279,7 @@ public sealed class DashboardWeatherTests
     }
 
     [TestMethod]
-    [DataRow("2")]
-    [DataRow("7")]
-    public async Task GivenInvalidRotationEdits_WhenSavingNonRotatingRange_PreservesSavedRotation(string range)
+    public async Task GivenLegacyRotationSettings_WhenSavingRange_PreservesStoredValuesWithoutShowingControls()
     {
         var saved = Settings with { AdditionalForecastHours = 8, ForecastRotationSeconds = 24 };
         using var handler = new ForecastHandler(() => throw new AssertFailedException("Unexpected forecast request."));
@@ -317,12 +287,12 @@ public sealed class DashboardWeatherTests
         await using var renderer = new InteractiveRenderer(services);
         var component = await renderer.StartAsync<DashboardWeatherPreferences>();
 
-        await renderer.ChangeAsync(component, "input", "8", "24");
-        await renderer.ChangeAsync(component, "input", "24", "31", max: "30");
-        await renderer.ChangeAsync(component, "select", "1", range);
+        Assert.IsFalse(await renderer.HasTextAsync(component, "Forecast rotation interval (seconds)"));
+        Assert.IsFalse(await renderer.HasTextAsync(component, "Additional forecast hours per group"));
+        await renderer.ChangeAsync(component, "select", "1", "2");
         await renderer.SubmitAsync(component);
 
-        Assert.AreEqual(saved with { ForecastDays = int.Parse(range) },
+        Assert.AreEqual(saved with { ForecastDays = 2 },
             services.GetRequiredService<DeviceStore>().GetWeatherPreferences());
     }
 
@@ -355,9 +325,9 @@ public sealed class DashboardWeatherTests
         return services;
     }
 
-    private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 48);
+    private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 49);
 
-    private static HttpResponseMessage ForecastResponse(int rainChanceHours, int observedHour = 0)
+    private static HttpResponseMessage ForecastResponse(int rainChanceHours = 49, int observedHour = 0, int? missingTemperatureHour = null)
     {
         var start = new DateTime(2026, 12, 20, 7, 0, 0);
         return new(HttpStatusCode.OK)
@@ -367,8 +337,8 @@ public sealed class DashboardWeatherTests
                 current = new { time = start.AddHours(observedHour).AddMinutes(15), temperature_2m = 36, wind_speed_10m = 12, weather_code = 2 },
                 hourly = new
                 {
-                    time = Enumerable.Range(0, 48).Select(hour => start.AddHours(hour)),
-                    temperature_2m = Enumerable.Range(36, 48),
+                    time = Enumerable.Range(0, 49).Select(hour => start.AddHours(hour + observedHour)),
+                    temperature_2m = Enumerable.Range(0, 49).Select(hour => hour == missingTemperatureHour ? (int?)null : 36 + hour + observedHour),
                     precipitation_probability = Enumerable.Repeat(20, rainChanceHours)
                 },
                 daily = new
@@ -466,7 +436,12 @@ public sealed class DashboardWeatherTests
                 frame.AttributeName == name && Equals(frame.AttributeValue, value)));
 
         internal Task<bool> HasTextAsync(int id, string text) => Dispatcher.InvokeAsync(() =>
-            Frames(id).Any(frame => frame.FrameType == RenderTreeFrameType.Text && frame.TextContent == text));
+            Frames(id).Any(frame => frame.FrameType switch
+            {
+                RenderTreeFrameType.Text => frame.TextContent.Contains(text, StringComparison.Ordinal),
+                RenderTreeFrameType.Markup => frame.MarkupContent.Contains(text, StringComparison.Ordinal),
+                _ => false
+            }));
 
         internal async Task WaitForUpdateAsync(Action trigger)
         {
