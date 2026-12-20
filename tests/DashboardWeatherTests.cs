@@ -34,6 +34,7 @@ public sealed class DashboardWeatherTests
         var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"), _ => null, client);
         await using var services = CreateRegistrations(Settings with { Enabled = enabled }, handler, TimeProvider.System)
             .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<RecordingActionUploads>()
             .AddSingleton<IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
         var store = services.GetRequiredService<DeviceStore>();
         store.Save(null, "Front door", "RTSP", "rtsp://192.168.1.1/live", "", "");

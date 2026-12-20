@@ -31,6 +31,7 @@ public sealed class DashboardCameraTests
             var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"), _ => null, client);
             var registrations = new ServiceCollection().AddLogging().AddSingleton(store)
                 .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
+                .AddSingleton<RecordingActionUploads>()
                 .AddSingleton(TimeProvider.System)
                 .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                     provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration))
