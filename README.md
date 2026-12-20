@@ -98,7 +98,8 @@ Choose **Device integrations** on the dashboard or open
 6. To remove an integration, open the saved device and choose **Delete device**,
    then **Confirm delete**. HomeApp removes its credentials, logs, observed
    event topics, and action assignments from the live database. Shared actions,
-   saved recordings, and existing backups are kept.
+   saved recordings, and existing backups are kept. If the device or its default
+   stream changed in another session, reload the page before confirming again.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.

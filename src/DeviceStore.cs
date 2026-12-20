@@ -192,9 +192,12 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM Devices WHERE Id=$id AND Revision=$revision";
+        command.CommandText = """
+            DELETE FROM Devices WHERE Id=$id AND Revision=$revision AND DefaultStreamToken IS $previous
+            """;
         command.Parameters.AddWithValue("$id", device.Id);
         command.Parameters.AddWithValue("$revision", device.Revision);
+        command.Parameters.AddWithValue("$previous", (object?)device.DefaultStreamToken ?? DBNull.Value);
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidDataException("This device changed or was already deleted. Reload before trying again.");
         DevicesChanged?.Invoke();

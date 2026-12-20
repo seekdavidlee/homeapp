@@ -454,6 +454,26 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    [DataRow(null, "main-profile")]
+    [DataRow("main-profile", null)]
+    [DataRow("main-profile", "other-profile")]
+    public void GivenStaleDevice_WhenDeleted_PreservesNewerDefaultStream(string? previous, string? next)
+    {
+        var store = Open();
+        store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "secret");
+        if (previous != null)
+            store.SaveDefaultStream(store.List().Single(), previous);
+        var stale = store.List().Single();
+        store.SaveDefaultStream(stale, next);
+
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(stale));
+        var current = store.List().Single();
+        Assert.AreEqual(next, current.DefaultStreamToken);
+        store.Delete(current);
+        Assert.AreEqual(0, store.List().Count);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void GivenDifferentIdCounters_WhenRestored_DoesNotReuseAnIdFromEitherDatabase(bool olderBackup)
