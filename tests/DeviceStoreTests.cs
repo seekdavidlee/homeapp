@@ -570,6 +570,53 @@ public sealed class DeviceStoreTests
         Assert.IsTrue(Open().Save(null, "New", "RTSP", "rtsp://192.168.1.21/live", "", "") > existing.Id);
     }
 
+    [TestMethod]
+    public void GivenReleaseSchema_WhenRolledBack_ReappliesAsOneMigrationWithoutLosingDevices()
+    {
+        const string release = "20261219224438";
+        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES (42, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+            UPDATE DeviceIdSequence SET LastId = 50;
+            UPDATE DashboardSettings SET MainDeviceId = 42, RotationSeconds = 45;
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, release, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT Version FROM SchemaMigrations";
+        using (var history = command.ExecuteReader())
+        {
+            Assert.IsTrue(history.Read());
+            Assert.AreEqual("20261219005321", history.GetString(0));
+            Assert.IsFalse(history.Read());
+        }
+        command.CommandText = "SELECT DisplayName FROM Devices WHERE Id = 42";
+        Assert.AreEqual("Front", command.ExecuteScalar());
+        command.CommandText = "PRAGMA foreign_key_check";
+        Assert.IsNull(command.ExecuteScalar());
+
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations";
+        Assert.AreEqual(2L, command.ExecuteScalar());
+        command.CommandText = "SELECT LastId FROM DeviceIdSequence";
+        Assert.AreEqual(42L, command.ExecuteScalar());
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings WHERE MainDeviceId IS NULL";
+        Assert.AreEqual(30L, command.ExecuteScalar());
+    }
+
     private (string Root, string Initial) CopyInitialMigration()
     {
         var migrations = Path.Combine(root.FullName, "initial-migrations");
