@@ -24,7 +24,7 @@ function Invoke-WorkflowGitHub {
 }
 
 function Get-WorkflowContext {
-    param([switch]$VerifyPush)
+    param([switch]$VerifyPush, [switch]$AllowMain)
 
     $allowed = @("https://github.com/$HomeAppRepository", "https://github.com/$HomeAppRepository.git",
         "git@github.com:$HomeAppRepository", "git@github.com:$HomeAppRepository.git")
@@ -41,7 +41,8 @@ function Get-WorkflowContext {
         $pushUrl = $pushUrls[0]
     }
     $branch = Invoke-WorkflowGit @('branch', '--show-current')
-    if (-not $branch -or $branch -ceq 'main') {
+    if (-not $branch -or ($branch -ceq 'main' -and -not $AllowMain)) {
+        if ($AllowMain) { throw 'Switch to an attached branch before proceeding.' }
         throw 'Switch to an attached feature or release branch before proceeding.'
     }
     foreach ($state in 'MERGE_HEAD', 'rebase-apply', 'rebase-merge', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'sequencer') {
@@ -71,6 +72,15 @@ function Get-WorkflowRemoteBranches {
     return ,$branches
 }
 
+function Get-WorkflowActiveReleases {
+    param($RemoteBranches)
+
+    if (-not $RemoteBranches.ContainsKey('main')) { throw 'Required origin/main branch was not found.' }
+    Invoke-WorkflowGit @('for-each-ref', "--no-merged=$($RemoteBranches['main'])",
+        '--format=%(refname:strip=3)', 'refs/remotes/origin/release/') |
+        Where-Object { $_ -cmatch $ReleasePattern }
+}
+
 function Get-WorkflowFingerprint {
     param($Snapshot)
 
@@ -79,10 +89,11 @@ function Get-WorkflowFingerprint {
 }
 
 function Confirm-WorkflowIssue {
-    param([int]$Number)
+    param([int]$Number, [switch]$PassThru)
 
     $issue = Invoke-WorkflowGitHub @("repos/$HomeAppRepository/issues/$Number")
     if ($issue.number -ne $Number -or $issue.pull_request) {
         throw "#$Number is not an issue in $HomeAppRepository."
     }
+    if ($PassThru) { return $issue }
 }

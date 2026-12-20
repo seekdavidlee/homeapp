@@ -297,10 +297,17 @@ GitHub Actions runs the unit tests on every branch push. Release Promotion
 runs the same tests against the merged commit and requires them to pass
 before tagging the release or building its container image.
 
-## Commit changes and open a pull request
+## Create an issue branch, commit changes, and open a pull request
 
-These skills run PowerShell 7.4+ scripts. Pull requests also require
-authenticated GitHub CLI (`gh`).
+These skills run PowerShell 7.4+ scripts. Issue branches and pull requests
+also require authenticated GitHub CLI (`gh`).
+
+Run `/create-issue-branch 17 feature dashboard-camera-rotation` to create a
+local branch from the selected release tip. Issue branches use
+`<type>/<issue-number>-<slug>` with a lowercase hyphenated slug and a
+49-character limit for the full name. The allowed types are `feature`, `fix`,
+`doc`, and `refactor`. The skill asks you to choose a release base when there
+isn't exactly one active release.
 
 In Copilot, run `/commit-and-push` to review selected task files, preview the
 commit and destination, and commit and push after approval. Unrelated changes

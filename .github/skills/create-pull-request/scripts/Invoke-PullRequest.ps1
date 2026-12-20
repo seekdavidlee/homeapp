@@ -59,10 +59,7 @@ try {
         $reason = 'Release branch targets main'
     }
     elseif (-not $Base) {
-        if (-not $remote.ContainsKey('main')) { throw 'Required origin/main branch was not found.' }
-        $candidates = @(Invoke-WorkflowGit @('for-each-ref', "--no-merged=$($remote['main'])",
-                '--format=%(refname:strip=3)', 'refs/remotes/origin/release/') |
-            Where-Object { $_ -cmatch $ReleasePattern })
+        $candidates = @(Get-WorkflowActiveReleases $remote)
         if ($candidates.Count -ne 1) {
             return [pscustomobject]@{
                 Status = 'BaseSelectionRequired'; Repository = $context.Repository; Source = $source
