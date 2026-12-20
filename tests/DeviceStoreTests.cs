@@ -30,6 +30,39 @@ public sealed class DeviceStoreTests
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
 
+    [TestMethod]
+    public void GivenDashboardMainCamera_WhenReplacedOrDeleted_KeepsOneSelectionAndPreservesInterval()
+    {
+        var store = Open();
+        var front = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var side = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.21/live", "", "");
+        store.SetMainDevice(front);
+        store.SetRotationSeconds(45);
+        store.SetMainDevice(side);
+
+        var reopened = Open();
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+        reopened.Delete(reopened.List().Single(device => device.Id == front));
+        Assert.ThrowsExactly<InvalidDataException>(() => reopened.SetMainDevice(front));
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+
+        reopened.Delete(reopened.List().Single(device => device.Id == side));
+        Assert.AreEqual(new DashboardSettings(null, 45), Open().GetDashboardSettings());
+    }
+
+    [TestMethod]
+    public void GivenDashboardRotationInterval_WhenSaved_EnforcesInclusiveBounds()
+    {
+        var store = Open();
+        store.SetRotationSeconds(10);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(9));
+        Assert.AreEqual(10, store.GetDashboardSettings().RotationSeconds);
+
+        store.SetRotationSeconds(60);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(61));
+        Assert.AreEqual(60, store.GetDashboardSettings().RotationSeconds);
+    }
+
     /// <summary>Verifies that startup resumes after a database lock without another change notification.</summary>
     [TestMethod]
     public async Task GivenLockedDatabase_WhenLockClears_MonitoringStartsCamera()
@@ -532,6 +565,7 @@ public sealed class DeviceStoreTests
         var existing = store.List().Single();
         Assert.AreEqual(42L, existing.Id);
         Assert.AreEqual("Connected", store.Logs(existing.Id).Single().Label);
+        Assert.AreEqual(new DashboardSettings(null, 30), store.GetDashboardSettings());
         store.Delete(existing);
         Assert.IsTrue(Open().Save(null, "New", "RTSP", "rtsp://192.168.1.21/live", "", "") > existing.Id);
     }

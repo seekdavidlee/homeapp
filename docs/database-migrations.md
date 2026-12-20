@@ -33,6 +33,9 @@ device store, not from environment settings.
   `DeviceEventTopics` stores the distinct topics reported by each device,
   independently of the recent diagnostics. The recording queue is on disk,
   outside the database.
+* `DashboardSettings` stores the shared rotation interval (10 to 60 seconds,
+  default 30) and the optional main camera. Deleting that camera clears the
+  selection. Rolling back this migration discards both dashboard preferences.
 * `SchemaMigrations` contains one text primary key, `Version`, per applied
   migration. History records order, not script hashes.
 

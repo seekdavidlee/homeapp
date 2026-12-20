@@ -20,9 +20,16 @@ Open <http://localhost:5180> on the same computer. No `.env` file or camera
 is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
-The dashboard shows cameras by display name. On desktop, the first four
-streams fit in two rows without cropping the video. Scroll to see additional
-cameras. Narrow screens show one camera per row.
+The dashboard keeps the main camera visible and cycles through the other
+cameras by display name in a second tile. Choose **Set as main camera** on
+a saved camera's **Devices** page. Until you choose one, or if the chosen
+camera is deleted, the first camera by display name is used. With only one
+camera, the second tile is hidden. With two cameras, both stay visible.
+When the second tile rotates, its header shows which camera is next and a
+progress ring fills until the switch. Both the countdown and rotation pause
+while focus is inside the rotating tile and resume when focus leaves.
+In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
+Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
 If a connection fails, select **Reconnect** on that tile.
 Select a camera name to open its details.
 
