@@ -63,6 +63,49 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(60, store.GetDashboardSettings().RotationSeconds);
     }
 
+    [TestMethod]
+    public void GivenWeatherPreferences_WhenReopened_KeepsLocationUnitsOverridesAndRotation()
+    {
+        var store = Open();
+        Assert.IsNull(store.GetWeatherPreferences());
+        var settings = new WeatherPreferences(true, "02108",
+            new("Boston", "Massachusetts", 42.35843, -71.05977, "America/New_York"),
+            42.35, -71.05, true, true, 1, false, 8, 24);
+        store.SaveWeatherPreferences(settings);
+        Assert.AreEqual(settings, Open().GetWeatherPreferences());
+
+        var disabled = settings with
+        {
+            Enabled = false, OverrideLatitude = null, OverrideLongitude = null, AdditionalForecastHours = 23,
+            ForecastRotationSeconds = 30
+        };
+        store.SaveWeatherPreferences(disabled);
+        Assert.AreEqual(disabled, Open().GetWeatherPreferences());
+    }
+
+    [TestMethod]
+    public void GivenInvalidWeatherPreferences_WhenSaved_KeepsPreviousSettings()
+    {
+        var store = Open();
+        var settings = new WeatherPreferences(true, "02108",
+            new("Boston", "Massachusetts", 42.35843, -71.05977, "America/New_York"),
+            null, null, false, false, 1, true);
+        store.SaveWeatherPreferences(settings);
+        foreach (var invalid in new[]
+        {
+            settings with { Zip = "2108" },
+            settings with { OverrideLatitude = 42.35 },
+            settings with { OverrideLatitude = 42.35, OverrideLongitude = -181 },
+            settings with { ForecastDays = 3 },
+            settings with { AdditionalForecastHours = 0 },
+            settings with { AdditionalForecastHours = 24 },
+            settings with { ForecastRotationSeconds = 14 },
+            settings with { ForecastRotationSeconds = 31 }
+        })
+            Assert.ThrowsExactly<InvalidDataException>(() => store.SaveWeatherPreferences(invalid));
+        Assert.AreEqual(settings, Open().GetWeatherPreferences());
+    }
+
     /// <summary>Verifies that startup resumes after a database lock without another change notification.</summary>
     [TestMethod]
     public async Task GivenLockedDatabase_WhenLockClears_MonitoringStartsCamera()
@@ -594,7 +637,8 @@ public sealed class DeviceStoreTests
     public void GivenReleaseSchema_WhenRolledBack_ReappliesAsOneMigrationWithoutLosingDevices()
     {
         const string release = "20261219224438";
-        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, release);
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
@@ -637,14 +681,98 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(30L, command.ExecuteScalar());
     }
 
+    [TestMethod]
+    public void GivenExistingDashboard_WhenWeatherMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
+    {
+        const string weather = "20261220122500";
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, "20261219224438");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.ExecuteNonQuery();
+
+        CopyMigration(migrations, weather);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM WeatherPreferences";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, weather, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Version=$weather";
+        command.Parameters.AddWithValue("$weather", weather);
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name='WeatherPreferences'";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void GivenSavedWeather_WhenRotationMigrationIsAppliedAndRolledBack_PreservesExistingPreferences()
+    {
+        const string rotation = "20261220131834";
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, "20261219224438");
+        CopyMigration(migrations, "20261220122500");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO WeatherPreferences (Singleton, Enabled, Zip, City, State, Latitude, Longitude, TimeZone,
+                Celsius, KilometersPerHour, ForecastDays, ShowAlerts)
+            VALUES (1, 1, '02108', 'Boston', 'Massachusetts', 42.35, -71.05, 'America/New_York', 1, 0, 2, 1);
+            """;
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, rotation);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT AdditionalForecastHours || '/' || ForecastRotationSeconds FROM WeatherPreferences";
+        Assert.AreEqual("5/15", command.ExecuteScalar());
+        command.CommandText = "UPDATE WeatherPreferences SET AdditionalForecastHours=10, ForecastRotationSeconds=25";
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('WeatherPreferences') WHERE name IN ('AdditionalForecastHours', 'ForecastRotationSeconds')";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Zip || '/' || Celsius || '/' || ForecastDays FROM WeatherPreferences";
+        Assert.AreEqual("02108/1/2", command.ExecuteScalar());
+
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT AdditionalForecastHours || '/' || ForecastRotationSeconds FROM WeatherPreferences";
+        Assert.AreEqual("5/15", command.ExecuteScalar());
+    }
+
     private (string Root, string Initial) CopyInitialMigration()
     {
         var migrations = Path.Combine(root.FullName, "initial-migrations");
-        const string version = "20261219005321";
+        return (migrations, CopyMigration(migrations, "20261219005321"));
+    }
+
+    private static string CopyMigration(string migrations, string version)
+    {
         var initial = Directory.CreateDirectory(Path.Combine(migrations, version)).FullName;
         foreach (var script in new[] { "push.sql", "rollback.sql" })
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Migrations", version, script), Path.Combine(initial, script));
-        return (migrations, initial);
+        return initial;
     }
 
     [TestMethod]
