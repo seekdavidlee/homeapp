@@ -74,3 +74,7 @@ transaction and run only the latest applied `rollback.sql`. Verify that
 history lost exactly that version and `PRAGMA foreign_key_check` returns
 no rows before committing. Review the rollback script for data loss before
 running it. Reapplying a migration does not restore deleted data.
+
+Rolling back the recording history migration (`20261220164314`) deletes
+session metadata and references to video and thumbnail blobs. It does not
+delete Azure blobs or staged recording files.

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Net;
+using System.Net.Http.Headers;
 using HomeApp;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -83,7 +84,7 @@ public sealed class BlobRecordingUploaderTests
     public async Task PrefixedClipIsUploadedUnderSeparateEncodedBlobPathSegments()
     {
         var path = WriteRecording(Clip);
-        using var transport = new HttpClient(new BlobTransport());
+        using var transport = new HttpClient(new BlobTransport(Clip, "video/mp4"));
         var client = new AzureBlobRecordingClient(new Uri("https://example.blob.core.windows.net/clips?sr=c&sig=fake"), transport);
         using var uploader = new BlobRecordingUploader(folder.FullName, NullLogger<BlobRecordingUploader>.Instance,
             client, "north door/camera#1/");
@@ -92,15 +93,47 @@ public sealed class BlobRecordingUploaderTests
         Assert.IsNull(uploader.Error);
     }
 
-    private sealed class BlobTransport : HttpMessageHandler
+    [TestMethod]
+    public async Task StillIsStoredAsAJpegUnderTheRecordingPrefix()
+    {
+        const string image = "HomeApp-20261217-064723-00112233445566778899aabbccddeeff.jpg";
+        using var transport = new HttpClient(new BlobTransport(image, "image/jpeg"));
+        var client = new AzureBlobRecordingClient(new Uri("https://example.blob.core.windows.net/clips?sr=c&sig=fake"), transport);
+        using var bytes = new MemoryStream([0xff, 0xd8, 0xff, 0xd9]);
+        await client.UploadAsync($"north door/camera#1/{image}", bytes, "image/jpeg", default);
+    }
+
+    private sealed class BlobTransport(string name, string contentType) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Assert.AreEqual(HttpMethod.Put, request.Method);
-            Assert.AreEqual("/clips/north%20door/camera%231/" + Clip, request.RequestUri?.AbsolutePath);
+            Assert.AreEqual("/clips/north%20door/camera%231/" + name, request.RequestUri?.AbsolutePath);
             Assert.AreEqual("?sr=c&sig=fake", request.RequestUri?.Query);
-            Assert.AreEqual("video/mp4", request.Content?.Headers.ContentType?.MediaType);
+            Assert.AreEqual(contentType, request.Content?.Headers.ContentType?.MediaType);
+            Assert.AreEqual(contentType, request.Headers.GetValues("x-ms-blob-content-type").Single());
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
+        }
+    }
+
+    [TestMethod]
+    public async Task PlaybackReadsExactBlobAndForwardsByteRange()
+    {
+        using var transport = new HttpClient(new PlaybackTransport());
+        var client = new AzureBlobRecordingClient(new Uri("https://example.blob.core.windows.net/clips?sr=c&sp=rcw&sig=fake"), transport);
+        using var response = await client.ReadAsync($"north door/camera#1/{Clip}", new RangeHeaderValue(256, 511), default);
+        Assert.AreEqual(HttpStatusCode.PartialContent, response.StatusCode);
+    }
+
+    private sealed class PlaybackTransport : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("/clips/north%20door/camera%231/" + Clip, request.RequestUri?.AbsolutePath);
+            Assert.AreEqual("?sr=c&sp=rcw&sig=fake", request.RequestUri?.Query);
+            Assert.AreEqual("bytes=256-511", request.Headers.Range?.ToString());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent));
         }
     }
 

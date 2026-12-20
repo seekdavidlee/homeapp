@@ -41,6 +41,18 @@ section { border: 1px solid #293640; background: #131d25; border-radius: 16px; o
 .monitor :is(canvas, video):not([hidden]) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: #060d12; }
 footer, .panel { padding: 20px; }
+.recording-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.recording-tile { display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid #293640; border-radius: 12px; background: #131d25; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.recording-tile:hover { border-color: #72ebc8; }
+.recording-tile img, .recording-placeholder { width: 100%; aspect-ratio: 16 / 9; background: #060d12; }
+.recording-tile img { display: block; object-fit: contain; }
+.recording-placeholder { display: grid; place-items: center; text-align: center; }
+.recording-player { margin-bottom: 16px; }
+.recording-player video { width: 100%; max-height: 65vh; background: #060d12; }
+.recording-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
+.recording-tile[aria-current], .recording-controls [aria-current] { outline: 2px solid #72ebc8; outline-offset: 3px; }
+@media (max-width: 1000px) { .recording-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .recording-grid { grid-template-columns: minmax(0, 1fr); } }
 select, button { border-radius: 8px; font: inherit; max-width: 100%; padding: 10px 14px; cursor: pointer; }
 select { border: 1px solid #384b58; background: #0e151b; }
 button { background: #72ebc8; color: #072920; font-weight: 600; border: none; }
@@ -96,10 +108,21 @@ a { color: #72ebc8; }
 .dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
 .dashboard-next-hour p { margin: 0; }
 .dashboard-next-hour strong { color: #edf5f5; }
-.dashboard-forecast { max-height: 20rem; overflow: auto; margin-top: 12px; }
-.dashboard-forecast table { width: 100%; border-collapse: collapse; text-align: left; }
-.dashboard-forecast :is(th, td) { padding: 8px; border-bottom: 1px solid #293640; }
-.dashboard-forecast thead { position: sticky; top: 0; background: #131d25; }
+.forecast-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .875rem; }
+.forecast-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.forecast-legend > span > span { width: 1.5em; border-top: 3px var(--line-style, solid) var(--series-color); }
+.forecast-temperature { --series-color: #ffb57a; }
+.forecast-low { --series-color: #d3b0ff; --line-style: dashed; stroke-dasharray: 9 4; }
+.forecast-precipitation { --series-color: #70d9ff; --line-style: dotted; stroke-dasharray: 2 4; }
+.forecast-chart { display: block; width: 100%; max-height: 25rem; margin: 10px 0; }
+.forecast-chart text { fill: #c4d2de; font-size: 16px; }
+.forecast-grid line { stroke: #506371; }
+.forecast-chart path { fill: none; stroke: var(--series-color); stroke-width: 2.5; }
+.forecast-chart circle { fill: var(--series-color); stroke: #131d25; stroke-width: 1; stroke-dasharray: none; }
+@media (max-width: 520px) {
+    .forecast-chart text { font-size: 19px; }
+    .forecast-time-axis g:nth-of-type(even):not(:last-of-type) { display: none; }
+}
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }

@@ -1,0 +1,107 @@
+@using System.Globalization
+@using System.Text
+
+<div class="forecast-legend">
+    @foreach (var line in series)
+    {
+        <span class="@line.Style"><span aria-hidden="true"></span>@line.Label@(line.Values.All(value => value is null) ? " (unavailable)" : "")</span>
+    }
+</div>
+<svg class="forecast-chart" viewBox="0 0 640 280" role="img"
+     aria-label="@(Daily ? "Daily weather forecast in local time" : "Hourly weather forecast in local time")">
+    <g class="forecast-grid">
+        @for (var tick = 0; tick <= 4; tick++)
+        {
+            var y = Number(Bottom - tick * Height / 4d);
+            <g>
+                <line x1="@Left" x2="@Right" y1="@y" y2="@y" />
+                <text x="45" y="@y" text-anchor="end" dominant-baseline="middle">@(temperatureStep > 0 ? $"{temperatureMin + tick * temperatureStep}°" : null)</text>
+                <text x="595" y="@y" dominant-baseline="middle">@(tick * 25)%</text>
+            </g>
+        }
+        <line x1="@Left" x2="@Left" y1="@Top" y2="@Bottom" />
+        <line x1="@Right" x2="@Right" y1="@Top" y2="@Bottom" />
+    </g>
+    @foreach (var line in series)
+    {
+        <g class="@line.Style" aria-label="@line.Label">
+            <path d="@Trace(line)" />
+            @for (var index = 0; index < Points.Length; index++)
+            {
+                @if (line.Values[index] is { } value)
+                {
+                    <circle cx="@Number(X(index))" cy="@Number(Y(line, value))" r="3.5">
+                        <title>@TimeLabel(Points[index]) · @line.Label: @ValueLabel(line, value)</title>
+                    </circle>
+                }
+            }
+        </g>
+    }
+    <g text-anchor="middle" class="forecast-time-axis">
+        @for (var index = 0; index < Points.Length; index++)
+        {
+            if (!Daily && index % 6 != 0 && index != Points.Length - 1) continue;
+            var x = Number(X(index));
+            var time = Points[index].Time;
+            <g>
+                <text x="@x" y="229">@time.ToString("ddd")</text>
+                <text x="@x" y="249">@time.ToString(Daily ? "MMM d" : "h tt")</text>
+            </g>
+        }
+        <text x="320" y="276">@(Daily ? "Local date" : "Local time")</text>
+    </g>
+</svg>
+@code {
+    [Parameter, EditorRequired] public Point[] Points { get; set; } = [];
+    [Parameter, EditorRequired] public string TemperatureUnit { get; set; } = "";
+    [Parameter] public bool Daily { get; set; }
+
+    public sealed record Point(DateTime Time, double? Temperature, double? Low, int? RainChance);
+    private sealed record Series(string Label, string Style, double?[] Values, bool Percentage = false);
+
+    private const int Left = 54, Right = 586, Top = 16, Bottom = 206, Height = Bottom - Top;
+    private Series[] series = [];
+    private double temperatureMin, temperatureStep;
+
+    protected override void OnParametersSet()
+    {
+        var temperatures = Points.SelectMany(point => new[] { point.Temperature, point.Low }).OfType<double>().ToArray();
+        temperatureMin = temperatures.Length == 0 ? 0 : Math.Floor(temperatures.Min());
+        temperatureStep = temperatures.Length == 0 ? 0 : Math.Max(1, Math.Ceiling((temperatures.Max() - temperatureMin) / 4));
+
+        var temperature = new Series(Daily ? $"High ({TemperatureUnit})" : $"Temperature ({TemperatureUnit})",
+            "forecast-temperature", Points.Select(point => point.Temperature).ToArray());
+        var precipitation = new Series("Precipitation chance (%)", "forecast-precipitation",
+            Points.Select(point => (double?)point.RainChance).ToArray(), Percentage: true);
+        series = Daily
+            ? [temperature, new($"Low ({TemperatureUnit})", "forecast-low", Points.Select(point => point.Low).ToArray()), precipitation]
+            : [temperature, precipitation];
+    }
+
+    private double X(int index) => Left + (Right - Left) * (double)index / Math.Max(1, Points.Length - 1);
+
+    private double Y(Series line, double value) =>
+        Bottom - Height * (line.Percentage ? value / 100 : (value - temperatureMin) / (temperatureStep * 4));
+
+    private static string Number(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    private string TimeLabel(Point point) => point.Time.ToString(Daily ? "ddd, MMM d" : "ddd, MMM d h tt");
+    private string ValueLabel(Series line, double value) =>
+        $"{value:0.#}{(line.Percentage ? "%" : TemperatureUnit)}";
+
+    private string Trace(Series line)
+    {
+        var path = new StringBuilder();
+        var connected = false;
+        for (var index = 0; index < line.Values.Length; index++)
+        {
+            if (line.Values[index] is not { } value)
+            {
+                connected = false;
+                continue;
+            }
+            path.Append(connected ? " L " : " M ").Append(Number(X(index))).Append(' ').Append(Number(Y(line, value)));
+            connected = true;
+        }
+        return path.ToString();
+    }
+}
