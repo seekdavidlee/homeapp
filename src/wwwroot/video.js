@@ -157,20 +157,47 @@ window.doorVideo = (() => {
             console.error(reason);
         }
     }
-    async function waitForRotation(ring) {
-        if (!ring?.isConnected) return false;
-        const tile = ring.closest("section");
+    function rotationAnimation(ring) {
         const [animation] = ring.querySelector(".rotation-timer-progress").getAnimations();
         if (!animation) throw new Error("Camera rotation animation is unavailable.");
-        try { await animation.finished; }
-        catch (error) {
-            if (error.name === "AbortError" && !ring.isConnected) return false;
-            throw error;
-        }
-        while (ring.isConnected && tile.matches(":focus-within"))
-            await new Promise(resolve => requestAnimationFrame(resolve));
-        return ring.isConnected;
+        return animation;
     }
 
-    return { reset, push, pushMp4, capture, waitForRotation };
+    const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+    async function waitForRotationWarmup(ring) {
+        if (!ring?.isConnected) return false;
+        const animation = rotationAnimation(ring);
+        const warmupAt = animation.effect.getComputedTiming().endTime - 5000;
+        const tile = ring.closest("section");
+        while (ring.isConnected) {
+            if (animation.currentTime >= warmupAt && !tile.matches(":focus-within")) return true;
+            await nextPaint();
+        }
+        return false;
+    }
+
+    async function waitForRotation(ring) {
+        if (!ring?.isConnected) return null;
+        const tile = ring.closest("section");
+        const animation = rotationAnimation(ring);
+        try { await animation.finished; }
+        catch (error) {
+            if (error.name === "AbortError" && !ring.isConnected) return null;
+            throw error;
+        }
+
+        let deadline;
+        while (ring.isConnected) {
+            if (!tile.matches(":focus-within")) {
+                if (tile.parentElement.querySelector('[data-rotation-standby="ready"]')) return true;
+                deadline ??= performance.now() + 5000;
+                if (performance.now() >= deadline) return false;
+            }
+            await nextPaint();
+        }
+        return null;
+    }
+
+    return { reset, push, pushMp4, capture, waitForRotationWarmup, waitForRotation };
 })();

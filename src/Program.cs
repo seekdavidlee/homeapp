@@ -1,16 +1,10 @@
 using HomeApp;
 using Microsoft.AspNetCore.DataProtection;
 
-if (args.Length > 0)
-{
-    Console.Error.WriteLine("HomeApp does not accept command-line arguments.");
-    return 1;
-}
-
-HomeApp.IConfiguration configuration;
+Configuration configuration;
 try
 {
-    configuration = await Configuration.LoadAsync();
+    configuration = await Configuration.LoadAsync(args);
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 {
@@ -19,7 +13,7 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or I
 }
 
 var builder = WebApplication.CreateBuilder();
-builder.Services.AddSingleton(configuration);
+builder.Services.AddSingleton<HomeApp.IConfiguration>(configuration);
 var dataRoot = configuration.DataRoot;
 Directory.CreateDirectory(dataRoot);
 var protection = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(dataRoot, "keys")),
@@ -37,9 +31,9 @@ builder.WebHost.UseStaticWebAssets();
 builder.WebHost.ConfigureKestrel(options =>
 {
     if (configuration.DashboardBindAll)
-        options.ListenAnyIP(5180);
+        options.ListenAnyIP(configuration.DashboardPort);
     else
-        options.ListenLocalhost(5180);
+        options.ListenLocalhost(configuration.DashboardPort);
 });
 builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
     options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));

@@ -15,7 +15,10 @@ h2 { font-size: 1.2rem; }
 .warning { color: #ffb19f; }
 .badge::before { content: ""; display: inline-block; height: 8px; width: 8px; border-radius: 50%; background: currentColor; margin-right: 8px; }
 .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
-.camera-grid > section:only-child { grid-column: 1 / -1; }
+.camera-grid > :only-child { grid-column: 1 / -1; }
+.rotating-camera { position: relative; isolation: isolate; }
+.rotating-camera > section { position: relative; z-index: 1; }
+.rotating-camera > section[data-rotation-standby] { position: absolute; inset: 0; z-index: 0; }
 .camera-grid header { margin: 0; padding: 14px 20px; }
 .rotation-timer { width: 1.25rem; height: 1.25rem; margin-left: .25rem; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; }
 .rotation-timer circle:first-child { opacity: .3; }

@@ -18,10 +18,12 @@ public partial class DeviceVideo
     [Parameter] public string? DashboardRole { get; set; }
     /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
     [Parameter] public string? NextCameraName { get; set; }
+    [Parameter] public bool RotationStandby { get; set; }
+    [Parameter] public string? RotationNotice { get; set; }
     /// <summary>Supplies the identity and duration of the current rotation interval.</summary>
     [Parameter] public (long Id, int Seconds)? RotationTimer { get; set; }
-    /// <summary>Signals that the current rotation interval completed without focus in the tile.</summary>
-    [Parameter] public EventCallback<long> RotationElapsed { get; set; }
+    [Parameter] public EventCallback<long> RotationWarming { get; set; }
+    [Parameter] public EventCallback<(long Id, bool Ready)> RotationElapsed { get; set; }
     [CascadingParameter] private Device Device { get; set; } = default!;
     private OnvifClient? savedCamera;
     private ConnectionParameters? rtspConnection;
@@ -67,16 +69,20 @@ public partial class DeviceVideo
         var video = firstRender ? ConnectAsync() : Task.CompletedTask;
         if (RotationTimer is not { } timer || timer.Id == watchedRotationId) return video;
         watchedRotationId = timer.Id;
-        return Task.WhenAll(video, WatchRotationAsync(timer.Id, lifetime.Token));
+        return Task.WhenAll(video, WatchRotationAsync(timer.Id, rotationRing, lifetime.Token));
     }
 
-    private async Task WatchRotationAsync(long id, CancellationToken cancellation)
+    private async Task WatchRotationAsync(long id, ElementReference ring, CancellationToken cancellation)
     {
         try
         {
-            if (await JS.InvokeAsync<bool>("doorVideo.waitForRotation", cancellation, rotationRing) &&
-                !cancellation.IsCancellationRequested && RotationTimer?.Id == id)
-                await RotationElapsed.InvokeAsync(id);
+            if (!await JS.InvokeAsync<bool>("doorVideo.waitForRotationWarmup", cancellation, ring) ||
+                cancellation.IsCancellationRequested || RotationTimer?.Id != id)
+                return;
+            await RotationWarming.InvokeAsync(id);
+            var ready = await JS.InvokeAsync<bool?>("doorVideo.waitForRotation", cancellation, ring);
+            if (ready is { } result && !cancellation.IsCancellationRequested && RotationTimer?.Id == id)
+                await RotationElapsed.InvokeAsync((id, result));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (JSDisconnectedException) { }
