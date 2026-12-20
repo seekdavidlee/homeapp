@@ -65,7 +65,9 @@ a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
 dashboard**, and save. The full-width dashboard at `/dashboard` loads current
 conditions and the saved forecast range when opened, even if no cameras are
 configured. The 24-hour view shows a fixed **Next hour** card above the
-rotating groups of later hours. In **Settings → Weather**, choose 1–23 additional hours
+rotating groups of later hours. When multiple groups are available, the forecast
+shows the next group's local hours and a progress ring that fills until the switch.
+In **Settings → Weather**, choose 1–23 additional hours
 per group (default **5**) and a rotation interval of 15–30 seconds (default
 **15**). The 48-hour and 7-day views do not rotate.
 

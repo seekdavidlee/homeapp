@@ -34,6 +34,7 @@ public sealed class DashboardWeatherTests
         Assert.AreEqual(expectedRows + 1, Regex.Count(html, "<tr>"));
         StringAssert.Contains(html, heading);
         Assert.AreEqual(range == 1, html.Contains(">Next hour</h3>", StringComparison.Ordinal));
+        Assert.AreEqual(range == 1, html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
         Assert.IsFalse(Regex.IsMatch(html, @"<(button|select|a)\b"));
         StringAssert.Contains(html, "Boston, Massachusetts");
         StringAssert.Contains(html, metric ? "36°C" : "36°F");
@@ -62,6 +63,34 @@ public sealed class DashboardWeatherTests
         Assert.IsTrue(card.Index + card.Length <= table.Index);
         var temperatures = Regex.Matches(table.Value, @"<td>(\d+)°F</td>").Select(match => match.Groups[1].Value).ToArray();
         CollectionAssert.AreEqual(new[] { "38", "39" }, temperatures);
+    }
+
+    [TestMethod]
+    [DataRow(2, 20)]
+    [DataRow(22, 30)]
+    public async Task GivenMultipleForecastGroups_WhenRendered_ShowsNextGroupAndUsesSavedInterval(int groupSize, int seconds)
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        var html = await RenderAsync(Settings with
+        {
+            AdditionalForecastHours = groupSize, ForecastRotationSeconds = seconds
+        }, handler);
+
+        var nextStart = new DateTime(2026, 12, 20, 7, 0, 0).AddHours(groupSize + 2);
+        var nextHours = groupSize == 22 ? $"{nextStart:ddd h tt}" : $"{nextStart:ddd h tt} – {nextStart.AddHours(1):ddd h tt}";
+        StringAssert.Contains(html, $"Next: {nextHours}");
+        StringAssert.Contains(html, $"style=\"--rotation-duration:{seconds}s\"");
+        StringAssert.Contains(html, "aria-label=\"Time until the next forecast group\"");
+    }
+
+    [TestMethod]
+    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowRotationRing()
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        var html = await RenderAsync(Settings with { AdditionalForecastHours = 23 }, handler);
+
+        StringAssert.Contains(html, "Later hours in local time");
+        Assert.IsFalse(html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
     }
 
     [TestMethod]

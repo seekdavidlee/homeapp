@@ -48,8 +48,26 @@
             }
             @if (hourlyRotation is not { LaterPages.Length: 0 })
             {
-                <p>@(units.ForecastDays == 7 ? "7-day forecast" :
-                    units.ForecastDays == 1 ? "24-hour forecast · Later hours" : "48-hour forecast")</p>
+                <p>
+                    @(units.ForecastDays == 7 ? "7-day forecast" :
+                        units.ForecastDays == 1 ? "24-hour forecast · Later hours" : "48-hour forecast")
+                    @if (hourlyRotation is { LaterPages: { Length: > 1 } pages })
+                    {
+                        var nextPage = pages[NextHourlyPage(pages.Length)];
+                        var nextHours = nextPage.Length == 1 ? nextPage[0].LocalTime.ToString("ddd h tt") :
+                            $"{nextPage[0].LocalTime:ddd h tt} – {nextPage[^1].LocalTime:ddd h tt}";
+                        <small>
+                            &middot; Next: @nextHours
+                            <svg @key="hourlyPage" class="rotation-timer" viewBox="0 0 20 20"
+                                 style="--rotation-duration:@(units.ForecastRotationSeconds)s"
+                                 role="img" aria-label="Time until the next forecast group">
+                                <circle cx="10" cy="10" r="8" />
+                                <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
+                                        transform="rotate(-90 10 10)" />
+                            </svg>
+                        </small>
+                    }
+                </p>
                 <div class="dashboard-forecast" role="region" aria-label="Weather forecast" tabindex="0">
                     <table aria-label="@(hourlyRotation is null ? "Forecast in local time" : "Later hours in local time")">
                         <thead>
@@ -134,12 +152,14 @@
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
                 if (cancellationToken.IsCancellationRequested) return;
-                hourlyPage = (hourlyPage + 1) % pageCount;
+                hourlyPage = NextHourlyPage(pageCount);
                 StateHasChanged();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
+
+    private int NextHourlyPage(int pageCount) => (hourlyPage + 1) % pageCount;
 
     private async Task LoadForecastAsync(WeatherPreferences saved)
     {
