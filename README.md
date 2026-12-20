@@ -227,6 +227,9 @@ and all video parts in order. Recording times use the server's local time,
 for example `2026-12-20 2:17 PM`. Repeated triggers within the quiet time extend
 the same session. Use **Refresh** to check for new sessions or pending uploads.
 History starts with new events after upgrading; existing blobs are not imported.
+If SQLite is temporarily unavailable, HomeApp stages recording metadata on disk
+and retries it. New tracked media is removed locally only after upload and a
+successful history update.
 
 When an event starts a recording, HomeApp stages its first decodable frame
 (which can come from the buffered video just before the event) and uploads one

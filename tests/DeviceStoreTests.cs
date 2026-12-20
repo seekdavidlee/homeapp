@@ -45,7 +45,7 @@ public sealed class DeviceStoreTests
         store.AddRecordingPart("session6", 2, "second.mp4");
         store.AddRecordingPart("session6", 1, "first.mp4");
         store.AddRecordingPart("session6", 3, "failed.mp4");
-        store.MarkRecordingUnavailable("failed.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4", unavailable: true);
         const string container = "https://example.blob.core.windows.net/clips";
         store.CompleteThumbnailUpload(action, "session6", container, "front/session6.jpg");
         Assert.IsTrue(store.RecordingHistory(action, 0)[0].HasThumbnail);

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 
@@ -56,6 +57,7 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
         if (!Directory.Exists(folder)) return;
         try
         {
+            if (!thumbnails) PendingRecordingHistory.Retry(folder, store, action.Id, token);
             var sas = store.ActionSas(action);
             var client = new AzureBlobRecordingClient(sas);
             var prefix = BlobDestination.Prefix(action.Prefix);
@@ -91,14 +93,15 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
         {
             logger.LogError(ex, "Could not save upload history for recording action {ActionId}. Will retry.", action.Id);
         }
-        catch (Exception ex) when (ex is CryptographicException or InvalidDataException)
+        catch (CryptographicException ex)
         {
             logger.LogError("Cannot load the destination for recording action {ActionId} ({Reason}). Check its SAS and prefix.",
                 action.Id, ex.GetType().Name);
         }
-        catch (Exception ex) when (ex is RecordingUploadException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is RecordingUploadException or IOException or UnauthorizedAccessException
+            or InvalidDataException or JsonException)
         {
-            logger.LogWarning(ex, "Could not process recording thumbnails for action {ActionId}. Will retry.", action.Id);
+            logger.LogWarning(ex, "Could not process pending recordings for action {ActionId}. Will retry.", action.Id);
         }
     }
 }

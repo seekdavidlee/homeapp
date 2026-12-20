@@ -16,6 +16,7 @@ internal sealed partial class DeviceStore
         command.CommandText = """
             INSERT INTO RecordingSessions (Id, ActionId, Camera, Topic, TriggerTicks)
             VALUES ($id, $action, $camera, $topic, $ticks)
+            ON CONFLICT(Id) DO NOTHING
             """;
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$action", action.ToString("N"));
@@ -25,26 +26,19 @@ internal sealed partial class DeviceStore
         command.ExecuteNonQuery();
     }
 
-    internal void AddRecordingPart(string id, int number, string fileName)
+    internal void AddRecordingPart(string id, int number, string fileName, bool unavailable = false)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO RecordingParts (SessionId, Number, FileName)
-            SELECT Id, $number, $file FROM RecordingSessions WHERE Id=$id
+            INSERT INTO RecordingParts (SessionId, Number, FileName, Unavailable)
+            VALUES ($id, $number, $file, $unavailable)
+            ON CONFLICT(SessionId, Number) DO UPDATE SET Unavailable=1 WHERE excluded.Unavailable=1
             """;
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$number", number);
         command.Parameters.AddWithValue("$file", fileName);
-        command.ExecuteNonQuery();
-    }
-
-    internal void MarkRecordingUnavailable(string fileName)
-    {
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE RecordingParts SET Unavailable=1 WHERE FileName=$file";
-        command.Parameters.AddWithValue("$file", fileName);
+        command.Parameters.AddWithValue("$unavailable", unavailable);
         command.ExecuteNonQuery();
     }
 
@@ -60,7 +54,7 @@ internal sealed partial class DeviceStore
         command.Parameters.AddWithValue("$action", action.ToString("N"));
         command.Parameters.AddWithValue("$container", container);
         command.Parameters.AddWithValue("$blob", blobName);
-        command.ExecuteNonQuery();
+        RequireTrackedUpload(session, command.ExecuteNonQuery());
     }
 
     internal void CompleteRecordingUpload(Guid action, string fileName, string container, string blobName)
@@ -75,7 +69,14 @@ internal sealed partial class DeviceStore
         command.Parameters.AddWithValue("$blob", blobName);
         command.Parameters.AddWithValue("$file", fileName);
         command.Parameters.AddWithValue("$action", action.ToString("N"));
-        command.ExecuteNonQuery();
+        RequireTrackedUpload(fileName, command.ExecuteNonQuery());
+    }
+
+    private static void RequireTrackedUpload(string name, int rows)
+    {
+        // Older queued files can legitimately have no history.
+        if (rows == 0 && name.StartsWith(MotionRecorder.TrackedPrefix, StringComparison.Ordinal))
+            throw new InvalidDataException($"Recording history is not registered for {name}.");
     }
 
     internal List<RecordingSession> RecordingHistory(Guid? action, int page, string? session = null)
