@@ -157,20 +157,64 @@ window.doorVideo = (() => {
             console.error(reason);
         }
     }
-    async function waitForRotation(ring) {
-        if (!ring?.isConnected) return false;
-        const tile = ring.closest("section");
+    function rotationAnimation(ring) {
         const [animation] = ring.querySelector(".rotation-timer-progress").getAnimations();
         if (!animation) throw new Error("Camera rotation animation is unavailable.");
-        try { await animation.finished; }
-        catch (error) {
-            if (error.name === "AbortError" && !ring.isConnected) return false;
-            throw error;
-        }
-        while (ring.isConnected && tile.matches(":focus-within"))
-            await new Promise(resolve => requestAnimationFrame(resolve));
-        return ring.isConnected;
+        return animation;
     }
 
-    return { reset, push, pushMp4, capture, waitForRotation };
+    const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+    async function watchRotation(ring, receiver, id) {
+        if (!ring?.isConnected) return;
+        const animation = rotationAnimation(ring);
+        const endTime = animation.effect.getComputedTiming().endTime;
+        const grace = 5000;
+        const tile = ring.closest("section");
+        while (ring.isConnected &&
+            (animation.currentTime < endTime - grace || tile.matches(":focus-within"))) {
+            await nextPaint();
+        }
+        if (!ring.isConnected) return;
+
+        const tiles = tile.parentElement;
+        let readyPlayback, readyAt, rejectedPlayback;
+        const readPlayback = () => {
+            const marker = tiles.querySelector("[data-rotation-ready]")?.dataset.rotationReady;
+            const playback = marker === undefined ? null : Number(marker);
+            if (playback !== readyPlayback) {
+                readyPlayback = playback;
+                readyAt = performance.now();
+            }
+        };
+        const observer = new MutationObserver(readPlayback);
+        observer.observe(tiles, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-rotation-ready"] });
+        readPlayback();
+
+        let start = animation.startTime;
+        let deadline;
+        try {
+            if (!await receiver.invokeMethodAsync("WarmRotation", id)) return;
+            while (ring.isConnected) {
+                start = animation.startTime ?? start;
+                // Use the animation timeline, not when a throttled frame first notices it ended.
+                if (animation.currentTime >= endTime && start !== null) deadline ??= start + endTime + grace;
+                if (deadline !== undefined && !tile.matches(":focus-within")) {
+                    if (readyPlayback !== null && readyPlayback !== rejectedPlayback && readyAt <= deadline) {
+                        const candidate = readyPlayback;
+                        if (await receiver.invokeMethodAsync("TryAdvanceRotation", id, candidate)) return;
+                        rejectedPlayback = candidate;
+                    } else if (performance.now() >= deadline) {
+                        await receiver.invokeMethodAsync("TryAdvanceRotation", id, null);
+                        return;
+                    }
+                }
+                await nextPaint();
+            }
+        } finally {
+            observer.disconnect();
+        }
+    }
+
+    return { reset, push, pushMp4, capture, watchRotation };
 })();

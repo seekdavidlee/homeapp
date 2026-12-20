@@ -1,0 +1,249 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@using System.Text.Json
+@inject DeviceStore Store
+@inject WeatherForecast Forecasts
+@inject TimeProvider Clock
+@implements IDisposable
+
+@if (preferences is not null || settingsFailed)
+{
+    <section class="panel dashboard-weather" aria-labelledby="dashboard-weather-heading">
+        <header>
+            <div>
+                <h2 id="dashboard-weather-heading">Weather</h2>
+                @if (preferences is { } saved)
+                {
+                    <div>@saved.Location.City, @saved.Location.State</div>
+                }
+            </div>
+        </header>
+        @if (settingsFailed)
+        {
+            <p role="alert" class="warning">Could not load weather settings. Check database storage.</p>
+        }
+        else if (loading)
+        {
+            <p role="status">Loading weather…</p>
+        }
+        else if (error is not null)
+        {
+            <p role="alert" class="warning">@error</p>
+        }
+        else if (forecast is { } weather && preferences is { } units)
+        {
+            <p>
+                <strong>@Temperature(weather.Current.Temperature)</strong> · @weather.Current.Description ·
+                Wind @($"{weather.Current.Wind:0} {(units.KilometersPerHour ? "km/h" : "mph")}")
+            </p>
+            <p>Current conditions as of @weather.Current.LocalTime.ToString("g") (local time)</p>
+            @if (hourlyRotation is { } rotation)
+            {
+                var nextHour = rotation.NextHour;
+                <section class="dashboard-next-hour" aria-labelledby="dashboard-next-hour-heading">
+                    <h3 id="dashboard-next-hour-heading">Next hour</h3>
+                    <p>
+                        <time datetime="@nextHour.LocalTime.ToString("s")">@nextHour.LocalTime.ToString("ddd h tt")</time> ·
+                        <strong>@Temperature(nextHour.Temperature)</strong> · Precipitation chance: @Precipitation(nextHour.RainChance)
+                    </p>
+                </section>
+            }
+            @if (hourlyRotation is not { LaterPages.Length: 0 })
+            {
+                <p>
+                    @(units.ForecastDays == 7 ? "7-day forecast" :
+                        units.ForecastDays == 1 ? "24-hour forecast · Later hours" : "48-hour forecast")
+                    @if (hourlyRotation is { LaterPages: { Length: > 1 } pages })
+                    {
+                        var nextPage = pages[(HourlyPage(pages.Length) + 1) % pages.Length];
+                        var nextHours = nextPage.Length == 1 ? nextPage[0].LocalTime.ToString("ddd h tt") :
+                            $"{nextPage[0].LocalTime:ddd h tt} – {nextPage[^1].LocalTime:ddd h tt}";
+                        <small>
+                            &middot; Next: @nextHours
+                            @if (!rotationPaused)
+                            {
+                                <svg @key="rotationTick" class="rotation-timer" viewBox="0 0 20 20"
+                                     style="--rotation-duration:@(units.ForecastRotationSeconds)s"
+                                     role="img" aria-label="Time until the next forecast group">
+                                    <circle cx="10" cy="10" r="8" />
+                                    <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
+                                            transform="rotate(-90 10 10)" />
+                                </svg>
+                            }
+                        </small>
+                        <button type="button" @onclick="ToggleRotation">@(rotationPaused ? "Resume forecast rotation" : "Pause forecast rotation")</button>
+                    }
+                </p>
+                <div class="dashboard-forecast" role="region" aria-label="Weather forecast" tabindex="0">
+                    <table aria-label="@(hourlyRotation is null ? "Forecast in local time" : "Later hours in local time")">
+                        <thead>
+                            <tr><th scope="col">Local time</th><th scope="col">@(units.ForecastDays == 7 ? "High / Low" : "Temperature")</th><th scope="col">Precipitation chance</th></tr>
+                        </thead>
+                        <tbody>
+                            @if (units.ForecastDays == 7)
+                            {
+                                @foreach (var day in weather.Daily)
+                                {
+                                    <tr>
+                                        <th scope="row">@day.LocalDate.ToString("ddd, MMM d")</th>
+                                        <td>@Temperature(day.High) / @Temperature(day.Low)</td>
+                                        <td>@Precipitation(day.RainChance)</td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                @foreach (var hour in hourlyRotation is { } rotating
+                                    ? rotating.LaterPages[HourlyPage(rotating.LaterPages.Length)] : weather.Hourly)
+                                {
+                                    <tr>
+                                        <th scope="row">@hour.LocalTime.ToString("ddd h tt")</th>
+                                        <td>@Temperature(hour.Temperature)</td>
+                                        <td>@Precipitation(hour.RainChance)</td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        @if (!settingsFailed)
+        {
+            <p>Weather data by Open-Meteo.</p>
+        }
+    </section>
+}
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private WeatherPreferences? preferences;
+    private WeatherForecast.Forecast? forecast;
+    private (WeatherForecast.ForecastHour NextHour, WeatherForecast.ForecastHour[][] LaterPages)? hourlyRotation;
+    private long rotationTick;
+    private PeriodicTimer? rotationTimer;
+    private bool rotationPaused;
+    private bool loading, settingsFailed;
+    private string? error;
+
+    protected override Task OnInitializedAsync()
+    {
+        try
+        {
+            if (Store.GetWeatherPreferences() is { Enabled: true } saved)
+            {
+                preferences = saved;
+                return LoadForecastAsync(saved);
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            settingsFailed = true;
+        }
+        return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (preferences is not { } saved) return;
+
+        var cancellationToken = lifetime.Token;
+        var rotation = Task.CompletedTask;
+        if (!rotationPaused && rotationTimer is null && hourlyRotation is { LaterPages.Length: > 1 })
+        {
+            rotation = RotateAsync(saved.ForecastRotationSeconds);
+        }
+        if (firstRender)
+            await Task.WhenAll(rotation, RefreshAsync(saved, cancellationToken));
+        else
+            await rotation;
+    }
+
+    private async Task RefreshAsync(WeatherPreferences saved, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                await LoadForecastAsync(saved);
+                if (!cancellationToken.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    private async Task RotateAsync(int seconds)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(seconds), Clock);
+        rotationTimer = timer;
+        try
+        {
+            while (await timer.WaitForNextTickAsync() && rotationTimer == timer && hourlyRotation is { LaterPages.Length: > 1 })
+            {
+                rotationTick++;
+                StateHasChanged();
+            }
+        }
+        finally
+        {
+            if (rotationTimer == timer) rotationTimer = null;
+        }
+    }
+
+    private void ToggleRotation()
+    {
+        rotationPaused = !rotationPaused;
+        if (rotationPaused) StopRotation();
+    }
+
+    private void StopRotation()
+    {
+        var timer = rotationTimer;
+        rotationTimer = null;
+        timer?.Dispose();
+    }
+
+    private int HourlyPage(int pageCount) => (int)(rotationTick % pageCount);
+
+    private async Task LoadForecastAsync(WeatherPreferences saved)
+    {
+        var cancellationToken = lifetime.Token;
+        loading = forecast is null && error is null;
+        try
+        {
+            var weather = await Forecasts.GetAsync(saved, cancellationToken);
+            if (cancellationToken.IsCancellationRequested) return;
+            if (saved.ForecastDays == 1)
+            {
+                hourlyRotation = weather.GetHourlyRotation(saved.AdditionalForecastHours);
+                if (hourlyRotation is not { LaterPages.Length: > 1 }) StopRotation();
+            }
+            forecast = weather;
+            error = null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+        {
+            forecast = null;
+            hourlyRotation = null;
+            StopRotation();
+            rotationTick = 0;
+            error = "Open-Meteo weather is unavailable.";
+        }
+        finally { loading = false; }
+    }
+
+    private string Temperature(double? value) =>
+        value is { } temperature ? $"{temperature:0}°{(preferences?.Celsius == true ? "C" : "F")}" : "Unavailable";
+
+    private static string Precipitation(int? chance) => chance is { } percent ? $"{percent}%" : "Unavailable";
+
+    public void Dispose()
+    {
+        StopRotation();
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

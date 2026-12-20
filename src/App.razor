@@ -6,6 +6,7 @@
 @page "/database/restore"
 @page "/actions"
 @page "/settings"
+@page "/settings/weather"
 @using Microsoft.AspNetCore.Components.Web
 <!DOCTYPE html>
 <html lang="en">
@@ -14,7 +15,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
         "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
@@ -22,19 +23,28 @@
     @if (SettingsPage)
     {
         <main class="integrations">
-            <MainNavigation Current="Settings" />
+            <MainNavigation Current="Settings" ChildPageSelected="WeatherPage">
+                <a href="/settings/weather" aria-current="@(WeatherPage ? "page" : null)">Weather</a>
+            </MainNavigation>
             <div>
-                <header><div><small>HOMEAPP / SETTINGS</small><h1>Settings</h1></div></header>
+                <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : "Settings")</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <DashboardPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <section class="panel">
-                    <h2>Browser sound</h2>
-                    <p>Alerts for all saved devices are on by default. This setting applies to all HomeApp tabs in this browser.</p>
-                    <div class="sound-controls">
-                        <button type="button" data-enable-sound aria-pressed="true">Disable sound</button>
-                        <span role="status" data-sound-status></span>
-                    </div>
-                </section>
+                @if (WeatherPage)
+                {
+                    <DashboardWeatherPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                }
+                else
+                {
+                    <DashboardPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                    <section class="panel">
+                        <h2>Browser sound</h2>
+                        <p>Alerts for all saved devices are on by default. This setting applies to all HomeApp tabs in this browser.</p>
+                        <div class="sound-controls">
+                            <button type="button" data-enable-sound aria-pressed="true">Disable sound</button>
+                            <span role="status" data-sound-status></span>
+                        </div>
+                    </section>
+                }
             </div>
         </main>
     }
@@ -53,8 +63,9 @@
     }
     else if (TilesOnlyPage)
     {
-        <main class="camera-wall" aria-label="Live cameras">
+        <main class="camera-wall" aria-label="Full-width dashboard">
             <Dashboard TilesOnly="true" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+            <DashboardWeather @rendermode="new InteractiveServerRenderMode(prerender: false)" />
         </main>
     }
     else
@@ -78,6 +89,7 @@
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
     private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
+    private bool WeatherPage => Context.Request.Path.StartsWithSegments("/settings/weather");
     private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");
     private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
         ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;

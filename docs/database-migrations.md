@@ -12,6 +12,11 @@ device store, not from environment settings.
 
 SQLite stores device integrations, diagnostics, action configuration and
 dashboard preferences. The recording queue lives on disk outside the database.
+Rolling back the weather preferences migration discards the saved weather
+location, coordinate override, and display preferences, but leaves camera
+settings intact.
+Rolling back only the forecast rotation migration discards the group size
+and rotation interval but preserves other weather settings.
 
 ASP.NET Core Data Protection protects passwords and recording SAS URLs using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,

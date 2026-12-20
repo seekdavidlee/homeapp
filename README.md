@@ -20,6 +20,17 @@ Open <http://localhost:5180> on the same computer. No `.env` file or camera
 is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
+To listen on a different port, pass `--port` after the `dotnet run` separator
+or set `PORT`:
+
+```shell
+dotnet run --project src/HomeApp.csproj -- --port 8080
+PORT=8080 dotnet run --project src/HomeApp.csproj
+```
+
+Open <http://localhost:8080> for either example. `--port` takes precedence
+over `PORT`, and the default is `5180`.
+
 The dashboard keeps the main camera visible and cycles through the other
 cameras by display name in a second tile. Choose **Set as main camera** on
 a saved camera's **Devices** page. Until you choose one, or if the chosen
@@ -28,17 +39,48 @@ camera, the second tile is hidden. With two cameras, both stay visible.
 When the second tile rotates, its header shows which camera is next and a
 progress ring fills until the switch. Both the countdown and rotation pause
 while focus is inside the rotating tile and resume when focus leaves.
+The next feed starts connecting five seconds before the switch. The current
+feed stays visible until the next feed has video; if it is still not ready
+five seconds after the countdown ends, rotation skips it. If focus enters
+the tile after the countdown ends, the cutoff still applies, but the
+dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
-If a connection fails, select **Reconnect** on that tile.
-Select a camera name to open its details.
+On the home page (`/`), select **Reconnect** if a connection fails, or select a
+camera name to open its details.
 
-For a full-width view without the sidebar or heading, open
+For a full-width, read-only view without the sidebar or heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
-and stream preferences. The full-width view is empty until you add a camera.
+and stream preferences. On the full-width view, Tab to the rotating camera tile
+to pause it, and move focus away to resume. The full-width view is empty if no
+cameras are configured and weather is off.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Set up dashboard weather
+
+In the sidebar, go to **Settings → Weather** and enter a five-digit US ZIP code,
+select **Look up ZIP code**, then confirm the city and state. Choose units and
+a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
+dashboard**, and save. The full-width dashboard at `/dashboard` loads current
+conditions and the saved forecast range when opened and refreshes them every
+15 minutes while open, even if no cameras are configured. The 24-hour view
+shows a fixed **Next hour** card above the
+rotating groups of later hours. When multiple groups are available, the forecast
+shows the next group's local hours and a progress ring that fills until the switch.
+Use **Pause forecast rotation** to keep the current group on screen and
+**Resume forecast rotation** to start a new countdown. This does not stop the
+15-minute weather refresh.
+In **Settings → Weather**, choose 1–23 additional hours
+per group (default **5**) and a rotation interval of 15–30 seconds (default
+**15**). The 48-hour and 7-day views do not rotate.
+
+HomeApp saves these preferences in local SQLite storage. It sends the entered
+ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
+and uses the confirmed ZIP location's representative coordinates and time zone
+for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
+are reserved for official NWS alerts, which are not displayed yet.
 
 ## Configure dashboard storage and network access
 
@@ -51,6 +93,8 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   for same-PC use with .NET. The Docker image sets it to `true` internally.
 * `HOMEAPP_DASHBOARD_HOST` allows one additional hostname or IPv4 address
   in dashboard requests. Omit the scheme, port and path.
+* `PORT` sets the dashboard listen port (`1`–`65535`). Some hosting platforms
+  already set `PORT`, so check its value if HomeApp listens on an unexpected port.
 
 For direct LAN access with .NET, set both network options and use the
 configured hostname or IP address in your browser. The dashboard has no
@@ -235,6 +279,11 @@ on the Docker host. Keep the port published to `127.0.0.1` unless you need
 LAN access. The container needs network access to the cameras' ONVIF
 and RTSP services.
 
+To change only the host port, use `-p 127.0.0.1:8080:5180` without setting
+`PORT`. Docker does not reserve `PORT`; if you pass `--env PORT=8080` or
+append `--port 8080` to the image name, HomeApp listens on `8080` inside the
+container, so the right-hand port in `-p` must also be `8080`.
+
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
 your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
@@ -264,14 +313,27 @@ or a network connection.
 dotnet test tests/HomeApp.Tests.csproj
 ```
 
+With Node.js, run the JavaScript camera rotation tests:
+
+```shell
+node --test tests/CameraRotation.test.cjs
+```
+
 GitHub Actions runs the unit tests on every branch push. Release Promotion
 runs the same tests against the merged commit and requires them to pass
 before tagging the release or building its container image.
 
-## Commit changes and open a pull request
+## Create an issue branch, commit changes, and open a pull request
 
-These skills run PowerShell 7.4+ scripts. Pull requests also require
-authenticated GitHub CLI (`gh`).
+These skills run PowerShell 7.4+ scripts. Issue branches and pull requests
+also require authenticated GitHub CLI (`gh`).
+
+Run `/create-issue-branch 17 feature dashboard-camera-rotation` to create a
+local branch from the selected release tip. Issue branches use
+`<type>/<issue-number>-<slug>` with a lowercase hyphenated slug and a
+49-character limit for the full name. The allowed types are `feature`, `fix`,
+`doc`, and `refactor`. The skill asks you to choose a release base when there
+isn't exactly one active release.
 
 In Copilot, run `/commit-and-push` to review selected task files, preview the
 commit and destination, and commit and push after approval. Unrelated changes

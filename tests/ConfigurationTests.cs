@@ -37,6 +37,7 @@ public sealed class ConfigurationTests
 
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
+        Assert.AreEqual(5180, config.DashboardPort);
     }
 
     [TestMethod]
@@ -80,6 +81,7 @@ public sealed class ConfigurationTests
         File.WriteAllText(_envPath, """
             HOMEAPP_DASHBOARD_HOST=homeapp.test
             HOMEAPP_DASHBOARD_BIND_ALL=true
+            PORT=8080
             """);
 
         using var client = new HttpClient();
@@ -87,11 +89,47 @@ public sealed class ConfigurationTests
 
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
+        Assert.AreEqual(8080, config.DashboardPort);
+    }
+
+    [TestMethod]
+    [DataRow(null, 8081)]
+    [DataRow("--port", 8082)]
+    [DataRow("--port=8082", 8082)]
+    public async Task GivenMultiplePortSources_WhenStarted_UsesHighestPriority(string? option, int expected)
+    {
+        File.WriteAllText(_envPath, "PORT=8080");
+        using var client = new HttpClient();
+        string[] args = option switch
+        {
+            null => [],
+            "--port" => ["--port", "8082"],
+            _ => [option]
+        };
+
+        var config = await Configuration.LoadAsync(_envPath, key => key == "PORT" ? "8081" : null, client, args);
+
+        Assert.AreEqual(expected, config.DashboardPort);
+    }
+
+    [TestMethod]
+    [DataRow("--port")]
+    [DataRow("--port=65536")]
+    [DataRow("--urls")]
+    public async Task GivenInvalidCommandLine_WhenStarted_RejectsArguments(string option)
+    {
+        using var client = new HttpClient();
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
+            () => Configuration.LoadAsync(_envPath, _ => null, client, [option]));
+
+        StringAssert.Contains(error.Message, "--port");
     }
 
     [TestMethod]
     [DataRow("HOMEAPP_DATA_ROOT", "relative")]
     [DataRow("HOMEAPP_DASHBOARD_HOST", "http://homeapp.test:5180")]
+    [DataRow("PORT", "0")]
+    [DataRow("PORT", "not-a-port")]
     public async Task GivenInvalidDashboardSetting_WhenStarted_RejectsSetting(string setting, string value)
     {
         using var client = new HttpClient();
