@@ -89,7 +89,9 @@ a { color: #72ebc8; }
 }
 .weather-zip-lookup { display: grid; gap: 8px; margin-bottom: 8px; }
 .dashboard-weather { margin-top: 16px; }
-.dashboard-weather header { margin-bottom: 0; }
+.dashboard-weather > p:first-child { margin-top: 0; }
+.dashboard-weather-summary { overflow-wrap: anywhere; }
+.camera-grid > .dashboard-weather-summary header { margin: 0; padding: 0; }
 .dashboard-next-hour { width: fit-content; padding: 12px 16px; border-inline-start: 4px solid #72ebc8; background: #0e151b; }
 .dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
 .dashboard-next-hour p { margin: 0; }
@@ -101,7 +103,11 @@ a { color: #72ebc8; }
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
+@media (width > 860px) {
+    .camera-grid:has(> .rotating-camera + .dashboard-weather-summary) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 860px) {
+    .rotating-camera + .dashboard-weather-summary { grid-column: 1 / -1; }
     .integrations { grid-template-columns: minmax(0, 1fr); }
     .integrations nav { border-right: none; border-bottom: 1px solid #293640; padding: 0 0 12px; }
 }

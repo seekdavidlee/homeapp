@@ -38,6 +38,7 @@ public sealed class ConfigurationTests
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
         Assert.AreEqual(5180, config.DashboardPort);
+        Assert.AreEqual(TimeSpan.FromMinutes(30), config.WeatherCacheDuration);
     }
 
     [TestMethod]
@@ -82,6 +83,7 @@ public sealed class ConfigurationTests
             HOMEAPP_DASHBOARD_HOST=homeapp.test
             HOMEAPP_DASHBOARD_BIND_ALL=true
             PORT=8080
+            HOMEAPP_WEATHER_CACHE_MINUTES=5
             """);
 
         using var client = new HttpClient();
@@ -90,6 +92,7 @@ public sealed class ConfigurationTests
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
         Assert.AreEqual(8080, config.DashboardPort);
+        Assert.AreEqual(TimeSpan.FromMinutes(5), config.WeatherCacheDuration);
     }
 
     [TestMethod]
@@ -130,6 +133,9 @@ public sealed class ConfigurationTests
     [DataRow("HOMEAPP_DASHBOARD_HOST", "http://homeapp.test:5180")]
     [DataRow("PORT", "0")]
     [DataRow("PORT", "not-a-port")]
+    [DataRow("HOMEAPP_WEATHER_CACHE_MINUTES", "0")]
+    [DataRow("HOMEAPP_WEATHER_CACHE_MINUTES", "0.5")]
+    [DataRow("HOMEAPP_WEATHER_CACHE_MINUTES", "71583")]
     public async Task GivenInvalidDashboardSetting_WhenStarted_RejectsSetting(string setting, string value)
     {
         using var client = new HttpClient();

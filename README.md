@@ -49,7 +49,7 @@ Both settings are shared across dashboard sessions. Narrow screens stack the til
 On the home page (`/`), select **Reconnect** if a connection fails, or select a
 camera name to open its details.
 
-For a full-width, read-only view without the sidebar or heading, open
+For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
 and stream preferences. On the full-width view, Tab to the rotating camera tile
 to pause it, and move focus away to resume. The full-width view is empty if no
@@ -64,14 +64,17 @@ In the sidebar, go to **Settings → Weather** and enter a five-digit US ZIP cod
 select **Look up ZIP code**, then confirm the city and state. Choose units and
 a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
 dashboard**, and save. The full-width dashboard at `/dashboard` loads current
-conditions and the saved forecast range when opened and refreshes them every
-15 minutes while open, even if no cameras are configured. The 24-hour view
-shows a fixed **Next hour** card above the
-rotating groups of later hours. When multiple groups are available, the forecast
-shows the next group's local hours and a progress ring that fills until the switch.
-Use **Pause forecast rotation** to keep the current group on screen and
-**Resume forecast rotation** to start a new countdown. This does not stop the
-15-minute weather refresh.
+conditions and the saved forecast range when opened, even if no cameras are
+configured. Dashboards on the same server share an in-memory forecast when the
+location, time zone, and units match. Open dashboards refresh when that forecast
+expires (30 minutes after it was requested by default). Set
+`HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
+the city and current conditions appear beside the cameras on wide screens and below them
+on narrower screens when both camera tiles are present. The 24-hour view also
+shows a fixed **Next hour** card in this summary. The forecast stays at the bottom
+of the dashboard. When multiple groups are available, the forecast
+shows the next group's local hours and a progress ring that fills until the
+forecast switches automatically.
 In **Settings → Weather**, choose 1–23 additional hours
 per group (default **5**) and a rotation interval of 15–30 seconds (default
 **15**). The 48-hour and 7-day views do not rotate.
@@ -95,6 +98,8 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   in dashboard requests. Omit the scheme, port and path.
 * `PORT` sets the dashboard listen port (`1`–`65535`). Some hosting platforms
   already set `PORT`, so check its value if HomeApp listens on an unexpected port.
+* `HOMEAPP_WEATHER_CACHE_MINUTES` sets the weather cache and dashboard refresh
+  interval in whole minutes (`1`–`71582`, default `30`).
 
 For direct LAN access with .NET, set both network options and use the
 configured hostname or IP address in your browser. The dashboard has no

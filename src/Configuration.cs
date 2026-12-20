@@ -5,6 +5,9 @@ namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
+    internal static readonly TimeSpan DefaultWeatherCacheDuration = TimeSpan.FromMinutes(30);
+    private const int MaxWeatherCacheMinutes = (int)((uint.MaxValue - 1) / 60_000);
+
     internal static async Task<Configuration> LoadAsync(string[] args)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -55,6 +58,9 @@ internal sealed class Configuration : IConfiguration
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
         DashboardPort = portOverride ?? (ReadSetting("PORT") is { } port ? ParsePort(port, "PORT") : 5180);
+        WeatherCacheDuration = ReadSetting("HOMEAPP_WEATHER_CACHE_MINUTES") is { } weatherCacheMinutes
+            ? ParseWeatherCacheDuration(weatherCacheMinutes)
+            : DefaultWeatherCacheDuration;
         DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
                 Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
@@ -65,7 +71,16 @@ internal sealed class Configuration : IConfiguration
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
     internal int DashboardPort { get; }
+    internal TimeSpan WeatherCacheDuration { get; }
     public string DataRoot { get; }
+
+    private static TimeSpan ParseWeatherCacheDuration(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+            minutes is < 1 or > MaxWeatherCacheMinutes)
+            throw new InvalidDataException($"Set HOMEAPP_WEATHER_CACHE_MINUTES to a whole number from 1 to {MaxWeatherCacheMinutes}.");
+        return TimeSpan.FromMinutes(minutes);
+    }
 
     private static int ParsePort(string value, string setting)
     {

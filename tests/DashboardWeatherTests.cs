@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
@@ -24,6 +25,44 @@ public sealed class DashboardWeatherTests
     public void Cleanup() => root.Delete(recursive: true);
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task FullWidthDashboard_PutsOnlyTheEnabledWeatherSummaryBesideBothCameras(bool enabled)
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"), _ => null, client);
+        await using var services = CreateRegistrations(Settings with { Enabled = enabled }, handler, TimeProvider.System)
+            .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
+        var store = services.GetRequiredService<DeviceStore>();
+        store.Save(null, "Front door", "RTSP", "rtsp://192.168.1.1/live", "", "");
+        store.Save(null, "Back door", "RTSP", "rtsp://192.168.1.2/live", "", "");
+
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Dashboard.TilesOnly)] = true });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            WebUtility.HtmlDecode((await renderer.RenderComponentAsync<Dashboard>(parameters)).ToHtmlString()));
+
+        var grid = Regex.Match(html, """<div class="camera-grid">[\s\S]*?</div>\s*(?=<section class="panel dashboard-weather"|$)""");
+        StringAssert.Contains(grid.Value, "Main camera");
+        StringAssert.Contains(grid.Value, "Rotating camera");
+        if (enabled)
+        {
+            StringAssert.Matches(grid.Value, new Regex(
+                """class="rotating-camera"[\s\S]*?</section>\s*</div>\s*<section class="panel dashboard-weather-summary"[\s\S]*Boston, Massachusetts[\s\S]*36°F[\s\S]*Next hour"""));
+            Assert.IsFalse(grid.Value.Contains("<table", StringComparison.Ordinal));
+            StringAssert.Matches(html[(grid.Index + grid.Length)..], new Regex(
+                """class="panel dashboard-weather"[\s\S]*class="rotation-timer"[\s\S]*<table aria-label="Later hours in local time">"""));
+        }
+        else
+        {
+            Assert.IsFalse(html.Contains("dashboard-weather", StringComparison.Ordinal));
+            Assert.IsNull(handler.Request);
+        }
+    }
+
+    [TestMethod]
     [DataRow(1, 5, false, "24-hour forecast")]
     [DataRow(2, 48, true, "48-hour forecast")]
     [DataRow(7, 7, false, "7-day forecast")]
@@ -37,8 +76,7 @@ public sealed class DashboardWeatherTests
         StringAssert.Contains(html, heading);
         Assert.AreEqual(range == 1, html.Contains(">Next hour</h3>", StringComparison.Ordinal));
         Assert.AreEqual(range == 1, html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-        Assert.AreEqual(range == 1, html.Contains(">Pause forecast rotation</button>", StringComparison.Ordinal));
-        Assert.IsFalse(Regex.IsMatch(html, @"<(select|a)\b"));
+        Assert.IsFalse(Regex.IsMatch(html, @"<(button|select|a)\b"));
         StringAssert.Contains(html, "Boston, Massachusetts");
         StringAssert.Contains(html, metric ? "36°C" : "36°F");
         StringAssert.Contains(html, metric ? "Wind 12 km/h" : "Wind 12 mph");
@@ -87,18 +125,17 @@ public sealed class DashboardWeatherTests
     }
 
     [TestMethod]
-    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowRotationControls()
+    public async Task GivenOneForecastGroup_WhenRendered_DoesNotShowCountdown()
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var html = await RenderAsync(Settings with { AdditionalForecastHours = 23 }, handler);
 
         StringAssert.Contains(html, "Later hours in local time");
         Assert.IsFalse(html.Contains("class=\"rotation-timer\"", StringComparison.Ordinal));
-        Assert.IsFalse(html.Contains(">Pause forecast rotation</button>", StringComparison.Ordinal));
     }
 
     [TestMethod]
-    public async Task GivenRotatingForecast_WhenPausedAndResumed_KeepsGroupUntilNextCountdown()
+    public async Task GivenRotatingForecast_WhenCountdownsEnd_AdvancesAutomatically()
     {
         using var handler = new ForecastHandler(ForecastResponse);
         var clock = new DashboardClock();
@@ -109,15 +146,7 @@ public sealed class DashboardWeatherTests
 
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
-        await renderer.ClickAsync(component);
-        Assert.IsTrue(await renderer.HasTextAsync(component, "Resume forecast rotation"));
-        Assert.IsFalse(await renderer.HasAttributeAsync(component, "class", "rotation-timer"));
-        Assert.IsFalse(clock.IsRunning(interval));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
-
-        await renderer.ClickAsync(component);
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "class", "rotation-timer"));
-        Assert.IsTrue(await renderer.HasTextAsync(component, "43°F"));
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsTrue(await renderer.HasTextAsync(component, "48°F"));
         Assert.IsFalse(await renderer.HasTextAsync(component, "43°F"));
@@ -127,14 +156,72 @@ public sealed class DashboardWeatherTests
     public async Task Given24HourForecast_WhenGrouped_PinsUpcomingHourAndIncludesPartialFinalGroup()
     {
         using var handler = new ForecastHandler(ForecastResponse);
-        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.open-meteo.com/") };
-        var weather = await new WeatherForecast(client).GetAsync(Settings, CancellationToken.None);
+        await using var services = CreateServices(Settings, handler, TimeProvider.System);
+        var weather = await services.GetRequiredService<WeatherForecast>().GetAsync(Settings, CancellationToken.None);
 
         var (nextHour, pages) = weather.GetHourlyRotation(5);
 
         Assert.AreEqual(weather.Hourly[1], nextHour);
         CollectionAssert.AreEqual(new[] { 5, 5, 5, 5, 3 }, pages.Select(page => page.Length).ToArray());
         CollectionAssert.AreEqual(weather.Hourly[2..25], pages.SelectMany(page => page).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(null, 30)]
+    [DataRow("5", 5)]
+    public async Task ForecastRequestsInDifferentScopes_ShareAnInFlightRequestAndReuseItUntilExpiry(
+        string? configuredMinutes, int expectedMinutes)
+    {
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new ForecastHandler(ForecastResponse, response.Task);
+        using var configClient = new HttpClient();
+        var configuration = await Configuration.LoadAsync(Path.Combine(root.FullName, ".env"),
+            key => key == "HOMEAPP_WEATHER_CACHE_MINUTES" ? configuredMinutes : null, configClient);
+        var clock = new DashboardClock();
+        await using var services = CreateServices(Settings, handler, clock, configuration.WeatherCacheDuration);
+        using var firstScope = services.CreateScope();
+        using var secondScope = services.CreateScope();
+        using var canceled = new CancellationTokenSource();
+        var first = firstScope.ServiceProvider.GetRequiredService<WeatherForecast>();
+        var second = secondScope.ServiceProvider.GetRequiredService<WeatherForecast>();
+
+        var firstLoad = first.GetAsync(Settings, canceled.Token);
+        var secondLoad = second.GetAsync(Settings with { ForecastDays = 7 }, CancellationToken.None);
+        canceled.Cancel();
+        response.SetResult();
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => firstLoad);
+        var forecast = await secondLoad;
+
+        clock.Advance(TimeSpan.FromMinutes(expectedMinutes) - TimeSpan.FromTicks(1));
+        Assert.AreSame(forecast, await first.GetAsync(Settings, CancellationToken.None));
+        Assert.AreEqual(1, handler.RequestCount);
+        clock.Advance(TimeSpan.FromTicks(1));
+
+        Assert.AreNotSame(forecast, await second.GetAsync(Settings, CancellationToken.None));
+        Assert.AreEqual(2, handler.RequestCount);
+    }
+
+    [TestMethod]
+    public async Task DifferentForecastLocationsTimeZonesAndUnits_DoNotShareCacheEntries()
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        await using var services = CreateServices(Settings, handler, TimeProvider.System);
+        var forecasts = services.GetRequiredService<WeatherForecast>();
+        var original = await forecasts.GetAsync(Settings, CancellationToken.None);
+
+        WeatherPreferences[] variants =
+        [
+            Settings with { Location = Settings.Location with { Latitude = 43 } },
+            Settings with { Location = Settings.Location with { Longitude = -72 } },
+            Settings with { Location = Settings.Location with { TimeZone = "America/Chicago" } },
+            Settings with { Celsius = true },
+            Settings with { KilometersPerHour = true }
+        ];
+        foreach (var variant in variants)
+            Assert.AreNotSame(original, await forecasts.GetAsync(variant, CancellationToken.None));
+
+        Assert.AreSame(original, await forecasts.GetAsync(Settings, CancellationToken.None));
+        Assert.AreEqual(variants.Length + 1, handler.RequestCount);
     }
 
     [TestMethod]
@@ -175,18 +262,47 @@ public sealed class DashboardWeatherTests
             _ => ForecastResponse(rainChanceHours: 48, observedHour: 1)
         });
         var clock = new DashboardClock();
-        await using var services = CreateServices(Settings, handler, clock);
+        var interval = TimeSpan.FromMinutes(5);
+        await using var services = CreateServices(Settings, handler, clock, interval);
         await using var renderer = new InteractiveRenderer(services);
         var component = await renderer.StartAsync<DashboardWeather>();
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
 
-        await renderer.WaitForUpdateAsync(() => clock.Tick(TimeSpan.FromMinutes(15)));
+        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsFalse(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "role", "alert"));
 
-        await renderer.WaitForUpdateAsync(() => clock.Tick(TimeSpan.FromMinutes(15)));
+        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T09:00:00"));
         Assert.IsFalse(await renderer.HasAttributeAsync(component, "role", "alert"));
+    }
+
+    [TestMethod]
+    [DataRow(0, 2)]
+    [DataRow(10, 0)]
+    public async Task OpenDashboard_RefreshesAtSharedCacheExpiry_EvenAfterADelayedTickOrCacheHit(
+        int cachedMinutes, int delayedSeconds)
+    {
+        using var handler = new ForecastHandler(ForecastResponse);
+        var clock = new DashboardClock();
+        var interval = TimeSpan.FromMinutes(30);
+        await using var services = CreateServices(Settings, handler, clock, interval);
+        if (cachedMinutes > 0)
+        {
+            await services.GetRequiredService<WeatherForecast>().GetAsync(Settings, CancellationToken.None);
+            clock.Advance(TimeSpan.FromMinutes(cachedMinutes));
+        }
+
+        await using var renderer = new InteractiveRenderer(services);
+        await renderer.StartAsync<DashboardWeather>();
+        Assert.AreEqual(1, handler.RequestCount);
+
+        var firstDelay = interval - TimeSpan.FromMinutes(cachedMinutes);
+        await renderer.WaitForUpdateAsync(() => clock.Tick(firstDelay, TimeSpan.FromSeconds(delayedSeconds)));
+        Assert.AreEqual(2, handler.RequestCount);
+
+        await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
+        Assert.AreEqual(3, handler.RequestCount);
     }
 
     [TestMethod]
@@ -217,15 +333,25 @@ public sealed class DashboardWeatherTests
             WebUtility.HtmlDecode((await renderer.RenderComponentAsync<DashboardWeather>()).ToHtmlString()));
     }
 
-    private ServiceProvider CreateServices(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock)
+    private ServiceProvider CreateServices(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock,
+        TimeSpan? cacheDuration = null) =>
+        CreateRegistrations(preferences, handler, clock, cacheDuration).BuildServiceProvider();
+
+    private IServiceCollection CreateRegistrations(WeatherPreferences? preferences, ForecastHandler handler, TimeProvider clock,
+        TimeSpan? cacheDuration = null)
     {
         var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
             DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
         store.Initialize();
         if (preferences is not null) store.SaveWeatherPreferences(preferences);
-        return new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
+        var services = new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
-            .AddSingleton<WeatherForecast>().AddSingleton<WeatherGeocoding>().BuildServiceProvider();
+            .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
+                clock, cacheDuration ?? Configuration.DefaultWeatherCacheDuration))
+            .AddSingleton<WeatherGeocoding>();
+        services.AddHttpClient(nameof(WeatherForecast), client => client.BaseAddress = new Uri("https://api.open-meteo.com/"))
+            .ConfigurePrimaryHttpMessageHandler(() => handler);
+        return services;
     }
 
     private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 48);
@@ -255,37 +381,57 @@ public sealed class DashboardWeatherTests
         };
     }
 
-    private sealed class ForecastHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
+    private sealed class ForecastHandler(Func<HttpResponseMessage> response, Task? wait = null) : HttpMessageHandler
     {
         internal Uri? Request { get; private set; }
+        internal int RequestCount { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            RequestCount++;
             Request = request.RequestUri;
-            return Task.FromResult(response());
+            if (wait is not null) await wait.WaitAsync(cancellationToken);
+            return response();
         }
     }
 
     private sealed class DashboardClock : TimeProvider
     {
-        private readonly Dictionary<TimeSpan, ManualTimer> timers = [];
+        private readonly List<ManualTimer> timers = [];
+        private long ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => ticks;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            Assert.AreEqual(dueTime, period);
-            var timer = new ManualTimer(callback, state, () => timers.Remove(period));
-            timers.Add(period, timer);
+            var oneShot = period == Timeout.InfiniteTimeSpan;
+            if (!oneShot) Assert.AreEqual(dueTime, period);
+            var timer = new ManualTimer(callback, state, dueTime, ticks + dueTime.Ticks, oneShot, timers);
+            timers.Add(timer);
             return timer;
         }
 
-        internal bool IsRunning(TimeSpan interval) => timers.ContainsKey(interval);
-        internal void Tick(TimeSpan interval) => timers[interval].Tick();
+        internal void Advance(TimeSpan interval) => ticks += interval.Ticks;
 
-        private sealed class ManualTimer(TimerCallback callback, object? state, Action dispose) : ITimer
+        internal void Tick(TimeSpan interval, TimeSpan lateness = default)
         {
+            var timer = timers.Single(t => t.Delay == interval);
+            ticks = Math.Max(ticks, timer.DueAt + lateness.Ticks);
+            if (timer.OneShot) timer.Dispose();
+            else timer.DueAt += interval.Ticks;
+            timer.Tick();
+        }
+
+        private sealed class ManualTimer(TimerCallback callback, object? state, TimeSpan delay, long dueAt, bool oneShot,
+            List<ManualTimer> timers) : ITimer
+        {
+            internal TimeSpan Delay { get; } = delay;
+            internal long DueAt { get; set; } = dueAt;
+            internal bool OneShot { get; } = oneShot;
             internal void Tick() => callback(state);
             public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-            public void Dispose() => dispose();
+            public void Dispose() => timers.Remove(this);
             public ValueTask DisposeAsync()
             {
                 Dispose();
@@ -338,8 +484,6 @@ public sealed class DashboardWeatherTests
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
         internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
-
-        internal Task ClickAsync(int id) => DispatchAsync(id, "button", "onclick", new MouseEventArgs(), _ => true);
 
         private Task DispatchAsync(int id, string element, string eventName, EventArgs args,
             Func<RenderTreeFrame[], bool> matches) => Dispatcher.InvokeAsync(() =>
