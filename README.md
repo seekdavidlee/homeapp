@@ -113,13 +113,16 @@ The address is protected in the database and is never displayed after saving.
 Leave the input blank to keep it, enter a new address to replace it, or select
 **Remove saved address** and save. Changes apply immediately without restarting.
 HomeApp fetches the feed server-side on enable or replacement, and then every
-15 minutes while enabled. The agenda shows the last successful update and is
-marked stale if a refresh fails. Events are held in memory only, and changing or
+15 minutes while enabled. If a refresh fails, the dashboard warns that the
+agenda may be out of date. Events are held in memory only, and changing or
 removing the address discards the previous agenda.
 
-On `/dashboard`, **Today** includes ongoing and all-day events; **Upcoming**
-shows events over the next seven days in the server's local time. Anyone who
-can access the dashboard can read event titles without signing into Google.
+On `/dashboard`, **Today** includes ongoing and all-day events, with the time
+on the left and the title on the right. **Upcoming** shows events over the next
+seven days in the server's local time, one per row with the weekday, start time
+(or **All day**), and title. Long titles end in
+an ellipsis when space is tight; hover over a title to read it in full. Anyone
+who can access the dashboard can read event titles without signing into Google.
 On wide screens the forecast chart spans the left half of the bottom row and the
 calendar takes the rightmost quarter. On narrower screens they stack.
 

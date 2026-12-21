@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Ical.Net;
 using Microsoft.AspNetCore.Components.Web;
@@ -121,23 +123,31 @@ public sealed class DashboardCalendarTests
             Assert.AreEqual((true, true), Open().GetDashboardCalendarPreferences());
             Assert.AreEqual(1, handler.Requests);
             Assert.AreEqual(new DateOnly(2026, 12, 21), fresh.Agenda!.Today);
-            var html = await RenderAgenda(feed, clock);
-            StringAssert.Contains(html, "Ongoing");
-            StringAssert.DoesNotMatch(html, new System.Text.RegularExpressions.Regex("Finished|fake-token"));
-            StringAssert.Contains(html, """<li class="calendar-next"><strong>Next event</strong>""");
+            var html = await RenderAgenda(feed);
+            StringAssert.DoesNotMatch(html, new Regex("Finished|fake-token|Last updated"));
+            var nextStart = new DateTimeOffset(2026, 12, 22, 2, 0, 0, TimeSpan.Zero);
+            var weekday = HtmlEncoder.Default.Encode(nextStart.ToString("ddd"));
+            var time = HtmlEncoder.Default.Encode(nextStart.ToString("t"));
+            var compactHtml = Regex.Replace(html, @"\s+", " ");
+            StringAssert.Matches(compactHtml, new Regex("""<h3>Today</h3><ul class="calendar-today"><li><div><time\b[^>]*>[^<]+</time><span>– <time\b[^>]*>[^<]+</time></span></div> ?<div class="calendar-today-title"><strong title="Ongoing">Ongoing</strong></div></li>"""));
+            StringAssert.Contains(compactHtml, """<h3>Upcoming</h3><ul class="calendar-upcoming">""");
+            StringAssert.Contains(compactHtml, $"""<li class="calendar-next"><span>{weekday}</span> <time datetime="{HtmlEncoder.Default.Encode(nextStart.ToString("O"))}">{time}</time> <strong title="Next event">Next event</strong></li>""");
+            StringAssert.Contains(compactHtml, $"""<li><span>{weekday}</span> <span>All day</span> <strong title="Holiday">Holiday</strong></li>""");
+            StringAssert.DoesNotMatch(html, new Regex("<h4>"));
 
             await clock.Tick(TimeSpan.FromMinutes(5), limit.Token);
             var midnight = await WaitFor(updates, status => status.Agenda?.Today.Day == 22, limit.Token);
             Assert.AreEqual(1, handler.Requests);
             Assert.AreEqual(fresh.Updated, midnight.Updated);
             Assert.AreEqual("New day seven", midnight.Agenda!.Events[^1].Title);
+            StringAssert.Contains(await RenderAgenda(feed), """<div class="calendar-today-title"><span class="calendar-next-label">Next</span><strong title="Next event">Next event</strong></div>""");
 
             await clock.Tick(TimeSpan.FromMinutes(10), limit.Token);
             var stale = await WaitFor(updates, status => status.Error is not null, limit.Token);
             Assert.AreEqual(2, handler.Requests);
             Assert.AreEqual(fresh.Updated, stale.Updated);
             Assert.AreSame(midnight.Agenda, stale.Agenda);
-            StringAssert.Contains(await RenderAgenda(feed, clock), "Calendar may be out of date.");
+            StringAssert.Contains(await RenderAgenda(feed), "Calendar may be out of date.");
 
             store.SaveDashboardCalendarPreferences(true, Replacement);
             var replacementFailure = await WaitFor(updates, status => status.Error is not null, limit.Token);
@@ -153,7 +163,7 @@ public sealed class DashboardCalendarTests
             store.SaveDashboardCalendarPreferences(false);
             await WaitFor(updates, status => !status.Visible, limit.Token);
             Assert.IsNull(feed.Status.Agenda);
-            Assert.AreEqual("", await RenderAgenda(feed, clock));
+            Assert.AreEqual("", await RenderAgenda(feed));
             Assert.AreEqual(3, handler.Requests);
         }
         finally { await feed.StopAsync(CancellationToken.None); }
@@ -173,7 +183,7 @@ public sealed class DashboardCalendarTests
         try
         {
             await WaitFor(updates, status => status.Error == DashboardCalendarFeed.SetupError, limit.Token);
-            StringAssert.Contains(await RenderAgenda(feed, TimeProvider.System), DashboardCalendarFeed.SetupError);
+            StringAssert.Contains(await RenderAgenda(feed), DashboardCalendarFeed.SetupError);
             Assert.AreEqual(0, handler.Requests);
         }
         finally { await feed.StopAsync(CancellationToken.None); }
@@ -256,9 +266,9 @@ public sealed class DashboardCalendarTests
         }
     }
 
-    private static async Task<string> RenderAgenda(DashboardCalendarFeed feed, TimeProvider clock)
+    private static async Task<string> RenderAgenda(DashboardCalendarFeed feed)
     {
-        await using var services = new ServiceCollection().AddLogging().AddSingleton(feed).AddSingleton(clock).BuildServiceProvider();
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(feed).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<DashboardCalendar>()).ToHtmlString());
@@ -294,6 +304,11 @@ public sealed class DashboardCalendarTests
                     UID:next
                     DTSTART:20261222T020000Z
                     SUMMARY:Next event
+                    END:VEVENT
+                    BEGIN:VEVENT
+                    UID:holiday
+                    DTSTART;VALUE=DATE:20261222
+                    SUMMARY:Holiday
                     END:VEVENT
                     BEGIN:VEVENT
                     UID:new-day-seven
