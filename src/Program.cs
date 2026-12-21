@@ -35,6 +35,21 @@ builder.Services.AddHttpClient<WeatherGeocoding>(client =>
     client.Timeout = TimeSpan.FromSeconds(10);
 }).RemoveAllLoggers();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHttpClient(nameof(DashboardCalendarFeed), client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
+    client.MaxResponseContentBufferSize = DashboardCalendarFeed.MaxFeedBytes;
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false,
+    ActivityHeadersPropagator = null
+}).RemoveAllLoggers();
+builder.Services.AddSingleton(provider => new DashboardCalendarFeed(devices,
+    provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(DashboardCalendarFeed)),
+    provider.GetRequiredService<TimeProvider>(),
+    provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()));
+builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardCalendarFeed>());
 builder.Services.AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
     provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration));
 builder.Services.AddHttpClient(nameof(WeatherForecast), client =>

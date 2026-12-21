@@ -13,7 +13,7 @@
         <form @onsubmit="Save" @onsubmit:preventDefault>
             <fieldset disabled="@lookingUp">
                 <legend>Weather preferences</legend>
-                <label class="weather-switch"><input type="checkbox" role="switch" @bind="enabled" /> Show weather on the dashboard</label>
+                <label class="dashboard-switch"><input type="checkbox" role="switch" @bind="enabled" /> Show weather on the dashboard</label>
                 <div class="weather-zip-lookup">
                     <label>
                         US ZIP code

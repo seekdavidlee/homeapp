@@ -37,6 +37,8 @@ public sealed class DashboardCameraTests
                 .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
                 .AddSingleton<RecordingActionUploads>()
                 .AddSingleton(TimeProvider.System)
+                .AddSingleton(provider => new DashboardCalendarFeed(store, client, TimeProvider.System,
+                    provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))
                 .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                     provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration))
                 .AddSingleton<IJSRuntime, UnusedJsRuntime>();
@@ -51,6 +53,7 @@ public sealed class DashboardCameraTests
             if (expectedTabStops == 1) StringAssert.Contains(html, """<section aria-label="Camera 2" tabindex="0">""");
             Assert.AreEqual(readOnly, html.Contains("aria-labelledby=\"dashboard-reminders-heading\"", StringComparison.Ordinal));
             Assert.AreEqual(readOnly, html.Contains("Trash day", StringComparison.Ordinal));
+            Assert.IsFalse(html.Contains("dashboard-calendar-heading", StringComparison.Ordinal));
         }
         finally { root.Delete(recursive: true); }
     }

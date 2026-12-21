@@ -10,6 +10,7 @@
 @page "/settings"
 @page "/settings/weather"
 @page "/reminders"
+@page "/calendar"
 @using Microsoft.AspNetCore.Components.Web
 <!DOCTYPE html>
 <html lang="en">
@@ -18,7 +19,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
         "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
@@ -59,6 +60,17 @@
                 <header><div><small>HOMEAPP</small><h1>Reminders</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
                 <DashboardReminderPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+            </div>
+        </main>
+    }
+    else if (CalendarPage)
+    {
+        <main class="integrations">
+            <MainNavigation Current="Calendar" />
+            <div>
+                <header><div><small>HOMEAPP</small><h1>Calendar</h1></div></header>
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <DashboardCalendarPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
             </div>
         </main>
     }
@@ -117,6 +129,7 @@
     private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
     private bool WeatherPage => Context.Request.Path.StartsWithSegments("/settings/weather");
     private bool RemindersPage => Context.Request.Path.StartsWithSegments("/reminders");
+    private bool CalendarPage => Context.Request.Path.StartsWithSegments("/calendar");
     private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");
     private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
         ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;
