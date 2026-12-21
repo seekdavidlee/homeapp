@@ -34,6 +34,66 @@ public sealed class DeviceStoreTests
     public void Cleanup() => root.Delete(recursive: true);
 
     [TestMethod]
+    public void DashboardRemindersPersistEditsAndDeletesAndRejectInvalidSchedules()
+    {
+        var store = Open();
+        store.SaveDashboardReminder(null, " Trash day ", DayOfWeek.Monday, null);
+        var saved = Open().ListDashboardReminders().Single();
+        Assert.AreEqual(new DashboardReminder(saved.Id, "Trash day", DayOfWeek.Monday, null), saved);
+
+        store.SaveDashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 1);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 6));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(null, " ", DayOfWeek.Monday, null));
+        Assert.AreEqual(new DashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 1),
+            Open().ListDashboardReminders().Single());
+
+        store.DeleteDashboardReminder(saved.Id);
+        Assert.HasCount(0, Open().ListDashboardReminders());
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(saved.Id, "Stale edit", DayOfWeek.Monday, null));
+    }
+
+    [TestMethod]
+    public void GivenExistingDashboard_WhenRemindersMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
+    {
+        const string migration = "20261221043014";
+        var migrations = CopyMigrationsBefore(migration);
+
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "INSERT INTO DashboardReminders VALUES ('reminder', 'Trash', 1, NULL)";
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Version=$version";
+        command.Parameters.AddWithValue("$version", migration);
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.Parameters.Clear();
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM DashboardReminders";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
     public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
     {
         var store = Open();
@@ -114,7 +174,8 @@ public sealed class DeviceStoreTests
     public void RecordingHistoryMigrationAppliesAndRollsBackThumbnailReferencesWithSessions()
     {
         const string migration = "20261220164314";
-        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        var migrations = CopyMigrationsBefore(migration);
+        var scripts = CopyMigration(migrations, migration);
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
@@ -128,7 +189,7 @@ public sealed class DeviceStoreTests
         using (var transaction = connection.BeginTransaction())
         {
             command.Transaction = transaction;
-            command.CommandText = File.ReadAllText(Path.Combine(migrations, migration, "rollback.sql"));
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
             command.ExecuteNonQuery();
             transaction.Commit();
         }
@@ -895,6 +956,19 @@ public sealed class DeviceStoreTests
     {
         var migrations = Path.Combine(root.FullName, "initial-migrations");
         return (migrations, CopyMigration(migrations, "20261219005321"));
+    }
+
+    private string CopyMigrationsBefore(string migration)
+    {
+        var migrations = root.CreateSubdirectory("Migrations").FullName;
+        var packaged = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        foreach (var path in Directory.EnumerateDirectories(packaged))
+        {
+            var version = Path.GetFileName(path);
+            if (string.CompareOrdinal(version, migration) < 0)
+                CopyMigration(migrations, version);
+        }
+        return migrations;
     }
 
     private static string CopyMigration(string migrations, string version)

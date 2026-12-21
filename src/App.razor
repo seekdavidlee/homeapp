@@ -9,6 +9,7 @@
 @page "/recordings/action/{RecordingActionId:guid}"
 @page "/settings"
 @page "/settings/weather"
+@page "/settings/reminders"
 @using Microsoft.AspNetCore.Components.Web
 <!DOCTYPE html>
 <html lang="en">
@@ -17,7 +18,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | Settings | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
         "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
@@ -25,15 +26,20 @@
     @if (SettingsPage)
     {
         <main class="integrations">
-            <MainNavigation Current="Settings" ChildPageSelected="WeatherPage">
+            <MainNavigation Current="Settings" ChildPageSelected="@(WeatherPage || RemindersPage)">
                 <a href="/settings/weather" aria-current="@(WeatherPage ? "page" : null)">Weather</a>
+                <a href="/settings/reminders" aria-current="@(RemindersPage ? "page" : null)">Reminders</a>
             </MainNavigation>
             <div>
-                <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : "Settings")</h1></div></header>
+                <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : RemindersPage ? "Reminders" : "Settings")</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
                 @if (WeatherPage)
                 {
                     <DashboardWeatherPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                }
+                else if (RemindersPage)
+                {
+                    <DashboardReminderPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
                 }
                 else
                 {
@@ -104,6 +110,7 @@
     private int? RecordingPartNumber => int.TryParse(Context.Request.Query["part"], out var part) && part > 0 ? part : null;
     private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
     private bool WeatherPage => Context.Request.Path.StartsWithSegments("/settings/weather");
+    private bool RemindersPage => Context.Request.Path.StartsWithSegments("/settings/reminders");
     private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");
     private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
         ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;

@@ -17,6 +17,7 @@ location, coordinate override, and display preferences, but leaves camera
 settings intact.
 Rolling back only the forecast rotation migration discards the group size
 and rotation interval but preserves other weather settings.
+Rolling back the dashboard reminders migration discards saved reminder schedules.
 
 ASP.NET Core Data Protection protects passwords and recording SAS URLs using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,

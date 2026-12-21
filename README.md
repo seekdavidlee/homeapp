@@ -52,11 +52,22 @@ camera name to open its details.
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
 and stream preferences. On the full-width view, Tab to the rotating camera tile
-to pause it, and move focus away to resume. The full-width view is empty if no
-cameras are configured and weather is off.
+to pause it, and move focus away to resume.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Schedule dashboard reminders
+
+Go to **Settings → Reminders** to add, edit, or remove a reminder. Choose a
+weekly weekday (such as every Monday) or a monthly weekday occurrence (such as
+the first Saturday). A fifth-weekday reminder skips months without that
+occurrence.
+
+The reminders tile appears only on `/dashboard`, in the fourth column on wide
+screens and below the other tiles on narrower screens. It shows reminders due
+today or tomorrow using the HomeApp server's local date. If none are due, it
+shows upcoming reminders instead. It shows at most three at a time, earliest first.
 
 ## Set up dashboard weather
 

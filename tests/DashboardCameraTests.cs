@@ -15,8 +15,11 @@ public sealed class DashboardCameraTests
     [TestMethod]
     [DataRow(true, 3, 1)]
     [DataRow(true, 2, 0)]
+    [DataRow(true, 0, 0)]
     [DataRow(false, 3, 0)]
-    public async Task OnlyTheRotatingReadOnlyTileAddsATabStop(bool readOnly, int cameras, int expectedTabStops)
+    [DataRow(false, 0, 0)]
+    public async Task OnlyTheReadOnlyDashboardShowsRemindersAndHasACameraTabStopWhenRotating(
+        bool readOnly, int cameras, int expectedTabStops)
     {
         var root = Directory.CreateTempSubdirectory("HomeAppCameraTests-");
         try
@@ -24,6 +27,7 @@ public sealed class DashboardCameraTests
             var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
                 DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
             store.Initialize();
+            store.SaveDashboardReminder(null, "Trash day", DayOfWeek.Monday, null);
             for (var i = 1; i <= cameras; i++)
                 store.Save(null, $"Camera {i}", "RTSP", $"rtsp://192.168.1.{i}/live", "", "");
 
@@ -45,6 +49,8 @@ public sealed class DashboardCameraTests
 
             Assert.AreEqual(expectedTabStops, Regex.Count(html, """<section[^>]* tabindex="0"[^>]*>"""));
             if (expectedTabStops == 1) StringAssert.Contains(html, """<section aria-label="Camera 2" tabindex="0">""");
+            Assert.AreEqual(readOnly, html.Contains("aria-labelledby=\"dashboard-reminders-heading\"", StringComparison.Ordinal));
+            Assert.AreEqual(readOnly, html.Contains("Trash day", StringComparison.Ordinal));
         }
         finally { root.Delete(recursive: true); }
     }
