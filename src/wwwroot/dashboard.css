@@ -107,7 +107,6 @@ a { color: #72ebc8; }
 .dashboard-weather-summary h2 { margin: 0; flex-shrink: 0; }
 .dashboard-weather-summary h2 svg { display: block; }
 .dashboard-weather-location { text-align: right; }
-.dashboard-weather-temperature { font-size: 2rem; }
 .dashboard-reminders { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .dashboard-reminders .reminders-period { margin: 4px 0 12px; }
 .dashboard-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -137,11 +136,14 @@ a { color: #72ebc8; }
 .dashboard-calendar .calendar-next { border-inline-start: 4px solid #72ebc8; background: #0e151b; }
 .calendar-next-label { font-size: .875rem; color: #72ebc8; }
 .camera-grid > .dashboard-weather-summary header { margin: 0; padding: 0; }
-.dashboard-next-hour { width: fit-content; padding: 12px 16px; border-inline-start: 4px solid #72ebc8; background: #0e151b; }
-.dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
-.dashboard-next-hour p { margin: 0; }
+.dashboard-current-weather, .dashboard-next-hour { width: fit-content; padding: 12px 16px; background: #0e151b; }
+.dashboard-current-weather { margin: 12px 0 8px; border-inline-start: 4px solid #72ebc8; }
+:is(.dashboard-current-weather, .dashboard-next-hour) h3 { margin: 0 0 4px; font-size: 1rem; }
+:is(.dashboard-current-weather, .dashboard-next-hour) p { margin: 0; }
+.dashboard-current-weather .dashboard-weather-temperature { display: block; margin-bottom: 4px; font-size: 2.5rem; line-height: 1.1; color: #edf5f5; }
 .dashboard-next-hour .dashboard-weather-icon { vertical-align: middle; }
-.dashboard-next-hour strong { color: #edf5f5; }
+.dashboard-next-hour .dashboard-weather-temperature { font-size: 1.25rem; }
+.dashboard-precipitation { display: inline-flex; align-items: center; gap: .25rem; vertical-align: middle; }
 .forecast-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .875rem; }
 .forecast-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .forecast-legend > span > span { width: 1.5em; border-top: 3px var(--line-style, solid) var(--series-color); }

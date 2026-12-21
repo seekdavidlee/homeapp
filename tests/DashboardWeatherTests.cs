@@ -102,9 +102,11 @@ public sealed class DashboardWeatherTests
         StringAssert.Contains(card, metric ? "37°C" : "37°F");
         Assert.IsFalse(html.Contains("rotation-timer", StringComparison.Ordinal));
         StringAssert.Contains(html, "Boston, Massachusetts");
-        StringAssert.Contains(html, metric ? "36°C" : "36°F");
-        StringAssert.Contains(html, metric ? "Wind 12 km/h" : "Wind 12 mph");
-        StringAssert.Contains(html, "Partly cloudy");
+        var current = Regex.Match(html, """<section[^>]*aria-labelledby="dashboard-current-weather-heading"[^>]*>[\s\S]*?</section>""").Value;
+        StringAssert.Contains(current, ">Now</h3>");
+        StringAssert.Contains(current, metric ? "36°C" : "36°F");
+        StringAssert.Contains(current, metric ? "Wind 12 km/h" : "Wind 12 mph");
+        StringAssert.Contains(current, "Partly cloudy");
         var chart = Regex.Match(html, """<svg class="forecast-chart"[\s\S]*?</svg>""").Value;
         string[] series = range == 7
             ? ["High (°F)", "Low (°F)", "Precipitation chance (%)"]
@@ -147,6 +149,8 @@ public sealed class DashboardWeatherTests
         StringAssert.Contains(card.Value, """<strong class="dashboard-weather-temperature">37°F</strong>""");
         StringAssert.Matches(card.Value, new Regex(
             """<svg class="dashboard-weather-icon" width="28" height="28"[^>]*aria-label="Clear"[^>]*>\s*<circle"""));
+        StringAssert.Matches(card.Value, new Regex(
+            """<span class="dashboard-precipitation" role="img" aria-label="Precipitation chance: 20%"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?</svg>\s*20%\s*</span>"""));
         var chart = Regex.Match(html, """<svg class="forecast-chart"[\s\S]*?</svg>""");
         Assert.IsTrue(card.Index + card.Length <= chart.Index);
         var temperatures = Regex.Matches(chart.Value, @"Temperature \(°F\): (\d+)°F</title>")
