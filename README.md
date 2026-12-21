@@ -95,6 +95,34 @@ and uses the confirmed ZIP location's representative coordinates and time zone
 for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
 are reserved for official NWS alerts, which are not displayed yet.
 
+## Set up the dashboard calendar
+
+The read-only calendar is off by default. In Google Calendar on a computer,
+open **Settings → Settings for my calendars → [your calendar] → Integrate calendar**.
+Copy the **Secret address in iCal format** (not the public address), and leave
+the calendar private. Some Google Workspace administrators disable this option.
+
+Open **Calendar** in the main sidebar (outside Settings). Paste the secret
+address into the password field and select **Save calendar**. Entering the first
+address turns on **Show calendar on the dashboard** by default. Switch it off
+before saving to keep the address without showing the tile. Use localhost or a trusted HTTPS connection to
+enter the address. Treat it like a password: never commit or share it. If it is
+exposed, reset it in Google Calendar and replace the saved address in HomeApp.
+
+The address is protected in the database and is never displayed after saving.
+Leave the input blank to keep it, enter a new address to replace it, or select
+**Remove saved address** and save. Changes apply immediately without restarting.
+HomeApp fetches the feed server-side on enable or replacement, and then every
+15 minutes while enabled. The agenda shows the last successful update and is
+marked stale if a refresh fails. Events are held in memory only, and changing or
+removing the address discards the previous agenda.
+
+On `/dashboard`, **Today** includes ongoing and all-day events; **Upcoming**
+shows events over the next seven days in the server's local time. Anyone who
+can access the dashboard can read event titles without signing into Google.
+On wide screens the forecast chart spans the left half of the bottom row and the
+calendar takes the rightmost quarter. On narrower screens they stack.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.

@@ -56,7 +56,7 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
-    public void GivenExistingDashboard_WhenRemindersMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
+    public void GivenExistingDashboard_WhenRemindersAndCalendarMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
     {
         const string migration = "20261221043014";
         var migrations = CopyMigrationsBefore(migration);
@@ -73,6 +73,10 @@ public sealed class DeviceStoreTests
         SchemaInitializer.Initialize(connection, migrations);
         command.CommandText = "INSERT INTO DashboardReminders VALUES ('reminder', 'Trash', 1, NULL)";
         command.ExecuteNonQuery();
+        command.CommandText = "SELECT Enabled FROM DashboardCalendarPreferences WHERE Singleton=1";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "UPDATE DashboardCalendarPreferences SET Enabled=1 WHERE Singleton=1";
+        Assert.AreEqual(1, command.ExecuteNonQuery());
 
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
@@ -88,8 +92,14 @@ public sealed class DeviceStoreTests
         command.Parameters.Clear();
         command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
         Assert.AreEqual(45L, command.ExecuteScalar());
+        command.CommandText = """
+            SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('DashboardReminders', 'DashboardCalendarPreferences')
+            """;
+        Assert.AreEqual(0L, command.ExecuteScalar());
         SchemaInitializer.Initialize(connection, migrations);
         command.CommandText = "SELECT COUNT(*) FROM DashboardReminders";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Enabled FROM DashboardCalendarPreferences WHERE Singleton=1";
         Assert.AreEqual(0L, command.ExecuteScalar());
     }
 

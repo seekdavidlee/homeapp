@@ -8,31 +8,34 @@
 
 @if (ChildContent is not null)
 {
-    @ChildContent(preferences is null ? null : Summary)
+    @ChildContent((preferences is null ? null : Summary, Chart))
 }
-else if (preferences is not null)
+else
 {
-    @Summary
-}
-
-@if (settingsFailed)
-{
-    <p role="alert" class="warning">Could not load weather settings. Check database storage.</p>
-}
-else if (forecast is not null && preferences is { } units)
-{
-    <section class="panel dashboard-weather" aria-labelledby="dashboard-forecast-heading">
-        <p id="dashboard-forecast-heading">
-            @(units.ForecastDays == 7 ? "7-day forecast" :
-                units.ForecastDays == 1 ? "24-hour forecast" : "48-hour forecast")
-        </p>
-        <WeatherForecastChart Points="chartPoints" Daily="@(units.ForecastDays == 7)"
-                              TemperatureUnit="@(units.Celsius ? "°C" : "°F")" />
-    </section>
+    @if (preferences is not null) { @Summary }
+    @Chart
 }
 
 @code {
-    [Parameter] public RenderFragment<RenderFragment?>? ChildContent { get; set; }
+    [Parameter] public RenderFragment<(RenderFragment? Summary, RenderFragment Chart)>? ChildContent { get; set; }
+
+    private RenderFragment Chart => @<text>
+        @if (settingsFailed)
+        {
+            <p role="alert" class="warning dashboard-weather">Could not load weather settings. Check database storage.</p>
+        }
+        else if (forecast is not null && preferences is { } units)
+        {
+            <section class="panel dashboard-weather" aria-labelledby="dashboard-forecast-heading">
+                <p id="dashboard-forecast-heading">
+                    @(units.ForecastDays == 7 ? "7-day forecast" :
+                        units.ForecastDays == 1 ? "24-hour forecast" : "48-hour forecast")
+                </p>
+                <WeatherForecastChart Points="chartPoints" Daily="@(units.ForecastDays == 7)"
+                                      TemperatureUnit="@(units.Celsius ? "°C" : "°F")" />
+            </section>
+        }
+    </text>;
 
     private RenderFragment Summary => @<section class="panel dashboard-weather-summary" aria-labelledby="dashboard-weather-heading">
         <header>

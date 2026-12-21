@@ -17,8 +17,12 @@ else if (main == null && !TilesOnly)
 }
 @if (TilesOnly)
 {
-    <DashboardWeather Context="summary">
-        @CameraGrid(summary)
+    <DashboardWeather Context="weather">
+        @CameraGrid(weather.Summary)
+        <div class="dashboard-bottom">
+            @weather.Chart
+            <DashboardCalendar />
+        </div>
     </DashboardWeather>
 }
 else if (!loadFailed && main != null)

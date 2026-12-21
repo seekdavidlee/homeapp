@@ -1,0 +1,91 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@using System.Security.Cryptography
+@inject DeviceStore Store
+
+<section class="panel">
+    <h2>Google Calendar</h2>
+    <p>The dashboard shows today and the next seven days in the HomeApp server's local time.
+        Anyone who can open the dashboard can see event titles.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                Google Calendar secret iCal address
+                <input @key="addressInputVersion" type="password" maxlength="@DashboardCalendarFeed.MaxAddressLength"
+                       autocomplete="new-password" spellcheck="false" disabled="@removeFeed" @oninput="CaptureAddress" />
+            </label>
+            <p>@(hasFeed
+                    ? "An address is saved. Leave the field blank to keep it."
+                    : "Copy the Secret address in iCal format from Google Calendar under Integrate calendar.")</p>
+            @if (hasFeed)
+            {
+                <label>
+                    <input type="checkbox" @bind="removeFeed" />
+                    Remove saved address
+                </label>
+            }
+            <label class="dashboard-switch">
+                <input type="checkbox" role="switch" @bind="ShowOnDashboard" />
+                Show calendar on the dashboard
+            </label>
+            <button type="submit">Save calendar</button>
+        </form>
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
+
+@code {
+    private bool enabled, loaded, hasFeed, removeFeed;
+    private bool? visibilityOverride;
+    private string? address, error, notice;
+    private int addressInputVersion;
+
+    private bool ShowOnDashboard
+    {
+        get => visibilityOverride ?? (enabled || (!hasFeed && !string.IsNullOrWhiteSpace(address)));
+        set => visibilityOverride = value;
+    }
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            (enabled, hasFeed) = Store.GetDashboardCalendarPreferences();
+            loaded = true;
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            error = "Could not load calendar preferences. Check database storage.";
+        }
+    }
+
+    private void CaptureAddress(ChangeEventArgs args) => address = args.Value as string;
+
+    private void Save()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveDashboardCalendarPreferences(ShowOnDashboard, address, removeFeed);
+            (enabled, hasFeed) = Store.GetDashboardCalendarPreferences();
+            visibilityOverride = null;
+            removeFeed = false;
+            notice = "Calendar preferences saved.";
+        }
+        catch (InvalidDataException ex)
+        {
+            error = ex.Message;
+        }
+        catch (Exception ex) when (ex is SqliteException or CryptographicException)
+        {
+            error = "Could not save calendar preferences. Check database storage.";
+        }
+        finally
+        {
+            address = null;
+            addressInputVersion++;
+        }
+    }
+}

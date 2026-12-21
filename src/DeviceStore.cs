@@ -65,6 +65,8 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         check.CommandText = "SELECT ProtectedSas FROM RecordingActions WHERE Sound IS NULL";
         using (var reader = check.ExecuteReader())
             while (reader.Read()) actionCredentials.Unprotect(reader.GetString(0));
+        if (ReadCalendarPreferences(source).ProtectedFeed is { } protectedFeed)
+            UnprotectCalendarFeed(protectedFeed);
 
         // Keep allocations out of the gap between reading the live counter and replacing the database.
         lock (deviceIdAllocation)

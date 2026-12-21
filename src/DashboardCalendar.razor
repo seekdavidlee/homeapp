@@ -1,0 +1,90 @@
+@inject DashboardCalendarFeed Feed
+@inject TimeProvider Clock
+@implements IDisposable
+
+@if (status.Visible)
+{
+    <section class="panel dashboard-calendar" aria-labelledby="dashboard-calendar-heading">
+        <h2 id="dashboard-calendar-heading">Calendar</h2>
+        @if (status.Error is not null)
+        {
+            <p role="alert" class="warning">@(status.Agenda is null ? status.Error : "Calendar may be out of date.")</p>
+        }
+        @if (status.Updated is { } updated)
+        {
+            <p class="calendar-updated">Last updated
+                <time datetime="@updated.ToString("O")">@TimeZoneInfo.ConvertTime(updated, Clock.LocalTimeZone).ToString("MMM d, t")</time>
+            </p>
+        }
+        @if (status.Agenda is { } agenda)
+        {
+            var events = agenda.Events.Where(item => item.Start > status.Now || item.End > status.Now).ToArray();
+            var next = events.FirstOrDefault(item => !item.AllDay && item.Start > status.Now);
+            <h3>Today</h3>
+            var today = events.Where(item => item.Day == agenda.Today).ToArray();
+            var upcoming = events.Where(item => item.Day > agenda.Today).GroupBy(item => item.Day).ToArray();
+            @if (today.Length == 0) { <p>No events today.</p> }
+            else { @EventList(today, next) }
+            <h3>Upcoming</h3>
+            @if (upcoming.Length == 0) { <p>No events in the next seven days.</p> }
+            else
+            {
+                @foreach (var day in upcoming)
+                {
+                    <h4>@day.Key.ToString("ddd, MMM d")</h4>
+                    @EventList(day, next)
+                }
+            }
+        }
+        else if (status.Error is null)
+        {
+            <p role="status">Loading calendar…</p>
+        }
+    </section>
+}
+
+@code {
+    private CalendarStatus status = new();
+    private bool disposed;
+
+    private RenderFragment EventList(IEnumerable<AgendaEvent> events, AgendaEvent? next) => @<ul>
+        @foreach (var item in events)
+        {
+            var isNext = ReferenceEquals(item, next);
+            <li class="@(isNext ? "calendar-next" : null)">
+                <strong>@item.Title</strong>
+                @if (isNext) { <span class="calendar-next-label">Next</span> }
+                <div>
+                    @if (item.AllDay) { <span>All day</span> }
+                    else
+                    {
+                        <time datetime="@item.Start.ToString("O")">@item.Start.ToString(item.Start.Date < item.Day.ToDateTime(TimeOnly.MinValue) ? "MMM d, t" : "t")</time>
+                        @if (item.End > item.Start)
+                        {
+                            <span>– <time datetime="@item.End.ToString("O")">@item.End.ToString(item.End.Date == item.Start.Date ? "t" : "MMM d, t")</time></span>
+                        }
+                    }
+                </div>
+            </li>
+        }
+    </ul>;
+
+    protected override void OnInitialized()
+    {
+        Feed.Changed += Refresh;
+        status = Feed.Status;
+    }
+
+    private void Refresh() => _ = InvokeAsync(() =>
+    {
+        if (disposed) return;
+        status = Feed.Status;
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        disposed = true;
+        Feed.Changed -= Refresh;
+    }
+}

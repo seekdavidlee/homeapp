@@ -45,7 +45,7 @@ public sealed class DashboardWeatherTests
         var html = await renderer.Dispatcher.InvokeAsync(async () =>
             WebUtility.HtmlDecode((await renderer.RenderComponentAsync<Dashboard>(parameters)).ToHtmlString()));
 
-        var grid = Regex.Match(html, """<div class="camera-grid">[\s\S]*?</div>\s*(?=<section class="panel dashboard-weather"|$)""");
+        var grid = Regex.Match(html, """<div class="camera-grid">[\s\S]*?</div>\s*(?=<div class="dashboard-bottom">)""");
         StringAssert.Contains(grid.Value, "Main camera");
         StringAssert.Contains(grid.Value, "Rotating camera");
         if (enabled)
@@ -54,7 +54,7 @@ public sealed class DashboardWeatherTests
                 """class="rotating-camera"[\s\S]*?</section>\s*</div>\s*<section class="panel dashboard-weather-summary"[\s\S]*Boston, Massachusetts[\s\S]*36°F[\s\S]*Next hour"""));
             Assert.IsFalse(grid.Value.Contains("<table", StringComparison.Ordinal));
             StringAssert.Matches(html[(grid.Index + grid.Length)..], new Regex(
-                """class="panel dashboard-weather"[\s\S]*<svg class="forecast-chart"[^>]*role="img" """));
+                """<div class="dashboard-bottom">\s*<section class="panel dashboard-weather"[\s\S]*<svg class="forecast-chart"[^>]*role="img" """));
         }
         else
         {
@@ -324,6 +324,8 @@ public sealed class DashboardWeatherTests
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
             .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                 clock, cacheDuration ?? Configuration.DefaultWeatherCacheDuration))
+            .AddSingleton(provider => new DashboardCalendarFeed(store, new HttpClient(), clock,
+                provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))
             .AddSingleton<WeatherGeocoding>();
         services.AddHttpClient(nameof(WeatherForecast), client => client.BaseAddress = new Uri("https://api.open-meteo.com/"))
             .ConfigurePrimaryHttpMessageHandler(() => handler);
@@ -418,7 +420,7 @@ public sealed class DashboardWeatherTests
     }
 
 #pragma warning disable BL0006 // Exercise interactive lifecycle and form events that HtmlRenderer does not dispatch.
-    private sealed class InteractiveRenderer(IServiceProvider services)
+    internal sealed class InteractiveRenderer(IServiceProvider services)
         : Renderer(services, services.GetRequiredService<ILoggerFactory>())
     {
         private TaskCompletionSource? nextUpdate;
@@ -466,6 +468,10 @@ public sealed class DashboardWeatherTests
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
         internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
+
+        internal Task InputAsync(int id, string eventName, string attribute, string match, object value) =>
+            DispatchAsync(id, "input", eventName, new ChangeEventArgs { Value = value },
+                attributes => attributes.Any(frame => frame.AttributeName == attribute && Equals(frame.AttributeValue, match)));
 
         private Task DispatchAsync(int id, string element, string eventName, EventArgs args,
             Func<RenderTreeFrame[], bool> matches) => Dispatcher.InvokeAsync(() =>
