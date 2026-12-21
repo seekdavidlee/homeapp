@@ -19,6 +19,8 @@ Rolling back only the forecast rotation migration discards the group size
 and rotation interval but preserves other weather settings.
 Rolling back the dashboard reminders and calendar migration discards saved
 reminder schedules, the calendar tile preference, and the saved calendar address.
+If a development database ran the reminders-only version of `20261221043014`,
+restore a pre-migration backup before upgrading to the combined version.
 
 ASP.NET Core Data Protection protects passwords, recording SAS URLs, and the private calendar address using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,

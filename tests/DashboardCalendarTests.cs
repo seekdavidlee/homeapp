@@ -140,7 +140,14 @@ public sealed class DashboardCalendarTests
             Assert.AreEqual(1, handler.Requests);
             Assert.AreEqual(fresh.Updated, midnight.Updated);
             Assert.AreEqual("New day seven", midnight.Agenda!.Events[^1].Title);
-            StringAssert.Contains(await RenderAgenda(feed), """<div class="calendar-today-title"><span class="calendar-next-label">Next</span><strong title="Next event">Next event</strong></div>""");
+            var midnightHtml = await RenderAgenda(feed);
+            StringAssert.Contains(midnightHtml, """<div class="calendar-today-title"><span class="calendar-next-label">Next</span><strong title="Next event">Next event</strong></div>""");
+            var ongoingStart = new DateTimeOffset(2026, 12, 21, 23, 0, 0, TimeSpan.Zero);
+            var ongoingEnd = ongoingStart.AddHours(2);
+            StringAssert.Contains(midnightHtml,
+                $""">{HtmlEncoder.Default.Encode($"{ongoingStart:MMM d}, {ongoingStart:t}")}</time><span>– <time""");
+            StringAssert.Contains(midnightHtml,
+                $""">{HtmlEncoder.Default.Encode($"{ongoingEnd:MMM d}, {ongoingEnd:t}")}</time></span>""");
 
             await clock.Tick(TimeSpan.FromMinutes(10), limit.Token);
             var stale = await WaitFor(updates, status => status.Error is not null, limit.Token);

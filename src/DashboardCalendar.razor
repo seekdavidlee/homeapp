@@ -57,10 +57,10 @@
                     @if (item.AllDay) { <span>All day</span> }
                     else
                     {
-                        <time datetime="@item.Start.ToString("O")">@item.Start.ToString(item.Start.Date < item.Day.ToDateTime(TimeOnly.MinValue) ? "MMM d, t" : "t")</time>
+                        <time datetime="@item.Start.ToString("O")">@FormatEventTime(item.Start, DateOnly.FromDateTime(item.Start.Date) < item.Day)</time>
                         @if (item.End > item.Start)
                         {
-                            <span>– <time datetime="@item.End.ToString("O")">@item.End.ToString(item.End.Date == item.Start.Date ? "t" : "MMM d, t")</time></span>
+                            <span>– <time datetime="@item.End.ToString("O")">@FormatEventTime(item.End, item.End.Date != item.Start.Date)</time></span>
                         }
                     }
                 </div>
@@ -71,6 +71,9 @@
             </li>
         }
     </ul>;
+
+    private static string FormatEventTime(DateTimeOffset time, bool includeDate) =>
+        includeDate ? $"{time:MMM d}, {time:t}" : time.ToString("t");
 
     protected override void OnInitialized()
     {
