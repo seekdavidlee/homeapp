@@ -104,11 +104,14 @@ public sealed class DashboardCalendarTests
     }
 
     [TestMethod]
-    public async Task OptInRefreshesAtMidnightAndEveryFifteenMinutesAndKeepsLastSuccessOnFailure()
+    [DataRow(null)]
+    [DataRow("BEGIN:VEVENT\r\nBROKEN\r\nEND:VEVENT")]
+    [DataRow("BEGIN:VEVENT\r\nEND:VTODO")]
+    public async Task OptInRefreshesAtMidnightAndEveryFifteenMinutesAndKeepsLastSuccessOnFailure(string? malformedEvents)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var clock = new ScheduledClock(new(2026, 12, 21, 23, 55, 0, TimeSpan.Zero));
-        using var handler = new FeedHandler();
+        using var handler = new FeedHandler(malformedEvents);
         using var client = new HttpClient(handler);
         var store = Open();
         using var feed = new DashboardCalendarFeed(store, client, clock, NullLogger<DashboardCalendarFeed>.Instance);
@@ -284,14 +287,19 @@ public sealed class DashboardCalendarTests
     private static string Ical(string events) => $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//HomeApp Tests//EN\r\n" +
         $"{events.ReplaceLineEndings("\r\n")}\r\nEND:VCALENDAR\r\n";
 
-    private sealed class FeedHandler : HttpMessageHandler
+    private sealed class FeedHandler(string? malformedEvents = null) : HttpMessageHandler
     {
         internal int Requests { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.AreEqual(Requests < 2 ? Address : Replacement, request.RequestUri?.AbsoluteUri);
-            if (++Requests > 1) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            if (++Requests == 2 && malformedEvents is not null)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(Ical(malformedEvents))
+                });
+            if (Requests > 1) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(Ical("""

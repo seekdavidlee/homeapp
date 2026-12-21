@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Ical.Net;
@@ -186,7 +187,7 @@ internal sealed partial class DashboardCalendarFeed(DeviceStore store, HttpClien
 
     private static bool IsCalendarDataError(Exception ex) =>
         ex is InvalidDataException or FormatException or ArgumentException or EvaluationException or
-            DateTimeZoneNotFoundException or InvalidOperationException or OverflowException;
+            DateTimeZoneNotFoundException or InvalidOperationException or OverflowException or SerializationException;
 
     public override void Dispose()
     {
