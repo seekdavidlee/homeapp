@@ -59,7 +59,7 @@ the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
 ## Schedule dashboard reminders
 
-Go to **Settings → Reminders** to add, edit, or remove a reminder. Choose a
+Select **Reminders** in the main sidebar to add, edit, or remove a reminder. Choose a
 weekly weekday (such as every Monday) or a monthly weekday occurrence (such as
 the first Saturday). A fifth-weekday reminder skips months without that
 occurrence.
