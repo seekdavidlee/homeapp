@@ -114,6 +114,7 @@ a { color: #72ebc8; }
 .dashboard-next-hour { width: fit-content; padding: 12px 16px; border-inline-start: 4px solid #72ebc8; background: #0e151b; }
 .dashboard-next-hour h3 { margin: 0 0 4px; font-size: 1rem; }
 .dashboard-next-hour p { margin: 0; }
+.dashboard-next-hour .dashboard-weather-icon { vertical-align: middle; }
 .dashboard-next-hour strong { color: #edf5f5; }
 .forecast-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .875rem; }
 .forecast-legend > span { display: inline-flex; align-items: center; gap: 6px; }

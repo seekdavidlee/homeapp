@@ -76,7 +76,9 @@ public sealed class DashboardWeatherTests
         Assert.IsFalse(html.Contains("<table", StringComparison.Ordinal));
         Assert.IsFalse(html.Contains("<details", StringComparison.Ordinal));
         StringAssert.Contains(html, heading);
-        Assert.AreEqual(range == 1, html.Contains(">Next hour</h3>", StringComparison.Ordinal));
+        var card = Regex.Match(html, """<section[^>]*aria-labelledby="dashboard-next-hour-heading"[^>]*>[\s\S]*?</section>""").Value;
+        Assert.IsFalse(card.Contains("<time", StringComparison.Ordinal));
+        StringAssert.Contains(card, metric ? "37°C" : "37°F");
         Assert.IsFalse(html.Contains("rotation-timer", StringComparison.Ordinal));
         StringAssert.Contains(html, "Boston, Massachusetts");
         StringAssert.Contains(html, metric ? "36°C" : "36°F");
@@ -111,6 +113,7 @@ public sealed class DashboardWeatherTests
         Assert.AreEqual(metric ? "kmh" : "mph", query["wind_speed_unit"].ToString());
         Assert.AreEqual("49", query["forecast_hours"].ToString());
         Assert.AreEqual("7", query["forecast_days"].ToString());
+        CollectionAssert.Contains(query["hourly"].ToString().Split(','), "weather_code");
     }
 
     [TestMethod]
@@ -120,7 +123,9 @@ public sealed class DashboardWeatherTests
         var html = await RenderAsync(Settings with { AdditionalForecastHours = 2 }, handler);
 
         var card = Regex.Match(html, """<section[^>]*aria-labelledby="dashboard-next-hour-heading"[^>]*>[\s\S]*?</section>""");
-        StringAssert.Contains(card.Value, "<strong>37°F</strong>");
+        StringAssert.Contains(card.Value, """<strong class="dashboard-weather-temperature">37°F</strong>""");
+        StringAssert.Matches(card.Value, new Regex(
+            """<svg class="dashboard-weather-icon" width="28" height="28"[^>]*aria-label="Clear"[^>]*>\s*<circle"""));
         var chart = Regex.Match(html, """<svg class="forecast-chart"[\s\S]*?</svg>""");
         Assert.IsTrue(card.Index + card.Length <= chart.Index);
         var temperatures = Regex.Matches(chart.Value, @"Temperature \(°F\): (\d+)°F</title>")
@@ -239,14 +244,14 @@ public sealed class DashboardWeatherTests
         await using var services = CreateServices(Settings, handler, clock, interval);
         await using var renderer = new InteractiveRenderer(services);
         var component = await renderer.StartAsync<DashboardWeather>();
-        Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
+        Assert.IsTrue(await renderer.HasTextAsync(component, "37°F"));
 
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
-        Assert.IsFalse(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T08:00:00"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(component, "aria-labelledby", "dashboard-next-hour-heading"));
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "role", "alert"));
 
         await renderer.WaitForUpdateAsync(() => clock.Tick(interval));
-        Assert.IsTrue(await renderer.HasAttributeAsync(component, "datetime", "2026-12-20T09:00:00"));
+        Assert.IsTrue(await renderer.HasTextAsync(component, "38°F"));
         Assert.IsFalse(await renderer.HasAttributeAsync(component, "role", "alert"));
     }
 
@@ -339,7 +344,8 @@ public sealed class DashboardWeatherTests
                 {
                     time = Enumerable.Range(0, 49).Select(hour => start.AddHours(hour + observedHour)),
                     temperature_2m = Enumerable.Range(0, 49).Select(hour => hour == missingTemperatureHour ? (int?)null : 36 + hour + observedHour),
-                    precipitation_probability = Enumerable.Repeat(20, rainChanceHours)
+                    precipitation_probability = Enumerable.Repeat(20, rainChanceHours),
+                    weather_code = Enumerable.Range(0, 49).Select(hour => hour == 1 ? 0 : 3)
                 },
                 daily = new
                 {

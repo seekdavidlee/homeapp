@@ -81,11 +81,13 @@ location, time zone, and units match. Open dashboards refresh when that forecast
 expires (30 minutes after it was requested by default). Set
 `HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
 the city and current conditions appear beside the cameras on wide screens and below them
-on narrower screens when both camera tiles are present. The 24-hour view also
-shows a fixed **Next hour** card in this summary. The chart at the bottom of the
-dashboard shows temperature and precipitation chance for the whole range at
-once: hourly for 24 hours, every two hours for 48 hours, or daily highs, lows,
-and precipitation chance for 7 days. Choose the range in **Settings → Weather**.
+on narrower screens when both camera tiles are present. The summary shows a
+**Next hour** card in every forecast range, with an icon for the forecast
+conditions and a temperature displayed at the same size as the current reading.
+The chart at the bottom of the dashboard shows temperature and precipitation
+chance for the whole range at once: hourly for 24 hours, every two hours for
+48 hours, or daily highs, lows, and precipitation chance for 7 days. Choose the
+range in **Settings → Weather**.
 
 HomeApp saves these preferences in local SQLite storage. It sends the entered
 ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
