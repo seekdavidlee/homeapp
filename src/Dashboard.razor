@@ -58,6 +58,10 @@ else if (!loadFailed && main != null)
             </div>
         }
         @weatherSummary
+        @if (TilesOnly)
+        {
+            <DashboardReminders />
+        }
     </div>;
 
     private Device? main, secondary, standby;

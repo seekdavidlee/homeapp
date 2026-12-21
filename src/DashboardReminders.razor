@@ -1,0 +1,109 @@
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+@inject TimeProvider Clock
+@implements IDisposable
+
+<section class="panel dashboard-reminders" aria-labelledby="dashboard-reminders-heading">
+    <h2 id="dashboard-reminders-heading" aria-label="Reminders">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+        </svg>
+    </h2>
+    @if (loadFailed)
+    {
+        <p role="alert" class="warning">Could not load reminders. Check database storage.</p>
+    }
+    else if (occurrences.Length == 0)
+    {
+        <p>No reminders scheduled.</p>
+    }
+    else
+    {
+        @if (!occurrences[0].IsDue(today))
+        {
+            <p class="reminders-period">Upcoming</p>
+        }
+        <ol>
+            @foreach (var occurrence in occurrences)
+            {
+                <li>
+                    <strong>@occurrence.Name</strong>
+                    <time datetime="@occurrence.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)">
+                        @(occurrence.Date == today ? "Today" : occurrence.IsDue(today) ? "Tomorrow" : occurrence.Date.ToString("ddd, MMM d"))
+                    </time>
+                </li>
+            }
+        </ol>
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private List<DashboardReminder> reminders = [];
+    private ReminderOccurrence[] occurrences = [];
+    private DateOnly today;
+    private bool loadFailed, disposed;
+
+    protected override void OnInitialized()
+    {
+        Store.DashboardRemindersChanged += Refresh;
+        Store.Restored += Refresh;
+        Load();
+    }
+
+    private void Refresh() => _ = InvokeAsync(() =>
+    {
+        if (disposed) return;
+        Load();
+        StateHasChanged();
+    });
+
+    private void Load()
+    {
+        try
+        {
+            reminders = Store.ListDashboardReminders();
+            loadFailed = false;
+        }
+        catch (SqliteException) { loadFailed = true; }
+        UpdateOccurrences(LocalDate);
+    }
+
+    private DateOnly LocalDate => DateOnly.FromDateTime(Clock.GetLocalNow().DateTime);
+
+    private void UpdateOccurrences(DateOnly date)
+    {
+        today = date;
+        occurrences = ReminderOccurrence.ForTile(reminders, today);
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender ? RefreshDateAsync(lifetime.Token) : Task.CompletedTask;
+
+    private async Task RefreshDateAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (disposed) return;
+                var date = LocalDate;
+                if (date == today) continue;
+                UpdateOccurrences(date);
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Store.DashboardRemindersChanged -= Refresh;
+        Store.Restored -= Refresh;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

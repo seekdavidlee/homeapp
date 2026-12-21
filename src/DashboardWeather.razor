@@ -36,13 +36,13 @@ else if (forecast is not null && preferences is { } units)
 
     private RenderFragment Summary => @<section class="panel dashboard-weather-summary" aria-labelledby="dashboard-weather-heading">
         <header>
-            <div>
-                <h2 id="dashboard-weather-heading">Weather</h2>
-                @if (preferences is { } saved)
-                {
-                    <div>@saved.Location.City, @saved.Location.State</div>
-                }
-            </div>
+            <h2 id="dashboard-weather-heading" aria-label="Weather">
+                <DashboardWeatherIcon Code="forecast?.Current.Code" />
+            </h2>
+            @if (preferences is { } saved)
+            {
+                <div class="dashboard-weather-location">@saved.Location.City, @saved.Location.State</div>
+            }
         </header>
         @if (loading)
         {
@@ -55,17 +55,19 @@ else if (forecast is not null && preferences is { } units)
         else if (forecast is { } weather && preferences is { } units)
         {
             <p>
-                <strong>@Temperature(weather.Current.Temperature)</strong> · @weather.Current.Description ·
+                <strong class="dashboard-weather-temperature">@Temperature(weather.Current.Temperature)</strong> · @weather.Current.Description ·
                 Wind @($"{weather.Current.Wind:0} {(units.KilometersPerHour ? "km/h" : "mph")}")
             </p>
-            <p>Current conditions as of @weather.Current.LocalTime.ToString("g") (local time)</p>
             @if (nextHour is { } upcoming)
             {
                 <section class="dashboard-next-hour" aria-labelledby="dashboard-next-hour-heading">
                     <h3 id="dashboard-next-hour-heading">Next hour</h3>
                     <p>
-                        <time datetime="@upcoming.LocalTime.ToString("s")">@upcoming.LocalTime.ToString("ddd h tt")</time> ·
-                        <strong>@Temperature(upcoming.Temperature)</strong> · Precipitation chance: @Precipitation(upcoming.RainChance)
+                        @if (upcoming.Code is { } code)
+                        {
+                            <DashboardWeatherIcon Code="code" Label="@WeatherForecast.DescribeConditions(code)" />
+                        }
+                        <strong class="dashboard-weather-temperature">@Temperature(upcoming.Temperature)</strong> · Precipitation chance: @Precipitation(upcoming.RainChance)
                     </p>
                 </section>
             }
@@ -124,6 +126,8 @@ else if (forecast is not null && preferences is { } units)
         {
             var weather = await Forecasts.GetAsync(saved, cancellationToken);
             if (cancellationToken.IsCancellationRequested) return;
+            var hours = weather.GetUpcomingHours(saved.ForecastDays == 7 ? 1 : saved.ForecastDays * 24);
+            nextHour = hours[0];
             if (saved.ForecastDays == 7)
             {
                 chartPoints = weather.Daily.Select(day => new WeatherForecastChart.Point(
@@ -131,8 +135,6 @@ else if (forecast is not null && preferences is { } units)
             }
             else
             {
-                var hours = weather.GetUpcomingHours(saved.ForecastDays * 24);
-                nextHour = saved.ForecastDays == 1 ? hours[0] : null;
                 chartPoints = hours.Where((_, index) => index % saved.ForecastDays == 0)
                     .Select(hour => new WeatherForecastChart.Point(hour.LocalTime, hour.Temperature, null, hour.RainChance)).ToArray();
             }

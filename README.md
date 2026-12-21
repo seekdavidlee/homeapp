@@ -52,11 +52,22 @@ camera name to open its details.
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
 and stream preferences. On the full-width view, Tab to the rotating camera tile
-to pause it, and move focus away to resume. The full-width view is empty if no
-cameras are configured and weather is off.
+to pause it, and move focus away to resume.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Schedule dashboard reminders
+
+Select **Reminders** in the main sidebar to add, edit, or remove a reminder. Choose a
+weekly weekday (such as every Monday) or a monthly weekday occurrence (such as
+the first Saturday). A fifth-weekday reminder skips months without that
+occurrence.
+
+The reminders tile appears only on `/dashboard`, in the fourth column on wide
+screens and below the other tiles on narrower screens. It shows reminders due
+today or tomorrow using the HomeApp server's local date. If none are due, it
+shows upcoming reminders instead. It shows at most three at a time, earliest first.
 
 ## Set up dashboard weather
 
@@ -70,11 +81,13 @@ location, time zone, and units match. Open dashboards refresh when that forecast
 expires (30 minutes after it was requested by default). Set
 `HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
 the city and current conditions appear beside the cameras on wide screens and below them
-on narrower screens when both camera tiles are present. The 24-hour view also
-shows a fixed **Next hour** card in this summary. The chart at the bottom of the
-dashboard shows temperature and precipitation chance for the whole range at
-once: hourly for 24 hours, every two hours for 48 hours, or daily highs, lows,
-and precipitation chance for 7 days. Choose the range in **Settings → Weather**.
+on narrower screens when both camera tiles are present. The summary shows a
+**Next hour** card in every forecast range, with an icon for the forecast
+conditions and a temperature displayed at the same size as the current reading.
+The chart at the bottom of the dashboard shows temperature and precipitation
+chance for the whole range at once: hourly for 24 hours, every two hours for
+48 hours, or daily highs, lows, and precipitation chance for 7 days. Choose the
+range in **Settings → Weather**.
 
 HomeApp saves these preferences in local SQLite storage. It sends the entered
 ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,

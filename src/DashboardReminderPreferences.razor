@@ -1,0 +1,164 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+
+<section class="panel">
+    <h2>@(editingId is null ? "Add a reminder" : "Edit reminder")</h2>
+    <p>Reminders use the HomeApp server's local date.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                Reminder name
+                <input required maxlength="@DashboardReminder.MaxNameLength" placeholder="Trash day" @bind="name" />
+            </label>
+            <label>
+                Repeat
+                <select @bind="frequency">
+                    <option value="@Frequency.Weekly">Weekly</option>
+                    <option value="@Frequency.Monthly">Monthly</option>
+                </select>
+            </label>
+            @if (frequency == Frequency.Monthly)
+            {
+                <label>
+                    Weekday occurrence in the month
+                    <select @bind="ordinal">
+                        @for (var index = 0; index < DashboardReminder.Ordinals.Count; index++)
+                        {
+                            <option value="@(index + 1)">@DashboardReminder.Ordinals[index]</option>
+                        }
+                    </select>
+                </label>
+            }
+            <label>
+                Day of the week
+                <select @bind="weekday">
+                    @foreach (var day in Enum.GetValues<DayOfWeek>())
+                    {
+                        <option value="@day">@day</option>
+                    }
+                </select>
+            </label>
+            <div>
+                <button type="submit">@(editingId is null ? "Add reminder" : "Save reminder")</button>
+                @if (editingId is not null)
+                {
+                    <button type="button" @onclick="CancelEdit">Cancel</button>
+                }
+            </div>
+        </form>
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
+
+@if (loaded)
+{
+    <section class="panel">
+        <h2>Scheduled reminders</h2>
+        @if (reminders.Count == 0)
+        {
+            <p>No reminders scheduled.</p>
+        }
+        else
+        {
+            <ol>
+                @foreach (var reminder in reminders)
+                {
+                    <li @key="reminder.Id">
+                        <div>
+                            <strong>@reminder.Name</strong>
+                            <div>
+                                @(reminder.MonthOrdinal is int occurrence
+                                    ? $"{DashboardReminder.Ordinals[occurrence - 1]} {reminder.Weekday} of every month"
+                                    : $"Every {reminder.Weekday}")
+                            </div>
+                        </div>
+                        <div>
+                            <button type="button" aria-label="Edit @reminder.Name" @onclick="() => Edit(reminder)">Edit</button>
+                            <button type="button" aria-label="Remove @reminder.Name" @onclick="() => Remove(reminder)">Remove</button>
+                        </div>
+                    </li>
+                }
+            </ol>
+        }
+    </section>
+}
+
+@code {
+    private enum Frequency { Weekly, Monthly }
+
+    private List<DashboardReminder> reminders = [];
+    private Guid? editingId;
+    private string name = "";
+    private DayOfWeek weekday = DayOfWeek.Monday;
+    private int ordinal = 1;
+    private Frequency frequency;
+    private bool loaded;
+    private string? error, notice;
+
+    protected override void OnInitialized() => Load();
+
+    private void Load()
+    {
+        try
+        {
+            reminders = Store.ListDashboardReminders();
+            loaded = true;
+        }
+        catch (SqliteException)
+        {
+            loaded = false;
+            error = "Could not load reminders. Check database storage.";
+        }
+    }
+
+    private void Edit(DashboardReminder reminder)
+    {
+        error = notice = null;
+        editingId = reminder.Id;
+        name = reminder.Name;
+        weekday = reminder.Weekday;
+        frequency = reminder.MonthOrdinal.HasValue ? Frequency.Monthly : Frequency.Weekly;
+        ordinal = reminder.MonthOrdinal ?? 1;
+    }
+
+    private void CancelEdit()
+    {
+        error = notice = null;
+        editingId = null;
+        name = "";
+        weekday = DayOfWeek.Monday;
+        frequency = Frequency.Weekly;
+        ordinal = 1;
+    }
+
+    private void Save()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveDashboardReminder(editingId, name, weekday, frequency == Frequency.Monthly ? ordinal : null);
+            CancelEdit();
+            notice = "Reminder saved.";
+            Load();
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not save the reminder. Check database storage."; }
+    }
+
+    private void Remove(DashboardReminder reminder)
+    {
+        error = notice = null;
+        try
+        {
+            Store.DeleteDashboardReminder(reminder.Id);
+            if (editingId == reminder.Id) CancelEdit();
+            notice = "Reminder removed.";
+            Load();
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not remove the reminder. Check database storage."; }
+    }
+}
