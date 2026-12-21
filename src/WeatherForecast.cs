@@ -21,7 +21,7 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
         var request = $"v1/forecast?{coordinates}&timezone={timezone}&temperature_unit={temperature}&wind_speed_unit={wind}" +
             $"&forecast_hours={HourlyCount}&forecast_days={DailyCount}" +
             "&current=temperature_2m,wind_speed_10m,weather_code" +
-            "&hourly=temperature_2m,precipitation_probability" +
+            "&hourly=temperature_2m,precipitation_probability,weather_code" +
             "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max";
 
         CacheEntry entry;
@@ -61,13 +61,14 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
 
         if (response?.Current is not { Time: { } observedAt, Temperature: double currentTemperature,
                 Wind: double currentWind, Code: int code } ||
-            response.Hourly is not { Time.Length: HourlyCount, Temperature.Length: HourlyCount, RainChance.Length: HourlyCount } hourly ||
+            response.Hourly is not { Time.Length: HourlyCount, Temperature.Length: HourlyCount,
+                RainChance.Length: HourlyCount, Code.Length: HourlyCount } hourly ||
             response.Daily is not { Time.Length: DailyCount, High.Length: DailyCount, Low.Length: DailyCount,
                 RainChance.Length: DailyCount } daily)
             throw new InvalidDataException("Open-Meteo returned an incomplete forecast.");
 
         return new(new(observedAt, currentTemperature, currentWind, code),
-            hourly.Time.Select((time, i) => new ForecastHour(time, hourly.Temperature[i], hourly.RainChance[i])).ToArray(),
+            hourly.Time.Select((time, i) => new ForecastHour(time, hourly.Temperature[i], hourly.RainChance[i], hourly.Code[i])).ToArray(),
             daily.Time.Select((date, i) => new ForecastDay(date, daily.High[i], daily.Low[i], daily.RainChance[i])).ToArray(),
             requestedAt);
     }
@@ -86,26 +87,28 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
     }
     internal sealed record CurrentConditions(DateTime LocalTime, double Temperature, double Wind, int Code)
     {
-        internal string Description => Code switch
-        {
-            0 => "Clear",
-            1 => "Mostly clear",
-            2 => "Partly cloudy",
-            3 => "Overcast",
-            45 or 48 => "Fog",
-            51 or 53 or 55 => "Drizzle",
-            56 or 57 => "Freezing drizzle",
-            61 or 63 or 65 => "Rain",
-            66 or 67 => "Freezing rain",
-            71 or 73 or 75 or 77 => "Snow",
-            80 or 81 or 82 => "Rain showers",
-            85 or 86 => "Snow showers",
-            95 => "Thunderstorm",
-            96 or 99 => "Thunderstorm with hail",
-            _ => "Conditions unknown"
-        };
+        internal string Description => DescribeConditions(Code);
     }
-    internal sealed record ForecastHour(DateTime LocalTime, double? Temperature, int? RainChance);
+
+    internal static string DescribeConditions(int code) => code switch
+    {
+        0 => "Clear",
+        1 => "Mostly clear",
+        2 => "Partly cloudy",
+        3 => "Overcast",
+        45 or 48 => "Fog",
+        51 or 53 or 55 => "Drizzle",
+        56 or 57 => "Freezing drizzle",
+        61 or 63 or 65 => "Rain",
+        66 or 67 => "Freezing rain",
+        71 or 73 or 75 or 77 => "Snow",
+        80 or 81 or 82 => "Rain showers",
+        85 or 86 => "Snow showers",
+        95 => "Thunderstorm",
+        96 or 99 => "Thunderstorm with hail",
+        _ => "Conditions unknown"
+    };
+    internal sealed record ForecastHour(DateTime LocalTime, double? Temperature, int? RainChance, int? Code);
     internal sealed record ForecastDay(DateOnly LocalDate, double? High, double? Low, int? RainChance);
 
     private sealed record ForecastResponse(CurrentResponse? Current, HourlyResponse? Hourly, DailyResponse? Daily);
@@ -115,7 +118,8 @@ internal sealed class WeatherForecast(IHttpClientFactory clients, TimeProvider c
         [property: JsonPropertyName("weather_code")] int? Code);
     private sealed record HourlyResponse(DateTime[]? Time,
         [property: JsonPropertyName("temperature_2m")] double?[]? Temperature,
-        [property: JsonPropertyName("precipitation_probability")] int?[]? RainChance);
+        [property: JsonPropertyName("precipitation_probability")] int?[]? RainChance,
+        [property: JsonPropertyName("weather_code")] int?[]? Code);
     private sealed record DailyResponse(DateOnly[]? Time,
         [property: JsonPropertyName("temperature_2m_max")] double?[]? High,
         [property: JsonPropertyName("temperature_2m_min")] double?[]? Low,

@@ -52,11 +52,22 @@ camera name to open its details.
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>. Both views use the same saved cameras
 and stream preferences. On the full-width view, Tab to the rotating camera tile
-to pause it, and move focus away to resume. The full-width view is empty if no
-cameras are configured and weather is off.
+to pause it, and move focus away to resume.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Schedule dashboard reminders
+
+Select **Reminders** in the main sidebar to add, edit, or remove a reminder. Choose a
+weekly weekday (such as every Monday) or a monthly weekday occurrence (such as
+the first Saturday). A fifth-weekday reminder skips months without that
+occurrence.
+
+The reminders tile appears only on `/dashboard`, in the fourth column on wide
+screens and below the other tiles on narrower screens. It shows reminders due
+today or tomorrow using the HomeApp server's local date. If none are due, it
+shows upcoming reminders instead. It shows at most three at a time, earliest first.
 
 ## Set up dashboard weather
 
@@ -70,17 +81,50 @@ location, time zone, and units match. Open dashboards refresh when that forecast
 expires (30 minutes after it was requested by default). Set
 `HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
 the city and current conditions appear beside the cameras on wide screens and below them
-on narrower screens when both camera tiles are present. The 24-hour view also
-shows a fixed **Next hour** card in this summary. The chart at the bottom of the
-dashboard shows temperature and precipitation chance for the whole range at
-once: hourly for 24 hours, every two hours for 48 hours, or daily highs, lows,
-and precipitation chance for 7 days. Choose the range in **Settings → Weather**.
+on narrower screens when both camera tiles are present. The summary shows a
+**Next hour** card in every forecast range, with an icon for the forecast
+conditions and a temperature displayed at the same size as the current reading.
+The chart at the bottom of the dashboard shows temperature and precipitation
+chance for the whole range at once: hourly for 24 hours, every two hours for
+48 hours, or daily highs, lows, and precipitation chance for 7 days. Choose the
+range in **Settings → Weather**.
 
 HomeApp saves these preferences in local SQLite storage. It sends the entered
 ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
 and uses the confirmed ZIP location's representative coordinates and time zone
 for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
 are reserved for official NWS alerts, which are not displayed yet.
+
+## Set up the dashboard calendar
+
+The read-only calendar is off by default. In Google Calendar on a computer,
+open **Settings → Settings for my calendars → [your calendar] → Integrate calendar**.
+Copy the **Secret address in iCal format** (not the public address), and leave
+the calendar private. Some Google Workspace administrators disable this option.
+
+Open **Calendar** in the main sidebar (outside Settings). Paste the secret
+address into the password field and select **Save calendar**. Entering the first
+address turns on **Show calendar on the dashboard** by default. Switch it off
+before saving to keep the address without showing the tile. Use localhost or a trusted HTTPS connection to
+enter the address. Treat it like a password: never commit or share it. If it is
+exposed, reset it in Google Calendar and replace the saved address in HomeApp.
+
+The address is protected in the database and is never displayed after saving.
+Leave the input blank to keep it, enter a new address to replace it, or select
+**Remove saved address** and save. Changes apply immediately without restarting.
+HomeApp fetches the feed server-side on enable or replacement, and then every
+15 minutes while enabled. If a refresh fails, the dashboard warns that the
+agenda may be out of date. Events are held in memory only, and changing or
+removing the address discards the previous agenda.
+
+On `/dashboard`, **Today** includes ongoing and all-day events, with the time
+on the left and the title on the right. **Upcoming** shows events over the next
+seven days in the server's local time, one per row with the weekday, start time
+(or **All day**), and title. Long titles end in
+an ellipsis when space is tight; hover over a title to read it in full. Anyone
+who can access the dashboard can read event titles without signing into Google.
+On wide screens the forecast chart spans the left half of the bottom row and the
+calendar takes the rightmost quarter. On narrower screens they stack.
 
 ## Configure dashboard storage and network access
 
