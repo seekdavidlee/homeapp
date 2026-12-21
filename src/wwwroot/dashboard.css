@@ -113,6 +113,15 @@ a { color: #72ebc8; }
 .dashboard-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .dashboard-bottom:has(> *) { margin-top: 20px; }
 .dashboard-bottom > .dashboard-weather { margin: 0; }
+.dashboard-thermostats { overflow-wrap: anywhere; }
+.dashboard-thermostats ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.dashboard-thermostats li > strong { flex: 1 1 8rem; }
+.thermostat-reading { font-size: 1.25rem; }
+.thermostat-details { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.thermostat-details > span { display: inline-flex; align-items: center; gap: 4px; }
+.thermostat-humidity { margin-inline-end: auto; }
+.thermostat-mode, .thermostat-activity { padding: 3px; border: 1px solid #384b58; border-radius: 6px; }
+.thermostat-activity { background: #0e151b; border-radius: 50%; }
 .dashboard-calendar { overflow-wrap: anywhere; }
 .dashboard-calendar h2 { margin: 0; }
 .dashboard-calendar h3 { margin: 16px 0 6px; }
@@ -169,6 +178,7 @@ a { color: #72ebc8; }
     .camera-grid > .dashboard-weather-summary { grid-area: 1 / 3; }
     .camera-grid > .dashboard-reminders { grid-area: 1 / 4; }
     .dashboard-bottom > .dashboard-weather { grid-area: 1 / 1 / auto / span 2; }
+    .dashboard-bottom > .dashboard-thermostats { grid-area: 1 / 3; }
     .dashboard-bottom > .dashboard-calendar { grid-area: 1 / 4; }
 }
 @media (max-width: 640px) {

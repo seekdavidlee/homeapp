@@ -35,10 +35,29 @@ public sealed class DashboardWeatherTests
         await using var services = CreateRegistrations(Settings with { Enabled = enabled }, handler, TimeProvider.System)
             .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
             .AddSingleton<RecordingActionUploads>()
+            .AddSingleton(provider => new DashboardThermostatFeed(provider.GetRequiredService<DeviceStore>(),
+                () => new TccClient(new HttpClient(new ForecastHandler(() => new(HttpStatusCode.ServiceUnavailable)))
+                {
+                    BaseAddress = new Uri("https://tcc.example.test/")
+                }), TimeProvider.System, provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()))
             .AddSingleton<IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
         var store = services.GetRequiredService<DeviceStore>();
         store.Save(null, "Front door", "RTSP", "rtsp://192.168.1.1/live", "", "");
         store.Save(null, "Back door", "RTSP", "rtsp://192.168.1.2/live", "", "");
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var calendar = services.GetRequiredService<DashboardCalendarFeed>();
+        store.SaveDashboardCalendarPreferences(true);
+        var calendarShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        calendar.Changed += () => calendarShown.TrySetResult();
+        await calendar.StartAsync(limit.Token);
+        await calendarShown.Task.WaitAsync(limit.Token);
+        var thermostats = services.GetRequiredService<DashboardThermostatFeed>();
+        store.SaveTccAccount("test-user", "test-password");
+        var thermostatsShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        thermostats.Changed += () => thermostatsShown.TrySetResult();
+        await thermostats.StartAsync(limit.Token);
+        await thermostatsShown.Task.WaitAsync(limit.Token);
 
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Dashboard.TilesOnly)] = true });
@@ -54,13 +73,15 @@ public sealed class DashboardWeatherTests
                 """class="rotating-camera"[\s\S]*?</section>\s*</div>\s*<section class="panel dashboard-weather-summary"[\s\S]*Boston, Massachusetts[\s\S]*36°F[\s\S]*Next hour"""));
             Assert.IsFalse(grid.Value.Contains("<table", StringComparison.Ordinal));
             StringAssert.Matches(html[(grid.Index + grid.Length)..], new Regex(
-                """<div class="dashboard-bottom">\s*<section class="panel dashboard-weather"[\s\S]*<svg class="forecast-chart"[^>]*role="img" """));
+                """<div class="dashboard-bottom">\s*<section class="panel dashboard-weather"[\s\S]*<svg class="forecast-chart"[^>]*role="img"[\s\S]*?</section>\s*<section class="panel dashboard-thermostats"[\s\S]*?</section>\s*<section class="panel dashboard-calendar" """));
         }
         else
         {
             Assert.IsFalse(html.Contains("dashboard-weather", StringComparison.Ordinal));
             Assert.IsNull(handler.Request);
         }
+        await calendar.StopAsync(limit.Token);
+        await thermostats.StopAsync(limit.Token);
     }
 
     [TestMethod]

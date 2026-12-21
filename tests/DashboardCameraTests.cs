@@ -39,6 +39,9 @@ public sealed class DashboardCameraTests
                 .AddSingleton(TimeProvider.System)
                 .AddSingleton(provider => new DashboardCalendarFeed(store, client, TimeProvider.System,
                     provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))
+                .AddSingleton(provider => new DashboardThermostatFeed(store,
+                    () => throw new AssertFailedException("Unexpected TCC client."), TimeProvider.System,
+                    provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()))
                 .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                     provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration))
                 .AddSingleton<IJSRuntime, UnusedJsRuntime>();
@@ -54,6 +57,7 @@ public sealed class DashboardCameraTests
             Assert.AreEqual(readOnly, html.Contains("aria-labelledby=\"dashboard-reminders-heading\"", StringComparison.Ordinal));
             Assert.AreEqual(readOnly, html.Contains("Trash day", StringComparison.Ordinal));
             Assert.IsFalse(html.Contains("dashboard-calendar-heading", StringComparison.Ordinal));
+            Assert.IsFalse(html.Contains("dashboard-thermostats-heading", StringComparison.Ordinal));
         }
         finally { root.Delete(recursive: true); }
     }
