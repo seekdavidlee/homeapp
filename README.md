@@ -130,8 +130,9 @@ calendar takes the rightmost quarter. On narrower screens they stack.
 
 Open **Device integrations → Add device**, choose **Honeywell TCC (US)**,
 and save your TCC username and password. One account discovers all its
-thermostats. Enter credentials on localhost or over a trusted HTTPS
-connection. HomeApp protects both fields in its device database and never
+thermostats. Enter credentials on the HomeApp host using localhost
+(for example, `http://localhost:5180`). HomeApp does not support HTTPS browser
+origins. HomeApp protects both fields in its device database and never
 displays the saved values. It does not read TCC credentials from environment
 variables.
 
