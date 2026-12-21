@@ -104,6 +104,70 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public void TccAccountIsProtectedAndRestorableWithoutBecomingACamera()
+    {
+        var store = Open();
+        store.SaveTccAccount("  test-tcc-user  ", " test-tcc-password ");
+        var account = Open().GetTccAccount();
+        Assert.AreEqual("test-tcc-user", account?.UserName);
+        Assert.AreEqual(" test-tcc-password ", account?.Password);
+        Assert.HasCount(0, store.List());
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveTccAccount("test-tcc-user", ""));
+
+        var backup = Path.Combine(root.FullName, "backup.db");
+        store.Snapshot(backup);
+        using (var connection = new SqliteConnection($"Data Source={backup};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ProtectedUsername || ProtectedPassword FROM TccAccount";
+            var stored = (string)command.ExecuteScalar()!;
+            Assert.IsFalse(stored.Contains("test-tcc-user", StringComparison.Ordinal));
+            Assert.IsFalse(stored.Contains("test-tcc-password", StringComparison.Ordinal));
+        }
+
+        store.RemoveTccAccount();
+        Assert.IsFalse(store.HasTccAccount());
+        Assert.ThrowsExactly<CryptographicException>(() => Open("OtherKeys").Restore(backup));
+        Assert.IsFalse(store.HasTccAccount());
+        store.Restore(backup);
+        Assert.AreEqual("test-tcc-user", store.GetTccAccount()?.UserName);
+    }
+
+    [TestMethod]
+    public void TccMigrationUpgradesAndRollsBackWithoutChangingCameraSettings()
+    {
+        const string migration = "20261221213144";
+        var migrations = CopyMigrationsBefore(migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password')";
+        Assert.AreEqual(1, command.ExecuteNonQuery());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM TccAccount";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
     public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
     {
         var store = Open();

@@ -67,6 +67,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             while (reader.Read()) actionCredentials.Unprotect(reader.GetString(0));
         if (ReadCalendarPreferences(source).ProtectedFeed is { } protectedFeed)
             UnprotectCalendarFeed(protectedFeed);
+        ReadTccAccount(source);
 
         // Keep allocations out of the gap between reading the live counter and replacing the database.
         lock (deviceIdAllocation)

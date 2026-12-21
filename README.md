@@ -126,6 +126,59 @@ who can access the dashboard can read event titles without signing into Google.
 On wide screens the forecast chart spans the left half of the bottom row and the
 calendar takes the rightmost quarter. On narrower screens they stack.
 
+## Set up dashboard thermostats
+
+Open **Device integrations → Add device**, choose **Honeywell TCC (US)**,
+and save your TCC username and password. One account discovers all its
+thermostats. Enter credentials on the HomeApp host using localhost
+(for example, `http://localhost:5180`). HomeApp does not support HTTPS browser
+origins. HomeApp protects both fields in its device database and never
+displays the saved values. It does not read TCC credentials from environment
+variables.
+
+To replace or remove the account, select **Honeywell TCC** in the saved device
+list. Changes apply immediately without restarting HomeApp. Replacing or
+removing credentials discards the previous account's cached readings.
+
+On `/dashboard`, **Thermostats** appears between the weather forecast and
+Google Calendar. HomeApp polls the US TCC portal every five minutes and shares
+the results across all dashboard sessions. It shows each thermostat's measured
+indoor temperature in the unit reported by TCC, a droplet with the indoor
+humidity percentage, a square icon for the selected mode, and a round icon
+for whether the equipment was heating, cooling, or neither when polled.
+A dash for humidity or a question mark for mode or activity indicates an
+unavailable value. If a refresh fails, the last reading is marked
+**Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
+The cache is in memory only. If no account is saved, the dashboard is
+unchanged. HomeApp never sends thermostat control commands.
+
+### Check Honeywell TCC compatibility
+
+The read-only probe checks whether .NET can sign in to the
+[US Total Connect Comfort portal](https://www.mytotalconnectcomfort.com/portal/)
+and discover and read the measured indoor temperature from both thermostats.
+It runs once, separately from HomeApp, and does not change thermostat settings
+or save credentials to HomeApp.
+
+Paste the entire block into your Bash prompt from the repository root with the
+.NET 10 SDK. Start with `(`, not `bash (`. Enter credentials at the prompts,
+not in command-line arguments or a tracked file:
+
+```bash
+(
+  read -r -p 'TCC username: ' HOMEAPP_TCC_USERNAME
+  read -r -s -p 'TCC password: ' HOMEAPP_TCC_PASSWORD
+  printf '\n'
+  export HOMEAPP_TCC_USERNAME HOMEAPP_TCC_PASSWORD
+  dotnet run --file scripts/Check-Tcc.cs
+)
+```
+
+Compare both names, temperatures, and units with the current **indoor**
+readings in the portal, not the target setpoints. A nonzero exit means the
+probe did not obtain the expected readings. Share only whether the readings
+matched or the sanitized error message, not account details or cookies.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
