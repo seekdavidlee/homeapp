@@ -4,8 +4,25 @@ namespace HomeApp;
 
 internal sealed record BrowserSound(string Key, int Volume);
 
-internal sealed record RecordingAction(Guid Id, string Name, string ProtectedSas, string Prefix, BrowserSound? Sound = null)
+internal enum RecordingActionKind { SaveToBlob, PlaySound, ShowDashboardCamera }
+
+internal sealed record RecordingAction(Guid Id, string Name, string ProtectedSas, string Prefix, BrowserSound? Sound = null,
+    int? DashboardSeconds = null)
 {
+    internal const int MinDashboardSeconds = 5;
+    internal const int MaxDashboardSeconds = 60;
+    internal const int DefaultDashboardSeconds = 10;
+    internal RecordingActionKind Kind => DashboardSeconds != null ? RecordingActionKind.ShowDashboardCamera :
+        Sound != null ? RecordingActionKind.PlaySound : RecordingActionKind.SaveToBlob;
+
+    internal static string Label(RecordingActionKind kind) => kind switch
+    {
+        RecordingActionKind.SaveToBlob => "Save to Blob",
+        RecordingActionKind.PlaySound => "Play Sound",
+        RecordingActionKind.ShowDashboardCamera => "Show Camera on Dashboard",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
     internal static string VideosRoot(string dataRoot, Guid id) =>
         Path.Combine(dataRoot, "action-recordings", id.ToString("N"));
 }
@@ -18,6 +35,8 @@ internal sealed record RecordingActionBinding(Guid ActionId, string? Topic, int 
     internal const int MaxDurationSeconds = 300;
     internal int DurationSeconds { get; init; } = DefaultDurationSeconds;
     internal BrowserSound? Sound { get; init; }
+    internal int? DashboardSeconds { get; init; }
+    internal bool RecordsVideo => Sound == null && DashboardSeconds == null;
 }
 
 internal sealed partial class DeviceStore
@@ -29,13 +48,14 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Name, ProtectedSas, Prefix, Sound, Volume FROM RecordingActions ORDER BY Name COLLATE NOCASE, Id
+            SELECT Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds FROM RecordingActions ORDER BY Name COLLATE NOCASE, Id
             """;
         using var reader = command.ExecuteReader();
         List<RecordingAction> actions = [];
         while (reader.Read())
             actions.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                reader.IsDBNull(4) ? null : new BrowserSound(reader.GetString(4), reader.GetInt32(5))));
+                reader.IsDBNull(4) ? null : new BrowserSound(reader.GetString(4), reader.GetInt32(5)),
+                reader.IsDBNull(6) ? null : reader.GetInt32(6)));
         return actions;
     }
 
@@ -44,7 +64,7 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ActionId, Topic, QuietSeconds, Sound, Volume, DurationSeconds FROM DeviceRecordingActions
+            SELECT ActionId, Topic, QuietSeconds, Sound, Volume, DurationSeconds, DashboardSeconds FROM DeviceRecordingActions
             JOIN RecordingActions ON Id=ActionId WHERE DeviceId=$device ORDER BY ActionId
             """;
         command.Parameters.AddWithValue("$device", deviceId);
@@ -54,7 +74,8 @@ internal sealed partial class DeviceStore
             bindings.Add(new(Guid.Parse(reader.GetString(0)), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt32(2))
             {
                 Sound = reader.IsDBNull(3) ? null : new BrowserSound(reader.GetString(3), reader.GetInt32(4)),
-                DurationSeconds = reader.GetInt32(5)
+                DurationSeconds = reader.GetInt32(5),
+                DashboardSeconds = reader.IsDBNull(6) ? null : reader.GetInt32(6)
             });
         return bindings;
     }
@@ -74,25 +95,31 @@ internal sealed partial class DeviceStore
     internal Uri ActionSas(RecordingAction action) =>
         BlobDestination.ContainerSas(actionCredentials.Unprotect(action.ProtectedSas), requireContainerScope: true);
 
-    internal void SaveRecordingAction(Guid? previous, string name, string sas, string prefix, BrowserSound? sound = null)
+    internal void SaveRecordingAction(Guid? previous, string name, string sas, string prefix, BrowserSound? sound = null,
+        int? dashboardSeconds = null)
     {
         name = name.Trim();
         if (name.Length is 0 or > 100) throw new InvalidDataException("Enter an action name of up to 100 characters.");
         if (sound != null && (sound.Key is not ("classic" or "doorbell") || sound.Volume is < 1 or > 100))
             throw new InvalidDataException("Choose a listed sound and a volume from 1 to 100.");
-        var folder = sound == null ? BlobDestination.Prefix(prefix) : "";
-        var secret = sound != null ? "" : string.IsNullOrWhiteSpace(sas) ? null :
+        if (dashboardSeconds is < RecordingAction.MinDashboardSeconds or > RecordingAction.MaxDashboardSeconds)
+            throw new InvalidDataException($"Enter a dashboard duration from {RecordingAction.MinDashboardSeconds} to {RecordingAction.MaxDashboardSeconds} seconds.");
+        if (sound != null && dashboardSeconds != null) throw new InvalidDataException("Choose only one action type.");
+        var recordsVideo = sound == null && dashboardSeconds == null;
+        var folder = recordsVideo ? BlobDestination.Prefix(prefix) : "";
+        var secret = !recordsVideo ? "" : string.IsNullOrWhiteSpace(sas) ? null :
             actionCredentials.Protect(BlobDestination.ContainerSas(sas, requireContainerScope: true).AbsoluteUri);
         if (previous == null && secret == null) throw new InvalidDataException("Enter a container SAS URL.");
 
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = previous == null ? """
-            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound, Volume)
-                VALUES ($id, $name, $sas, $prefix, $sound, $volume)
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds)
+                VALUES ($id, $name, $sas, $prefix, $sound, $volume, $dashboard)
             """ : """
             UPDATE RecordingActions SET Name=$name, ProtectedSas=COALESCE($sas, ProtectedSas),
-                Prefix=$prefix, Sound=$sound, Volume=$volume WHERE Id=$id AND (Sound IS NULL)=($sound IS NULL)
+                Prefix=$prefix, Sound=$sound, Volume=$volume, DashboardSeconds=$dashboard
+                WHERE Id=$id AND (Sound IS NULL)=($sound IS NULL) AND (DashboardSeconds IS NULL)=($dashboard IS NULL)
             """;
         command.Parameters.AddWithValue("$id", (previous ?? Guid.NewGuid()).ToString("N"));
         command.Parameters.AddWithValue("$name", name);
@@ -100,6 +127,7 @@ internal sealed partial class DeviceStore
         command.Parameters.AddWithValue("$prefix", folder);
         command.Parameters.AddWithValue("$sound", (object?)sound?.Key ?? DBNull.Value);
         command.Parameters.AddWithValue("$volume", sound?.Volume ?? 80);
+        command.Parameters.AddWithValue("$dashboard", (object?)dashboardSeconds ?? DBNull.Value);
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidDataException("This action no longer exists. Reload before editing.");
         DevicesChanged?.Invoke();

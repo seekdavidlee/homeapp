@@ -135,7 +135,7 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
-    public void TccMigrationUpgradesAndRollsBackWithoutChangingCameraSettings()
+    public void TccAndDashboardActionMigrationUpgradesAndRollsBackWithoutChangingExistingSettings()
     {
         const string migration = "20261221213144";
         var migrations = CopyMigrationsBefore(migration);
@@ -143,14 +143,22 @@ public sealed class DeviceStoreTests
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.CommandText = """
+            UPDATE DashboardSettings SET RotationSeconds=45;
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound) VALUES ('bell', 'Chime', '', '', 'classic');
+            """;
         command.ExecuteNonQuery();
 
         var scripts = CopyMigration(migrations, migration);
         SchemaInitializer.Initialize(connection, migrations);
         SchemaInitializer.Initialize(connection, migrations);
-        command.CommandText = "INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password')";
-        Assert.AreEqual(1, command.ExecuteNonQuery());
+        command.CommandText = """
+            INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password');
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, DashboardSeconds) VALUES ('show', 'Show Camera', '', '', 5);
+            """;
+        Assert.AreEqual(2, command.ExecuteNonQuery());
+        command.CommandText = "SELECT DashboardSeconds FROM RecordingActions WHERE Id='bell'";
+        Assert.AreEqual(DBNull.Value, command.ExecuteScalar());
 
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
@@ -164,6 +172,10 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(45L, command.ExecuteScalar());
         SchemaInitializer.Initialize(connection, migrations);
         command.CommandText = "SELECT COUNT(*) FROM TccAccount";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Id FROM RecordingActions";
+        Assert.AreEqual("bell", command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM RecordingActions WHERE Id='show'";
         Assert.AreEqual(0L, command.ExecuteScalar());
     }
 
@@ -604,11 +616,39 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(recording, reopened.RecordingActionBindings(device).Single());
     }
 
+    [TestMethod]
+    public void DashboardActionDurationIsValidatedAndSurvivesEditAndRestore()
+    {
+        var store = Open();
+        var device = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        const string topic = "Camera/Alarm";
+        store.Append(device, new("Event", DateTimeOffset.Now, "Alarm", Topic: topic));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveRecordingAction(null, "Show front", "", "", dashboardSeconds: 4));
+        store.SaveRecordingAction(null, "Show front", "", "", dashboardSeconds: 5);
+        var action = store.RecordingActions().Single();
+        store.AssignRecordingActions(device, [new(action.Id, topic)]);
+        Assert.AreEqual(5, store.RecordingActionBindings(device).Single().DashboardSeconds);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveRecordingAction(action.Id, action.Name, "", "", dashboardSeconds: 61));
+        store.SaveRecordingAction(action.Id, action.Name, "", "", dashboardSeconds: 60);
+
+        var backup = Path.Combine(root.FullName, "dashboard-action.db");
+        store.Snapshot(backup);
+        store.Restore(backup);
+        var reopened = Open();
+        Assert.AreEqual(RecordingActionKind.ShowDashboardCamera, reopened.RecordingActions().Single().Kind);
+        var binding = reopened.RecordingActionBindings(device).Single();
+        Assert.AreEqual(topic, binding.Topic);
+        Assert.AreEqual(60, binding.DashboardSeconds);
+        Assert.IsFalse(binding.RecordsVideo);
+    }
+
     /// <summary>Motion end rearms the alert immediately, with a fallback for active-only cameras.</summary>
     [TestMethod]
     public void GivenMotionBurst_WhenEventsRepeat_PlaysOnceUntilEndOrMissingEndTimeout()
     {
-        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+        var trigger = new DeviceMonitoring.BrowserActionTrigger(new(Guid.NewGuid(), "Camera/Motion")
             { Sound = new("classic", 80), DurationSeconds = 1 });
         var now = DateTimeOffset.UtcNow;
         var message = XElement.Parse("""
@@ -617,17 +657,17 @@ public sealed class DeviceStoreTests
               <tt:Message PropertyOperation="Initialized"><tt:Data><tt:SimpleItem Name="IsMotion" Value="true"/></tt:Data></tt:Message>
             </NotificationMessage>
             """);
-        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now, message));
         message.Descendants(OnvifClient.Schema + "Message").Single().SetAttributeValue("PropertyOperation", "Changed");
-        Assert.IsTrue(trigger.ShouldPlay(now, message));
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(29), message));
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(59), message));
+        Assert.IsTrue(trigger.ShouldRun(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(29), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(59), message));
         var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
         state.SetAttributeValue("Value", "false");
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(60), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(60), message));
         state.SetAttributeValue("Value", "true");
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(61), message));
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(120), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(61), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(120), message));
     }
 
     [TestMethod]
@@ -637,7 +677,7 @@ public sealed class DeviceStoreTests
     public void GivenMotionEndWasPreviouslyReported_WhenSubscriptionRestarts_OnlyMatchingIdleStateRearms(
         string snapshotTopic, string snapshotState, bool playsAfterRecovery)
     {
-        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+        var trigger = new DeviceMonitoring.BrowserActionTrigger(new(Guid.NewGuid(), "Camera/Motion")
             { Sound = new("classic", 80), DurationSeconds = 1 });
         var now = DateTimeOffset.UtcNow;
         var message = XElement.Parse("""
@@ -648,19 +688,19 @@ public sealed class DeviceStoreTests
             """);
         var operation = message.Descendants(OnvifClient.Schema + "Message").Single();
         var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
-        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now, message));
         state.SetAttributeValue("Value", "true");
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(1), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(1), message));
 
         message.Element("Topic")!.Value = snapshotTopic;
         operation.SetAttributeValue("PropertyOperation", "Initialized");
         state.SetAttributeValue("Value", snapshotState);
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(45), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(45), message));
 
         message.Element("Topic")!.Value = "Camera/Motion";
         operation.SetAttributeValue("PropertyOperation", "Changed");
         state.SetAttributeValue("Value", "true");
-        Assert.AreEqual(playsAfterRecovery, trigger.ShouldPlay(now.AddSeconds(46), message));
+        Assert.AreEqual(playsAfterRecovery, trigger.ShouldRun(now.AddSeconds(46), message));
     }
 
     [TestMethod]

@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using RtspClientSharp;
 using RtspClientSharp.Rtsp;
@@ -18,6 +19,9 @@ public partial class DeviceVideo
     [Parameter] public string? DashboardRole { get; set; }
     /// <summary>Hides camera links and controls in the full-width dashboard.</summary>
     [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Obscured { get; set; }
+    [Parameter] public RenderFragment? PopoutFooter { get; set; }
+    [Parameter] public EventCallback PopoutDismissed { get; set; }
     /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
     [Parameter] public string? NextCameraName { get; set; }
     [Parameter] public bool RotationStandby { get; set; }
@@ -36,13 +40,14 @@ public partial class DeviceVideo
     private CancellationTokenSource? playback;
     private ElementReference screen;
     private ElementReference player;
+    private ElementReference tile;
     private XElement? capabilities;
     private Profile[] profiles = [];
     private string? defaultStreamToken;
     private string status = "Connecting";
     private ElementReference rotationRing;
     private long? watchedRotationId, failedRotationId;
-    private bool live, failed;
+    private bool live, failed, popoutFocused;
     private int playbackVersion;
     internal int? ReadyPlayback => live ? playbackVersion : null;
     private DateTimeOffset? lastFrame;
@@ -71,10 +76,25 @@ public partial class DeviceVideo
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
         var video = firstRender ? ConnectAsync() : Task.CompletedTask;
+        if (PopoutFooter == null) popoutFocused = false;
+        else if (!popoutFocused)
+        {
+            popoutFocused = true;
+            video = Task.WhenAll(video, FocusPopoutAsync());
+        }
         if (RotationTimer is not { } timer || timer.Id == watchedRotationId) return video;
         watchedRotationId = timer.Id;
         return Task.WhenAll(video, WatchRotationAsync(timer.Id, rotationRing, lifetime.Token));
     }
+
+    private async Task FocusPopoutAsync()
+    {
+        try { await tile.FocusAsync(preventScroll: true); }
+        catch (JSDisconnectedException) { /* This tab is no longer connected. */ }
+    }
+
+    private Task HandleKey(KeyboardEventArgs args) =>
+        PopoutFooter != null && args.Key == "Escape" ? PopoutDismissed.InvokeAsync() : Task.CompletedTask;
 
     private async Task WatchRotationAsync(long id, ElementReference ring, CancellationToken cancellation)
     {
