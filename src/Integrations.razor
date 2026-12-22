@@ -122,7 +122,7 @@
             {
                 <section class="panel">
                     <h2>Event actions</h2>
-                    <p><a href="/actions">Manage Save to Blob and Play Sound actions</a></p>
+                    <p><a href="/actions">Manage event actions</a></p>
                     @if (actions.Count == 0) { <p>No actions to select.</p> }
                     else
                     {
@@ -150,11 +150,15 @@
                                         <option value="">Choose a saved action</option>
                                         @foreach (var action in actions)
                                         {
-                                            <option @key="action.Id" value="@action.Id">@action.Name (@(action.Sound == null ? "Save to Blob" : "Play Sound"))</option>
+                                            <option @key="action.Id" value="@action.Id">@action.Name (@RecordingAction.Label(action.Kind))</option>
                                         }
                                     </select>
                                 </label>
-                                @if (selectedActionId != null)
+                                @if (SelectedAction?.DashboardSeconds is int displaySeconds)
+                                {
+                                    <p>Shows this camera on the dashboard for @displaySeconds seconds. Edit the duration in <a href="/actions">Actions</a>.</p>
+                                }
+                                else if (SelectedAction != null)
                                 {
                                     <label>
                                         @(IsSound ? "Playback duration (seconds)" : "Quiet time (seconds)")
@@ -182,7 +186,12 @@
                                     {
                                         <li @key="action.Id">
                                             @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name
-                                            (@(action.Sound == null ? $"{binding.QuietSeconds} s quiet time" : $"{binding.DurationSeconds} s playback"))
+                                            (@(action.Kind switch
+                                            {
+                                                RecordingActionKind.PlaySound => $"{binding.DurationSeconds} s playback",
+                                                RecordingActionKind.ShowDashboardCamera => $"{action.DashboardSeconds} s on dashboard",
+                                                _ => $"{binding.QuietSeconds} s quiet time"
+                                            }))
                                             <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
                                                     @onclick="() => RemoveAction(action.Id)">Remove</button>
                                         </li>
@@ -238,7 +247,8 @@
     private string selectedTopic = "";
     private Guid? selectedActionId;
     private int? actionSeconds;
-    private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
+    private RecordingAction? SelectedAction => actions.Find(action => action.Id == selectedActionId);
+    private bool IsSound => SelectedAction?.Kind == RecordingActionKind.PlaySound;
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
     private Device? pendingDeletion;
@@ -302,10 +312,17 @@
 
     private void SaveAction()
     {
-        if (!eventTopics.Contains(selectedTopic) || selectedActionId is not Guid id || !actions.Any(action => action.Id == id))
+        if (!eventTopics.Contains(selectedTopic) || SelectedAction is not { } action)
         {
             ClearActionFeedback();
             actionError = "Choose a listed ONVIF event and a saved action.";
+            return;
+        }
+
+        var id = action.Id;
+        if (action.Kind == RecordingActionKind.ShowDashboardCamera)
+        {
+            SaveActions(id, new(id, selectedTopic));
             return;
         }
 

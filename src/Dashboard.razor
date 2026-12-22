@@ -1,5 +1,7 @@
 @using Microsoft.Data.Sqlite
 @inject DeviceStore Store
+@inject DeviceMonitoring Monitoring
+@inject TimeProvider Clock
 @implements IDisposable
 
 @if (!TilesOnly)
@@ -15,16 +17,29 @@ else if (main == null && !TilesOnly)
 {
     <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
 }
+@if (poppedOutCamera is { } camera)
+{
+    <div class="dashboard-camera-backdrop"></div>
+    @if (!UsesDashboardPlayer(camera.Id))
+    {
+        <CascadingValue Value="camera" IsFixed="true" @key="camera">
+            <DeviceVideo DashboardRole="Event camera" ReadOnly="true" PopoutFooter="PopoutCountdown"
+                         PopoutDismissed="ClosePopout" />
+        </CascadingValue>
+    }
+}
 @if (TilesOnly)
 {
-    <DashboardWeather Context="weather">
-        @CameraGrid(weather.Summary)
-        <div class="dashboard-bottom">
-            @weather.Chart
-            <DashboardThermostats />
-            <DashboardCalendar />
-        </div>
-    </DashboardWeather>
+    <div inert="@(poppedOutCamera is { } activeCamera && !UsesDashboardPlayer(activeCamera.Id))">
+        <DashboardWeather Context="weather">
+            @CameraGrid(weather.Summary)
+            <div class="dashboard-bottom">
+                @weather.Chart
+                <DashboardThermostats />
+                <DashboardCalendar />
+            </div>
+        </DashboardWeather>
+    </div>
 }
 else if (!loadFailed && main != null)
 {
@@ -34,12 +49,24 @@ else if (!loadFailed && main != null)
 @code {
     [Parameter] public bool TilesOnly { get; set; }
 
+    private RenderFragment PopoutCountdown => @<footer>
+        <label>
+            Dashboard returns in @popoutRemaining s
+            <progress aria-label="Time remaining before the dashboard returns" max="@popoutSeconds" value="@popoutRemaining"></progress>
+        </label>
+    </footer>;
+
     private RenderFragment CameraGrid(RenderFragment? weatherSummary) => @<div class="camera-grid">
         @if (!loadFailed && main != null)
         {
-            <CascadingValue Value="main" IsFixed="true" @key="main">
-                <DeviceVideo DashboardRole="Main camera" ReadOnly="TilesOnly" />
-            </CascadingValue>
+            var promoted = poppedOutCamera?.Id == main.Id;
+            <div class="main-dashboard-camera">
+                <CascadingValue Value="main" IsFixed="true" @key="main">
+                    <DeviceVideo DashboardRole="@(promoted ? "Event camera" : "Main camera")" ReadOnly="TilesOnly"
+                                 Obscured="@(poppedOutCamera != null && !promoted)"
+                                 PopoutFooter="@(promoted ? PopoutCountdown : null)" PopoutDismissed="ClosePopout" />
+                </CascadingValue>
+            </div>
         }
         @if (!loadFailed && secondary != null)
         {
@@ -51,12 +78,14 @@ else if (!loadFailed && main != null)
                 {
                     if (camera is null) continue;
                     var active = camera == secondary;
+                    var promoted = poppedOutCamera?.Id == camera.Id;
                     <CascadingValue Value="camera" IsFixed="true" @key="camera">
-                        <DeviceVideo @ref="rotationVideos[camera.Id]" DashboardRole="Rotating camera" ReadOnly="TilesOnly"
-                                     RotationStandby="@(!active)"
-                                     NextCameraName="@(active ? NextCamera?.Name : null)"
+                        <DeviceVideo @ref="rotationVideos[camera.Id]" DashboardRole="@(promoted ? "Event camera" : "Rotating camera")" ReadOnly="TilesOnly"
+                                     RotationStandby="@(!active && !promoted)" Obscured="@(poppedOutCamera != null && !promoted)"
+                                     PopoutFooter="@(promoted ? PopoutCountdown : null)" PopoutDismissed="ClosePopout"
+                                     NextCameraName="@(active && !promoted ? NextCamera?.Name : null)"
                                      RotationNotice="@(active ? rotationNotice : null)"
-                                     RotationTimer="@(active && NextCamera != null ? (rotationId, rotationSeconds) : null)"
+                                     RotationTimer="@(active && poppedOutCamera == null && NextCamera != null ? (rotationId, rotationSeconds) : null)"
                                      RotationWarming="WarmNextCamera" RotationElapsed="AdvanceRotation" />
                     </CascadingValue>
                 }
@@ -69,7 +98,10 @@ else if (!loadFailed && main != null)
         }
     </div>;
 
-    private Device? main, secondary, standby;
+    private Device? main, secondary, standby, poppedOutCamera;
+    private List<Device> devices = [];
+    private CancellationTokenSource? popoutExpiry;
+    private int popoutSeconds, popoutRemaining;
     private List<Device> otherCameras = [];
     private readonly Dictionary<long, DeviceVideo> rotationVideos = [];
     private int rotationSeconds;
@@ -95,8 +127,12 @@ else if (!loadFailed && main != null)
     {
         Store.DevicesChanged += Refresh;
         Store.DashboardSettingsChanged += Refresh;
+        if (TilesOnly) Monitoring.DashboardCameraRequested += ShowCamera;
         Load();
     }
+
+    private bool UsesDashboardPlayer(long deviceId) =>
+        !loadFailed && (main?.Id == deviceId || secondary?.Id == deviceId || standby?.Id == deviceId);
 
     private void Refresh() => _ = InvokeAsync(() =>
     {
@@ -110,7 +146,13 @@ else if (!loadFailed && main != null)
         try
         {
             var settings = Store.GetDashboardSettings();
-            var devices = Store.List();
+            devices = Store.List();
+            if (poppedOutCamera != null)
+            {
+                var activeId = poppedOutCamera.Id;
+                poppedOutCamera = devices.Find(device => device.Id == activeId);
+                if (poppedOutCamera == null) ClosePopout();
+            }
             var previousNext = NextCamera;
             var nextMain = devices.Find(device => device.Id == settings.MainDeviceId) ?? devices.FirstOrDefault();
             otherCameras = devices.FindAll(device => device.Id != nextMain?.Id);
@@ -141,6 +183,55 @@ else if (!loadFailed && main != null)
         }
     }
 
+    private void ShowCamera(long deviceId, int seconds) => _ = InvokeAsync(async () =>
+    {
+        if (disposed || loadFailed || devices.Find(device => device.Id == deviceId) is not { } camera) return;
+        var previous = popoutExpiry;
+        using var expiry = new CancellationTokenSource();
+        popoutExpiry = expiry;
+        previous?.Cancel();
+        poppedOutCamera = camera;
+        popoutSeconds = seconds;
+        var started = Clock.GetTimestamp();
+        var duration = TimeSpan.FromSeconds(seconds);
+        rotationId++;
+        if (standby?.Id != deviceId) standby = null;
+        rotationVideos.Clear();
+        rotationNotice = null;
+        try
+        {
+            while (true)
+            {
+                var remaining = duration - Clock.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero) break;
+                popoutRemaining = (int)Math.Ceiling(remaining.TotalSeconds);
+                StateHasChanged();
+                var nextSecond = remaining - TimeSpan.FromSeconds(popoutRemaining - 1);
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(nextSecond.TotalMilliseconds)), Clock, expiry.Token);
+                if (popoutExpiry != expiry || disposed || poppedOutCamera == null) return;
+            }
+            ClearPopout();
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (expiry.IsCancellationRequested) { }
+        finally
+        {
+            if (popoutExpiry == expiry) popoutExpiry = null;
+        }
+    });
+
+    private void ClosePopout()
+    {
+        ClearPopout();
+        popoutExpiry?.Cancel();
+    }
+
+    private void ClearPopout()
+    {
+        poppedOutCamera = null;
+        standby = null;
+    }
+
     private void WarmNextCamera(long id)
     {
         if (disposed || loadFailed || id != rotationId) return;
@@ -169,5 +260,7 @@ else if (!loadFailed && main != null)
         disposed = true;
         Store.DevicesChanged -= Refresh;
         Store.DashboardSettingsChanged -= Refresh;
+        Monitoring.DashboardCameraRequested -= ShowCamera;
+        popoutExpiry?.Cancel();
     }
 }
