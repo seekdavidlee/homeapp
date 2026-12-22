@@ -21,10 +21,15 @@ Rolling back the dashboard reminders and calendar migration discards saved
 reminder schedules, the calendar tile preference, and the saved calendar address.
 If a development database ran the reminders-only version of `20261221043014`,
 restore a pre-migration backup before upgrading to the combined version.
+Rolling back the Honeywell TCC and dashboard camera action migration
+(`20261221213144`) removes the saved TCC account, dashboard camera actions, and
+their device event assignments. It keeps sound and recording actions, camera
+settings, and calendar preferences.
 
-ASP.NET Core Data Protection protects passwords, recording SAS URLs, and the private calendar address using the `keys`
+ASP.NET Core Data Protection protects passwords, recording SAS URLs, the private
+calendar address, and both TCC credentials using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,
-usernames, endpoints and diagnostics are readable. Never put secrets in
+camera usernames, endpoints and diagnostics are readable. Never put secrets in
 stream URLs. Restrict the directory and its backups to the service account:
 anyone with the database and keys may recover credentials.
 

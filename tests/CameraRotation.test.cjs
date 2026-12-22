@@ -103,9 +103,52 @@ test("rejecting stale readiness allows recovery only within the original grace p
         answers: [false, true],
         expected: [1, 2]
     });
+
     await watch({
         events: [{ at: 10000, marker: 1, paint: true }, { at: 15000, paint: true }],
         answers: [false, true],
         expected: [1, null]
     });
+});
+
+test("the read-only popout traps Tab until closed and releases only focus it acquired", () => {
+    const window = {};
+    const document = { body: {} };
+    const tile = new EventTarget();
+    tile.isConnected = true;
+    tile.focus = () => { document.activeElement = tile; };
+    tile.blur = () => {
+        document.activeElement = document.body;
+        tile.dispatchEvent(new Event("blur"));
+    };
+    runInNewContext(source, { window, document, MutationObserver: class { observe() {} } });
+    const { setPopoutFocus } = window.doorVideo;
+    const keyAllowed = (key, shiftKey = false) => {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key, shiftKey });
+        return tile.dispatchEvent(event);
+    };
+
+    document.activeElement = document.body;
+    setPopoutFocus(tile, true);
+    assert.equal(document.activeElement, tile);
+    assert.equal(keyAllowed("Tab"), false);
+    assert.equal(keyAllowed("Tab", true), false);
+    assert.equal(keyAllowed("Escape"), true);
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, document.body);
+    assert.equal(keyAllowed("Tab"), true);
+
+    tile.focus();
+    setPopoutFocus(tile, true);
+    assert.equal(keyAllowed("Tab"), false);
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, tile);
+    assert.equal(keyAllowed("Tab", true), true);
+
+    tile.blur();
+    setPopoutFocus(tile, true);
+    tile.blur();
+    tile.focus();
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, tile);
 });

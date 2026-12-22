@@ -50,6 +50,10 @@ builder.Services.AddSingleton(provider => new DashboardCalendarFeed(devices,
     provider.GetRequiredService<TimeProvider>(),
     provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()));
 builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardCalendarFeed>());
+builder.Services.AddSingleton(provider => new DashboardThermostatFeed(
+    devices, () => new TccClient(TccClient.CreateHttpClient()),
+    provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()));
+builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardThermostatFeed>());
 builder.Services.AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
     provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration));
 builder.Services.AddHttpClient(nameof(WeatherForecast), client =>

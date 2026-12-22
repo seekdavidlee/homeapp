@@ -4,8 +4,11 @@
 @inject IJSRuntime JS
 @implements IDisposable
 
-<section aria-label="@Device.Name" inert="@RotationStandby"
-         tabindex="@(ReadOnly && !RotationStandby && RotationTimer.HasValue ? "0" : null)"
+<section aria-label="@(PopoutFooter == null ? Device.Name : $"Event camera: {Device.Name}")"
+         class="@(PopoutFooter != null ? "dashboard-camera-popout" : null)" inert="@(RotationStandby || Obscured)"
+         role="@(PopoutFooter != null ? "dialog" : null)" aria-modal="@(PopoutFooter != null ? "true" : null)"
+         tabindex="@(PopoutFooter != null ? "-1" : ReadOnly && !RotationStandby && RotationTimer.HasValue ? "0" : null)"
+         @ref="tile" @onkeydown="HandleKey"
          data-rotation-standby="@(RotationStandby ? "true" : null)"
          data-rotation-ready="@(RotationStandby ? ReadyPlayback : null)">
     <header>
@@ -38,6 +41,7 @@
                     <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
                 }
             </div>
+            @PopoutFooter
         }
         @if (live) { <span role="status" class="badge active">Live</span> }
     </header>

@@ -1,6 +1,7 @@
 @page "/"
 @page "/dashboard"
 @page "/integrations"
+@page "/integrations/tcc"
 @page "/integrations/{DeviceId:long}"
 @page "/database"
 @page "/database/restore"
@@ -89,7 +90,7 @@
     }
     else if (IntegrationsPage)
     {
-        <Integrations DeviceId="DeviceId" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+        <Integrations DeviceId="DeviceId" TccPage="@TccPage" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
     }
     else if (TilesOnlyPage)
     {
@@ -119,6 +120,7 @@
 @code {
     [CascadingParameter] private HttpContext Context { get; set; } = default!;
     private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
+    private bool TccPage => Context.Request.Path.StartsWithSegments("/integrations/tcc");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
     private bool RecordingsPage => Context.Request.Path.StartsWithSegments("/recordings");

@@ -41,7 +41,7 @@ internal sealed class RecordingActionUploads(DeviceStore store, IConfiguration c
     {
         try
         {
-            await Parallel.ForEachAsync(store.RecordingActions().Where(action => action.Sound == null),
+            await Parallel.ForEachAsync(store.RecordingActions().Where(action => action.Kind == RecordingActionKind.SaveToBlob),
                 new ParallelOptions { CancellationToken = stoppingToken, MaxDegreeOfParallelism = 4 },
                 (action, token) => UploadAsync(action, thumbnails, token));
         }

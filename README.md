@@ -81,9 +81,10 @@ location, time zone, and units match. Open dashboards refresh when that forecast
 expires (30 minutes after it was requested by default). Set
 `HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
 the city and current conditions appear beside the cameras on wide screens and below them
-on narrower screens when both camera tiles are present. The summary shows a
-**Next hour** card in every forecast range, with an icon for the forecast
-conditions and a temperature displayed at the same size as the current reading.
+on narrower screens when both camera tiles are present. The **Now** card
+highlights the current temperature. The **Next hour** card below it shows a
+smaller temperature, a forecast conditions icon, and an umbrella next to the
+precipitation percentage in every forecast range.
 The chart at the bottom of the dashboard shows temperature and precipitation
 chance for the whole range at once: hourly for 24 hours, every two hours for
 48 hours, or daily highs, lows, and precipitation chance for 7 days. Choose the
@@ -125,6 +126,59 @@ an ellipsis when space is tight; hover over a title to read it in full. Anyone
 who can access the dashboard can read event titles without signing into Google.
 On wide screens the forecast chart spans the left half of the bottom row and the
 calendar takes the rightmost quarter. On narrower screens they stack.
+
+## Set up dashboard thermostats
+
+Open **Device integrations → Add device**, choose **Honeywell TCC (US)**,
+and save your TCC username and password. One account discovers all its
+thermostats. Enter credentials on the HomeApp host using localhost
+(for example, `http://localhost:5180`). HomeApp does not support HTTPS browser
+origins. HomeApp protects both fields in its device database and never
+displays the saved values. It does not read TCC credentials from environment
+variables.
+
+To replace or remove the account, select **Honeywell TCC** in the saved device
+list. Changes apply immediately without restarting HomeApp. Replacing or
+removing credentials discards the previous account's cached readings.
+
+On `/dashboard`, **Thermostats** appears between the weather forecast and
+Google Calendar. HomeApp polls the US TCC portal every five minutes and shares
+the results across all dashboard sessions. It shows each thermostat's measured
+indoor temperature in the unit reported by TCC, a droplet with the indoor
+humidity percentage, a square icon for the selected mode, and a round icon
+for whether the equipment was heating, cooling, or neither when polled.
+A dash for humidity or a question mark for mode or activity indicates an
+unavailable value. If a refresh fails, the last reading is marked
+**Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
+The cache is in memory only. If no account is saved, the dashboard is
+unchanged. HomeApp never sends thermostat control commands.
+
+### Check Honeywell TCC compatibility
+
+The read-only probe checks whether .NET can sign in to the
+[US Total Connect Comfort portal](https://www.mytotalconnectcomfort.com/portal/)
+and discover and read the measured indoor temperature from both thermostats.
+It runs once, separately from HomeApp, and does not change thermostat settings
+or save credentials to HomeApp.
+
+Paste the entire block into your Bash prompt from the repository root with the
+.NET 10 SDK. Start with `(`, not `bash (`. Enter credentials at the prompts,
+not in command-line arguments or a tracked file:
+
+```bash
+(
+  read -r -p 'TCC username: ' HOMEAPP_TCC_USERNAME
+  read -r -s -p 'TCC password: ' HOMEAPP_TCC_PASSWORD
+  printf '\n'
+  export HOMEAPP_TCC_USERNAME HOMEAPP_TCC_PASSWORD
+  dotnet run --file scripts/Check-Tcc.cs
+)
+```
+
+Compare both names, temperatures, and units with the current **indoor**
+readings in the portal, not the target setpoints. A nonzero exit means the
+probe did not obtain the expected readings. Share only whether the readings
+matched or the sanitized error message, not account details or cookies.
 
 ## Configure dashboard storage and network access
 
@@ -229,6 +283,21 @@ Initialization and deletion notifications don't play a sound. Linux Docker
 needs no audio device. The classic chime uses HomeApp's generated WAV. The bundled
 [Doorbell by frosty ham](https://opengameart.org/content/doorbell) is
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Both work offline.
+
+## Show a camera on the dashboard when an ONVIF event fires
+
+1. Open [Actions](http://localhost:5180/actions), select **Add Show Camera on
+   Dashboard action**, and set a **Display duration** from 5 to 60 seconds.
+2. In **Device integrations**, open a saved ONVIF device. Under **Event actions**,
+   select one of its reported events and the saved action.
+3. Keep the full-width [`/dashboard`](http://localhost:5180/dashboard) open.
+   The event's live camera appears in a centered dialog over the dashboard.
+   The countdown shows when camera rotation will resume. Press **Escape** to
+   dismiss the dialog sooner. A newer matching event takes
+   over and starts its own countdown. Repeated updates from the same motion
+   event don't restart the countdown.
+   If the camera already has a player on the dashboard, the dialog reuses it
+   instead of opening a second connection.
 
 ## Save ONVIF event recordings to Azure Blob Storage
 

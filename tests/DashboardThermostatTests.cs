@@ -1,0 +1,256 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace HomeApp.Tests;
+
+[TestClass]
+public sealed class DashboardThermostatTests
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("HomeAppThermostatTests-");
+
+    [TestCleanup]
+    public void Cleanup() => root.Delete(recursive: true);
+
+    [TestMethod]
+    public async Task SavingReplacingAndRemovingTheAccountChangesPollingWithoutRestart()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var store = Open();
+        using var first = new PortalHandler();
+        using var replacement = new PortalHandler("other-user", "other-password", "Other downstairs");
+        var clients = new Queue<PortalHandler>([first, replacement]);
+        using var feed = new DashboardThermostatFeed(store, () => CreateClient(clients.Dequeue()), TimeProvider.System,
+            NullLogger<DashboardThermostatFeed>.Instance);
+        var updates = Observe(feed);
+        await feed.StartAsync(limit.Token);
+        try
+        {
+            Assert.IsFalse((await updates.ReadAsync(limit.Token)).Visible);
+            Assert.AreEqual("", await Render(feed));
+            Assert.AreEqual(0, first.Requests);
+
+            store.SaveTccAccount("test-user", "test+password");
+            Assert.AreEqual("Downstairs", (await WaitForReadings()).Devices[0].Name);
+            store.SaveTccAccount("other-user", "other-password");
+            Assert.IsFalse((await updates.ReadAsync(limit.Token)).Visible);
+            Assert.AreEqual("Other downstairs", (await WaitForReadings()).Devices[0].Name);
+            Assert.AreEqual(1, first.SignIns);
+            Assert.AreEqual(1, replacement.SignIns);
+
+            store.RemoveTccAccount();
+            Assert.IsFalse((await updates.ReadAsync(limit.Token)).Visible);
+            Assert.AreEqual("", await Render(feed));
+        }
+        finally { await feed.StopAsync(limit.Token); }
+
+        async Task<ThermostatSnapshot> WaitForReadings()
+        {
+            while (true)
+            {
+                var status = await updates.ReadAsync(limit.Token);
+                if (status.Devices.Count > 0) return status;
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task IntegrationFormSavesCredentialsWithoutEchoingEitherField()
+    {
+        var store = Open();
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store).BuildServiceProvider();
+        await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
+        var form = await renderer.StartAsync<TccAccountPreferences>();
+        await renderer.InputAsync(form, "oninput", "autocomplete", "off", "test-user");
+        await renderer.InputAsync(form, "oninput", "autocomplete", "new-password", "test+password");
+        await renderer.SubmitAsync(form);
+
+        Assert.AreEqual("test-user", store.GetTccAccount()?.UserName);
+        Assert.AreEqual("test+password", store.GetTccAccount()?.Password);
+        Assert.IsTrue(await renderer.HasTextAsync(form, "Credentials are saved"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(form, "value", "test-user"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(form, "value", "test+password"));
+    }
+
+    [TestMethod]
+    public async Task PollsEveryFiveMinutesAndPreservesOnlyFailedDevicesLastReadings()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var start = new DateTimeOffset(2026, 12, 21, 14, 0, 0, TimeSpan.Zero);
+        var clock = new ScheduledClock(start);
+        var store = Open();
+        store.SaveTccAccount("test-user", "test+password");
+        using var handler = new PortalHandler();
+        using var feed = new DashboardThermostatFeed(store, () => CreateClient(handler), clock,
+            NullLogger<DashboardThermostatFeed>.Instance);
+        var updates = Observe(feed);
+        await feed.StartAsync(limit.Token);
+        try
+        {
+            Assert.IsTrue((await updates.ReadAsync(limit.Token)).Visible);
+            var first = await updates.ReadAsync(limit.Token);
+            Assert.AreEqual(new ThermostatStatus(1, "Downstairs", new(70.5, "F", 42, TccMode.Heat, TccActivity.Neither),
+                start), first.Devices[0]);
+            Assert.AreEqual(new ThermostatStatus(2, "Upstairs", new(21, "C", null, TccMode.Auto, TccActivity.Cooling),
+                start), first.Devices[1]);
+            Assert.AreEqual(1, handler.SignIns);
+            var firstView = await Render(feed);
+            StringAssert.Contains(firstView, "70"); // Decimal separator follows the host's culture.
+            StringAssert.Contains(firstView, "°F");
+            StringAssert.Contains(firstView, "21°C");
+            Assert.IsFalse(firstView.Contains("<time", StringComparison.Ordinal));
+            Assert.IsFalse(firstView.Contains("Last updated", StringComparison.Ordinal));
+            Assert.IsFalse(firstView.Contains(">Indoor humidity", StringComparison.Ordinal));
+            StringAssert.Matches(firstView, new Regex(
+                """<span class="thermostat-humidity" role="img" aria-label="Indoor humidity: 42%"[^>]*>\s*<svg[^>]*>[\s\S]*?</svg>\s*42%\s*</span>"""));
+            StringAssert.Contains(firstView, "class=\"thermostat-mode\" role=\"img\" aria-label=\"Mode: Heat\"");
+            StringAssert.Contains(firstView, "class=\"thermostat-activity\" role=\"img\" aria-label=\"Activity: Not heating or cooling\"");
+            StringAssert.Contains(firstView, "aria-label=\"Mode: Auto\"");
+            StringAssert.Contains(firstView, "aria-label=\"Activity: Cooling\"");
+            StringAssert.Contains(firstView, "aria-label=\"Indoor humidity: Unavailable\"");
+            Assert.IsFalse(firstView.Contains("test+password", StringComparison.Ordinal));
+            Assert.IsFalse(firstView.Contains("99", StringComparison.Ordinal));
+            Assert.AreEqual(firstView, await Render(feed));
+            Assert.AreEqual(5, handler.Requests);
+
+            var partial = await Advance();
+            Assert.IsNull(partial.Error);
+            Assert.AreEqual(new ThermostatStatus(1, "Downstairs", new(71, "F", null, TccMode.Heat, TccActivity.Heating),
+                start.AddMinutes(5)), partial.Devices[0]);
+            Assert.AreEqual(first.Devices[1] with { Stale = true }, partial.Devices[1]);
+            var partialView = await Render(feed);
+            StringAssert.Contains(partialView, "aria-label=\"Activity: Heating\"");
+            StringAssert.Contains(partialView, "Stale");
+            Assert.AreEqual(1, handler.SignIns);
+
+            var expired = await Advance();
+            Assert.IsNotNull(expired.Error);
+            Assert.AreEqual(partial.Devices[0] with { Stale = true }, expired.Devices[0]);
+            Assert.AreEqual(partial.Devices[1], expired.Devices[1]);
+
+            var recovered = await Advance();
+            Assert.IsNull(recovered.Error);
+            Assert.IsTrue(recovered.Devices.All(device => !device.Stale && device.Updated == start.AddMinutes(15)));
+            Assert.AreEqual(new TccReading(71, "F", null, TccMode.Cool), recovered.Devices[0].Reading);
+            var recoveredView = await Render(feed);
+            StringAssert.Contains(recoveredView, "aria-label=\"Mode: Cool\"");
+            StringAssert.Contains(recoveredView, "aria-label=\"Activity: Unavailable\"");
+            Assert.IsFalse(recoveredView.Contains("Activity: Heating", StringComparison.Ordinal));
+            Assert.AreEqual(2, handler.SignIns);
+        }
+        finally
+        {
+            await feed.StopAsync(limit.Token);
+        }
+
+        async Task<ThermostatSnapshot> Advance()
+        {
+            await clock.Tick(TimeSpan.FromMinutes(5), limit.Token);
+            return await updates.ReadAsync(limit.Token);
+        }
+    }
+
+    private DeviceStore Open()
+    {
+        var store = new DeviceStore(Path.Combine(root.FullName, "devices.db"),
+            DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
+        store.Initialize();
+        return store;
+    }
+
+    private static ChannelReader<ThermostatSnapshot> Observe(DashboardThermostatFeed feed)
+    {
+        var updates = Channel.CreateUnbounded<ThermostatSnapshot>();
+        feed.Changed += () => updates.Writer.TryWrite(feed.Snapshot);
+        return updates.Reader;
+    }
+
+    private static TccClient CreateClient(HttpMessageHandler handler) =>
+        new(new HttpClient(handler, disposeHandler: false)
+        {
+            BaseAddress = new Uri("https://www.mytotalconnectcomfort.com/portal/")
+        });
+
+    private static async Task<string> Render(DashboardThermostatFeed feed)
+    {
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(feed).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        return await renderer.Dispatcher.InvokeAsync(async () =>
+            WebUtility.HtmlDecode((await renderer.RenderComponentAsync<DashboardThermostats>()).ToHtmlString()));
+    }
+
+    private sealed class PortalHandler(string username = "test-user", string password = "test+password",
+        string downstairs = "Downstairs") : HttpMessageHandler
+    {
+        internal int Requests { get; private set; }
+        internal int SignIns { get; private set; }
+        private int polls;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            var path = request.RequestUri?.PathAndQuery;
+            if (path == "/portal/" && request.Method == HttpMethod.Get)
+                return Content("sign in");
+            if (path == "/portal/" && request.Method == HttpMethod.Post)
+            {
+                var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken));
+                Assert.AreEqual(username, form["UserName"].ToString());
+                Assert.AreEqual(password, form["Password"].ToString());
+                SignIns++;
+                return new(HttpStatusCode.Found);
+            }
+
+            Assert.AreEqual("XMLHttpRequest", request.Headers.GetValues("X-Requested-With").Single());
+            if (path == "/portal/Location/GetLocationListData?page=1&filter=" && request.Method == HttpMethod.Post)
+            {
+                polls++;
+                return polls == 3
+                    ? new(HttpStatusCode.Found) { Headers = { Location = new Uri("/portal/", UriKind.Relative) } }
+                    : Content($$"""[{"Devices":[{"DeviceID":1,"Name":"{{downstairs}}"}]},{"Devices":[{"DeviceID":"2","Name":"Upstairs"}]}]""");
+            }
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            return path switch
+            {
+                "/portal/Device/CheckDataSession/1" => Content(polls switch
+                {
+                    1 => """
+                        {"success":1,"deviceLive":true,"communicationLost":false,"latestData":{"uiData":{
+                          "DispTemperature":70.5,"DisplayUnits":"F","HeatSetpoint":99,
+                          "IndoorHumidity":42,"IndoorHumiditySensorAvailable":true,"IndoorHumiditySensorNotFault":true,
+                          "SystemSwitchPosition":1,"EquipmentOutputStatus":0}}}
+                        """,
+                    2 => """
+                        {"success":1,"deviceLive":true,"communicationLost":false,"latestData":{"uiData":{
+                          "DispTemperature":71,"DisplayUnits":"F",
+                          "IndoorHumidity":101,"IndoorHumiditySensorAvailable":true,"IndoorHumiditySensorNotFault":true,
+                          "SystemSwitchPosition":"1","EquipmentOutputStatus":"1"}}}
+                        """,
+                    _ => """
+                        {"success":1,"deviceLive":true,"communicationLost":false,"latestData":{"uiData":{
+                          "DispTemperature":71,"DisplayUnits":"F","IndoorHumidity":"--",
+                          "SystemSwitchPosition":3,"EquipmentOutputStatus":null}}}
+                        """,
+                }),
+                "/portal/Device/CheckDataSession/2" => Content(polls == 2
+                    ? """{"success":1,"deviceLive":true,"communicationLost":true,"latestData":{"uiData":{"DispTemperature":20,"DisplayUnits":"C"}}}"""
+                    : """
+                      {"success":1,"deviceLive":true,"communicationLost":false,"latestData":{"uiData":{
+                        "DispTemperature":"21","DisplayUnits":"C",
+                        "IndoorHumidity":40,"IndoorHumiditySensorAvailable":true,"IndoorHumiditySensorNotFault":false,
+                        "SystemSwitchPosition":5,"EquipmentOutputStatus":2}}}
+                      """),
+                _ => throw new AssertFailedException($"Unexpected request: {request.Method} {path}."),
+            };
+        }
+
+        private static HttpResponseMessage Content(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text) };
+    }
+}

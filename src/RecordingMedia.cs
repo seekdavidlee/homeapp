@@ -13,7 +13,7 @@ internal sealed class RecordingMedia(DeviceStore store, ILogger<RecordingMedia> 
 
     private (Uri? Sas, string? Problem) Resolve(Guid actionId, string? container, string? blob)
     {
-        var action = store.RecordingActions().Find(action => action.Id == actionId && action.Sound == null);
+        var action = store.RecordingActions().Find(action => action.Id == actionId && action.Kind == RecordingActionKind.SaveToBlob);
         if (action == null) return (null, "The Save to Blob action no longer exists.");
         if (blob == null) return (null, "Pending upload.");
         try

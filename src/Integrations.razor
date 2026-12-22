@@ -6,7 +6,7 @@
 
 <main class="integrations" data-enhance-nav="false">
     <MainNavigation Current="Devices">
-        <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
+        <a href="/integrations" aria-current="@(DeviceId == null && !TccPage ? "page" : null)">Add device</a>
         <small>DEVICES</small>
         @foreach (var item in devices)
         {
@@ -14,13 +14,19 @@
                 @item.Name <span>@item.Protocol</span>
             </a>
         }
-        @if (devices.Count == 0) { <p>No saved devices yet.</p> }
+        @if (hasTccAccount || TccPage)
+        {
+            <a href="/integrations/tcc" aria-current="@(TccPage ? "page" : null)">
+                Honeywell TCC <span>Thermostats</span>
+            </a>
+        }
+        @if (devices.Count == 0 && !hasTccAccount && !TccPage) { <p>No saved devices yet.</p> }
     </MainNavigation>
     <div>
         <header>
             <div>
                 <small>HOMEAPP / DEVICE INTEGRATIONS</small>
-                <h1>@(device?.Name ?? "Device integrations")</h1>
+                <h1>@(TccPage ? "Honeywell TCC" : device?.Name ?? "Device integrations")</h1>
             </div>
             @if (device != null && !editing && pendingDeletion == null)
             {
@@ -40,7 +46,11 @@
                 <button @onclick="CancelDelete">Cancel</button>
             </section>
         }
-        @if (editing)
+        @if (TccPage)
+        {
+            <TccAccountPreferences />
+        }
+        else if (editing)
         {
             <section class="panel">
                 <h2>@(device == null ? "Add a device" : "Edit device")</h2>
@@ -49,6 +59,7 @@
                         <select @bind="protocol" @bind:after="ChangeProtocol" disabled="@(device != null)">
                             <option>ONVIF</option>
                             <option>RTSP</option>
+                            <option value="TCC">Honeywell TCC (US)</option>
                         </select>
                     </label>
                     <label>Display name
@@ -111,7 +122,7 @@
             {
                 <section class="panel">
                     <h2>Event actions</h2>
-                    <p><a href="/actions">Manage Save to Blob and Play Sound actions</a></p>
+                    <p><a href="/actions">Manage event actions</a></p>
                     @if (actions.Count == 0) { <p>No actions to select.</p> }
                     else
                     {
@@ -139,11 +150,15 @@
                                         <option value="">Choose a saved action</option>
                                         @foreach (var action in actions)
                                         {
-                                            <option @key="action.Id" value="@action.Id">@action.Name (@(action.Sound == null ? "Save to Blob" : "Play Sound"))</option>
+                                            <option @key="action.Id" value="@action.Id">@action.Name (@RecordingAction.Label(action.Kind))</option>
                                         }
                                     </select>
                                 </label>
-                                @if (selectedActionId != null)
+                                @if (SelectedAction?.DashboardSeconds is int displaySeconds)
+                                {
+                                    <p>Shows this camera on the dashboard for @displaySeconds seconds. Edit the duration in <a href="/actions">Actions</a>.</p>
+                                }
+                                else if (SelectedAction != null)
                                 {
                                     <label>
                                         @(IsSound ? "Playback duration (seconds)" : "Quiet time (seconds)")
@@ -171,7 +186,12 @@
                                     {
                                         <li @key="action.Id">
                                             @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name
-                                            (@(action.Sound == null ? $"{binding.QuietSeconds} s quiet time" : $"{binding.DurationSeconds} s playback"))
+                                            (@(action.Kind switch
+                                            {
+                                                RecordingActionKind.PlaySound => $"{binding.DurationSeconds} s playback",
+                                                RecordingActionKind.ShowDashboardCamera => $"{action.DashboardSeconds} s on dashboard",
+                                                _ => $"{binding.QuietSeconds} s quiet time"
+                                            }))
                                             <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
                                                     @onclick="() => RemoveAction(action.Id)">Remove</button>
                                         </li>
@@ -216,6 +236,7 @@
 
 @code {
     [Parameter] public long? DeviceId { get; set; }
+    [Parameter] public bool TccPage { get; set; }
     private static readonly (string Kind, string Title)[] logGroups =
         [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
     private List<Device> devices = [];
@@ -226,11 +247,12 @@
     private string selectedTopic = "";
     private Guid? selectedActionId;
     private int? actionSeconds;
-    private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
+    private RecordingAction? SelectedAction => actions.Find(action => action.Id == selectedActionId);
+    private bool IsSound => SelectedAction?.Kind == RecordingActionKind.PlaySound;
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
     private Device? pendingDeletion;
-    private bool editing;
+    private bool editing, hasTccAccount;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
     private string? error;
     private string? actionError, actionNotice;
@@ -241,10 +263,13 @@
     {
         Store.Restored += Reload;
         Store.DevicesChanged += RefreshDevices;
+        Store.TccAccountChanged += RefreshDevices;
         Store.DashboardSettingsChanged += RefreshMainCamera;
         try
         {
             devices = Store.List();
+            hasTccAccount = Store.HasTccAccount();
+            if (TccPage) return;
             if (DeviceId is not long id)
             {
                 editing = true;
@@ -287,10 +312,17 @@
 
     private void SaveAction()
     {
-        if (!eventTopics.Contains(selectedTopic) || selectedActionId is not Guid id || !actions.Any(action => action.Id == id))
+        if (!eventTopics.Contains(selectedTopic) || SelectedAction is not { } action)
         {
             ClearActionFeedback();
             actionError = "Choose a listed ONVIF event and a saved action.";
+            return;
+        }
+
+        var id = action.Id;
+        if (action.Kind == RecordingActionKind.ShowDashboardCamera)
+        {
+            SaveActions(id, new(id, selectedTopic));
             return;
         }
 
@@ -347,6 +379,12 @@
 
     private void ChangeProtocol()
     {
+        if (protocol == "TCC")
+        {
+            password = "";
+            Navigation.NavigateTo("/integrations/tcc", forceLoad: true);
+            return;
+        }
         username = protocol == "ONVIF" ? "admin" : "";
         address = password = "";
     }
@@ -424,6 +462,7 @@
         try
         {
             devices = Store.List();
+            hasTccAccount = Store.HasTccAccount();
             if (device != null && !devices.Any(item => item.Id == device.Id))
             {
                 device = pendingDeletion = null;
@@ -442,6 +481,7 @@
     {
         Store.Restored -= Reload;
         Store.DevicesChanged -= RefreshDevices;
+        Store.TccAccountChanged -= RefreshDevices;
         Store.DashboardSettingsChanged -= RefreshMainCamera;
         Store.LogsChanged -= OnLogsChanged;
     }

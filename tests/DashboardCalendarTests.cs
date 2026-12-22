@@ -335,36 +335,4 @@ public sealed class DashboardCalendarTests
         }
     }
 
-    private sealed class ScheduledClock(DateTimeOffset start) : TimeProvider
-    {
-        private readonly Channel<ScheduledTimer> timers = Channel.CreateUnbounded<ScheduledTimer>();
-        private long elapsed;
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-        public override DateTimeOffset GetUtcNow() => start.AddTicks(Interlocked.Read(ref elapsed));
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            Assert.AreEqual(Timeout.InfiniteTimeSpan, period);
-            var timer = new ScheduledTimer(callback, state, dueTime);
-            timers.Writer.TryWrite(timer);
-            return timer;
-        }
-
-        internal async Task Tick(TimeSpan expected, CancellationToken token)
-        {
-            var timer = await timers.Reader.ReadAsync(token);
-            Assert.AreEqual(expected, timer.Delay);
-            Interlocked.Add(ref elapsed, expected.Ticks);
-            timer.Fire();
-        }
-
-        private sealed class ScheduledTimer(TimerCallback callback, object? state, TimeSpan delay) : ITimer
-        {
-            internal TimeSpan Delay => delay;
-            internal void Fire() => callback(state);
-            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-            public void Dispose() { }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-    }
 }

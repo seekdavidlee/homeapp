@@ -157,6 +157,32 @@ window.doorVideo = (() => {
             console.error(reason);
         }
     }
+    const popoutFocus = new WeakMap();
+
+    function keepPopoutFocus(event) {
+        if (event.key === "Tab") event.preventDefault();
+    }
+
+    function setPopoutFocus(tile, open) {
+        if (!tile?.isConnected) return;
+        if (open) {
+            tile.addEventListener("keydown", keepPopoutFocus);
+            if (document.activeElement === tile) return;
+            tile.focus({ preventScroll: true });
+            if (document.activeElement !== tile) return;
+            const release = () => popoutFocus.delete(tile);
+            popoutFocus.set(tile, release);
+            tile.addEventListener("blur", release, { once: true });
+        } else {
+            tile.removeEventListener("keydown", keepPopoutFocus);
+            const release = popoutFocus.get(tile);
+            if (!release) return;
+            tile.removeEventListener("blur", release);
+            release();
+            if (document.activeElement === tile) tile.blur();
+        }
+    }
+
     function rotationAnimation(ring) {
         const [animation] = ring.querySelector(".rotation-timer-progress").getAnimations();
         if (!animation) throw new Error("Camera rotation animation is unavailable.");
@@ -216,5 +242,5 @@ window.doorVideo = (() => {
         }
     }
 
-    return { reset, push, pushMp4, capture, watchRotation };
+    return { reset, push, pushMp4, capture, setPopoutFocus, watchRotation };
 })();
