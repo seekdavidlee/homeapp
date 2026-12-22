@@ -103,9 +103,42 @@ test("rejecting stale readiness allows recovery only within the original grace p
         answers: [false, true],
         expected: [1, 2]
     });
+
     await watch({
         events: [{ at: 10000, marker: 1, paint: true }, { at: 15000, paint: true }],
         answers: [false, true],
         expected: [1, null]
     });
+});
+
+test("closing a popout releases only focus acquired by the popout", () => {
+    const window = {};
+    const document = { body: {} };
+    const tile = new EventTarget();
+    tile.isConnected = true;
+    tile.focus = () => { document.activeElement = tile; };
+    tile.blur = () => {
+        document.activeElement = document.body;
+        tile.dispatchEvent(new Event("blur"));
+    };
+    runInNewContext(source, { window, document, MutationObserver: class { observe() {} } });
+    const { setPopoutFocus } = window.doorVideo;
+
+    document.activeElement = document.body;
+    setPopoutFocus(tile, true);
+    assert.equal(document.activeElement, tile);
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, document.body);
+
+    tile.focus();
+    setPopoutFocus(tile, true);
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, tile);
+
+    tile.blur();
+    setPopoutFocus(tile, true);
+    tile.blur();
+    tile.focus();
+    setPopoutFocus(tile, false);
+    assert.equal(document.activeElement, tile);
 });

@@ -76,20 +76,20 @@ public partial class DeviceVideo
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
         var video = firstRender ? ConnectAsync() : Task.CompletedTask;
-        if (PopoutFooter == null) popoutFocused = false;
-        else if (!popoutFocused)
+        var isPoppedOut = PopoutFooter != null;
+        if (isPoppedOut != popoutFocused)
         {
-            popoutFocused = true;
-            video = Task.WhenAll(video, FocusPopoutAsync());
+            popoutFocused = isPoppedOut;
+            video = Task.WhenAll(video, SetPopoutFocusAsync(isPoppedOut));
         }
         if (RotationTimer is not { } timer || timer.Id == watchedRotationId) return video;
         watchedRotationId = timer.Id;
         return Task.WhenAll(video, WatchRotationAsync(timer.Id, rotationRing, lifetime.Token));
     }
 
-    private async Task FocusPopoutAsync()
+    private async Task SetPopoutFocusAsync(bool isPoppedOut)
     {
-        try { await tile.FocusAsync(preventScroll: true); }
+        try { await JS.InvokeVoidAsync("doorVideo.setPopoutFocus", tile, isPoppedOut); }
         catch (JSDisconnectedException) { /* This tab is no longer connected. */ }
     }
 
