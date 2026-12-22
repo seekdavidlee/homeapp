@@ -111,7 +111,7 @@ test("rejecting stale readiness allows recovery only within the original grace p
     });
 });
 
-test("closing a popout releases only focus acquired by the popout", () => {
+test("the read-only popout traps Tab until closed and releases only focus it acquired", () => {
     const window = {};
     const document = { body: {} };
     const tile = new EventTarget();
@@ -123,17 +123,27 @@ test("closing a popout releases only focus acquired by the popout", () => {
     };
     runInNewContext(source, { window, document, MutationObserver: class { observe() {} } });
     const { setPopoutFocus } = window.doorVideo;
+    const keyAllowed = (key, shiftKey = false) => {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key, shiftKey });
+        return tile.dispatchEvent(event);
+    };
 
     document.activeElement = document.body;
     setPopoutFocus(tile, true);
     assert.equal(document.activeElement, tile);
+    assert.equal(keyAllowed("Tab"), false);
+    assert.equal(keyAllowed("Tab", true), false);
+    assert.equal(keyAllowed("Escape"), true);
     setPopoutFocus(tile, false);
     assert.equal(document.activeElement, document.body);
+    assert.equal(keyAllowed("Tab"), true);
 
     tile.focus();
     setPopoutFocus(tile, true);
+    assert.equal(keyAllowed("Tab"), false);
     setPopoutFocus(tile, false);
     assert.equal(document.activeElement, tile);
+    assert.equal(keyAllowed("Tab", true), true);
 
     tile.blur();
     setPopoutFocus(tile, true);

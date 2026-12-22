@@ -159,9 +159,14 @@ window.doorVideo = (() => {
     }
     const popoutFocus = new WeakMap();
 
+    function keepPopoutFocus(event) {
+        if (event.key === "Tab") event.preventDefault();
+    }
+
     function setPopoutFocus(tile, open) {
         if (!tile?.isConnected) return;
         if (open) {
+            tile.addEventListener("keydown", keepPopoutFocus);
             if (document.activeElement === tile) return;
             tile.focus({ preventScroll: true });
             if (document.activeElement !== tile) return;
@@ -169,6 +174,7 @@ window.doorVideo = (() => {
             popoutFocus.set(tile, release);
             tile.addEventListener("blur", release, { once: true });
         } else {
+            tile.removeEventListener("keydown", keepPopoutFocus);
             const release = popoutFocus.get(tile);
             if (!release) return;
             tile.removeEventListener("blur", release);
