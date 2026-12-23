@@ -17,7 +17,7 @@ dotnet run --project src/HomeApp.csproj
 ```
 
 Open <http://localhost:5180> on the same computer. No `.env` file or camera
-is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
+is required to start. Open **Device integrations** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
 To listen on a different port, pass `--port` after the `dotnet run` separator
@@ -31,7 +31,7 @@ PORT=8080 dotnet run --project src/HomeApp.csproj
 Open <http://localhost:8080> for either example. `--port` takes precedence
 over `PORT`, and the default is `5180`.
 
-The dashboard keeps the main camera visible and cycles through the other
+The camera wall keeps the main camera visible and cycles through the other
 cameras by display name in a second tile. Choose **Set as main camera** on
 a saved camera's **Devices** page. Until you choose one, or if the chosen
 camera is deleted, the first camera by display name is used. With only one
@@ -46,13 +46,11 @@ the tile after the countdown ends, the cutoff still applies, but the
 dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
-On the home page (`/`), select **Reconnect** if a connection fails, or select a
-camera name to open its details.
 
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
-<http://localhost:5180/dashboard>. Both views use the same saved cameras
-and stream preferences. On the full-width view, Tab to the rotating camera tile
-to pause it, and move focus away to resume.
+<http://localhost:5180/dashboard>, or select **Camera wall** in the home sidebar.
+Tab to the rotating camera tile to pause it, and move focus away to resume.
+Open a camera's details from **Device integrations** for camera controls.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
@@ -95,6 +93,29 @@ ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
 and uses the confirmed ZIP location's representative coordinates and time zone
 for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
 are reserved for official NWS alerts, which are not displayed yet.
+
+## Review HVAC runtime history
+
+The home page (`/`) charts heating and cooling runtime instead of showing live
+cameras. After you [save a Honeywell TCC account](#set-up-dashboard-thermostats),
+HomeApp saves thermostat readings in SQLite every five minutes even when no
+browser is open, using the same poll as the wall display. It records indoor
+temperature and units, available humidity, system mode and equipment activity.
+If dashboard weather is enabled, it also records available outdoor temperature
+from the shared forecast. History survives restarts and changing or removing the
+account does not erase it.
+
+Choose **Daily**, **Weekly** (starting Monday), or **Monthly**. The history date
+starts at today and selects the day, week, or month containing that date.
+Intervals use the HomeApp server's time zone. Select thermostats
+to compare their heating and cooling runtime on the same scale, and see outdoor
+temperature for the same intervals when available. Totals cover only intervals
+bounded by consecutive valid activity readings. No interval is inferred after
+the last reading or across a missed poll, an offline reading, or a restart.
+Hatching indicates missing or partial runtime coverage, not zero usage.
+
+Runtime estimates are based on thermostat readings. Five-minute sampling can
+miss short cycles.
 
 ## Set up the dashboard calendar
 

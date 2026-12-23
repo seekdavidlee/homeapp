@@ -31,6 +31,45 @@ public sealed class PinAuthenticationTests
     }
 
     [TestMethod]
+    public async Task HomeShowsEstimatedRuntimeAndCameraWallStillRendersItsGrid()
+    {
+        await using var host = await TestHost.StartAsync(null);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var empty = await host.Client.GetStringAsync("/", limit.Token);
+        StringAssert.Contains(empty, "No Honeywell TCC account is configured.");
+        StringAssert.Contains(empty, "No thermostat history for this period.");
+
+        var store = host.Services.GetRequiredService<DeviceStore>();
+        var local = host.Clock.GetLocalNow();
+        var now = new DateTimeOffset(local.Date.AddDays(1).AddHours(12), local.Offset);
+        host.Clock.SetUtcNow(now);
+        var first = now.AddMinutes(-11);
+        var reading = new TccReading(21, "C", Mode: TccMode.Auto, Activity: TccActivity.Heating);
+        TccDeviceReading[] devices = [new(1, "Downstairs", reading)];
+        store.SaveHvacPoll(devices, first, 5, new Dictionary<long, (DateTimeOffset, TccActivity?)>(),
+            DashboardThermostatFeed.MaximumHistoryInterval);
+        store.SaveHvacPoll(devices, first.AddMinutes(5), 7,
+            new Dictionary<long, (DateTimeOffset, TccActivity?)> { [1] = (first, reading.Activity) },
+            DashboardThermostatFeed.MaximumHistoryInterval);
+        var home = await host.Client.GetStringAsync("/", limit.Token);
+        StringAssert.Contains(home, "HVAC runtime chart");
+        Assert.IsFalse(home.Contains("<h1>HVAC runtime</h1>", StringComparison.Ordinal));
+        StringAssert.Contains(home, "Estimated heating:");
+        StringAssert.Contains(home, "Partial data");
+        StringAssert.Contains(home, "Outdoor temperature");
+        foreach (var marker in new[] { "camera-grid", "<canvas", "rotation-timer", "dashboard-camera-popout", "No cameras yet",
+                     "Configure energy estimates", "kWh", "Estimated cost" })
+            Assert.IsFalse(home.Contains(marker, StringComparison.Ordinal), marker);
+
+        var wall = await host.Client.GetStringAsync("/dashboard", limit.Token);
+        StringAssert.Contains(wall, "Full-width dashboard");
+        Assert.IsFalse(wall.Contains("HVAC runtime chart", StringComparison.Ordinal));
+        using var circuit = await host.OpenCircuitAsync("/_blazor", limit.Token);
+        await circuit.StartAsync(host.Client.BaseAddress!, "/dashboard", wall, limit.Token);
+        Assert.IsTrue((await circuit.NextRenderAsync(limit.Token)).AsSpan().IndexOf("camera-grid"u8) >= 0);
+    }
+
+    [TestMethod]
     public async Task OnlyWallDisplayAndItsDependenciesArePublic()
     {
         await using var host = await TestHost.StartAsync("0042");

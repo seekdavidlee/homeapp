@@ -1,0 +1,162 @@
+@using System.Globalization
+
+<p>Runtime estimate (hours per interval): <span class="hvac-key hvac-heating">Heating</span>
+    <span class="hvac-key hvac-cooling">Cooling</span> <span class="hvac-key hvac-gap">Missing or partial data</span></p>
+@if (selected.Length == 0)
+{
+    <p role="status">Select at least one thermostat to see runtime estimates.</p>
+}
+@foreach (var series in selected)
+{
+    <section @key="series.Device.Id">
+        <h3>@HvacEnergyDashboard.DeviceLabel(series.Device)</h3>
+        @if (series.Total.Observed == TimeSpan.Zero)
+        {
+            <p>No runtime data for this thermostat in the selected period.</p>
+        }
+        else
+        {
+            <p>Estimated heating: @Hours(series.Total.Heating) h · Cooling: @Hours(series.Total.Cooling) h ·
+                Idle: @Hours(series.Total.Idle) h</p>
+            @if (series.Total.Observed < Expected(Report.Window.Start, Report.Window.End))
+            {
+                <p>Partial data: @Hours(series.Total.Observed) of @Hours(Expected(Report.Window.Start, Report.Window.End))
+                    elapsed hours have a runtime estimate. Totals cover observed intervals only.</p>
+            }
+        }
+        <div class="hvac-plot" aria-hidden="true">
+            <span>@Hours(TimeSpan.FromHours(runtimeScale)) h</span>
+            <div class="hvac-buckets">
+                @for (var i = 0; i < series.Buckets.Length; i++)
+                {
+                    var bucket = series.Buckets[i];
+                    var expected = Expected(Report.Window.Boundaries[i], Report.Window.Boundaries[i + 1]);
+                    <div class="hvac-slot @(bucket.Observed < expected ? "hvac-gap" : "")"
+                         title="@($"{Report.Window.Labels[i]}: {RuntimeLabel(bucket)}")">
+                        @if (bucket.Observed != TimeSpan.Zero)
+                        {
+                            <span class="hvac-heating" style="height:@Percent(bucket.Heating.TotalHours / runtimeScale)"></span>
+                            <span class="hvac-cooling" style="height:@Percent(bucket.Cooling.TotalHours / runtimeScale)"></span>
+                            @if (bucket.Heating == TimeSpan.Zero && bucket.Cooling == TimeSpan.Zero)
+                            {
+                                <span class="hvac-zero"></span>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+            <span>0 h</span>
+            @Axis
+        </div>
+        <details>
+            <summary>Runtime and coverage by interval</summary>
+            <div class="hvac-table">
+                <table>
+                    <thead><tr><th scope="col">Interval</th><th scope="col">Heating (h)</th><th scope="col">Cooling (h)</th>
+                        <th scope="col">Idle (h)</th><th scope="col">Coverage</th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < series.Buckets.Length; i++)
+                        {
+                            var bucket = series.Buckets[i];
+                            var expected = Expected(Report.Window.Boundaries[i], Report.Window.Boundaries[i + 1]);
+                            <tr>
+                                <th scope="row">@Report.Window.Labels[i]</th>
+                                <td>@RuntimeValue(bucket, bucket.Heating)</td>
+                                <td>@RuntimeValue(bucket, bucket.Cooling)</td>
+                                <td>@RuntimeValue(bucket, bucket.Idle)</td>
+                                <td>@(expected == TimeSpan.Zero ? "Not elapsed" :
+                                    bucket.Observed == TimeSpan.Zero ? "Missing" :
+                                    $"{Hours(bucket.Observed)} of {Hours(expected)} h")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </section>
+}
+
+<section>
+    <h3>Outdoor temperature (@Unit)</h3>
+    @if (outdoor.All(value => value is null))
+    {
+        <p>No outdoor readings for this period. Outdoor history uses the saved dashboard weather location when weather is enabled.</p>
+    }
+    else
+    {
+        <p>Average of available outdoor readings per interval. Blank intervals have no outdoor readings.</p>
+        <div class="hvac-plot hvac-outdoor" aria-hidden="true">
+            <span>@Temperature(outdoorMax)</span>
+            <div class="hvac-buckets">
+                @for (var i = 0; i < outdoor.Length; i++)
+                {
+                    <div class="hvac-slot" title="@($"{Report.Window.Labels[i]}: {Temperature(outdoor[i])}")">
+                        @if (outdoor[i] is { } value)
+                        {
+                            <span class="hvac-temperature-point" style="bottom:@Percent((value - outdoorMin) / (outdoorMax - outdoorMin))"></span>
+                        }
+                    </div>
+                }
+            </div>
+            <span>@Temperature(outdoorMin)</span>
+            @Axis
+        </div>
+        <details>
+            <summary>Outdoor temperatures by interval</summary>
+            <div class="hvac-table">
+                <table>
+                    <thead><tr><th scope="col">Interval</th><th scope="col">Average outdoor temperature (@Unit)</th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < outdoor.Length; i++)
+                        {
+                            <tr><th scope="row">@Report.Window.Labels[i]</th><td>@Temperature(outdoor[i])</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HvacReport Report { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlySet<long> Excluded { get; set; } = default!;
+    [Parameter] public DateTimeOffset Now { get; set; }
+    [Parameter] public bool Celsius { get; set; }
+
+    private HvacSeries[] selected = [];
+    private double?[] outdoor = [];
+    private double runtimeScale, outdoorMin, outdoorMax;
+    private string Unit => Celsius ? "°C" : "°F";
+
+    protected override void OnParametersSet()
+    {
+        selected = Report.Series.Where(series => !Excluded.Contains(series.Device.Id)).ToArray();
+        runtimeScale = Math.Max(1, Math.Ceiling(selected.SelectMany(series => series.Buckets)
+            .Select(bucket => (bucket.Heating + bucket.Cooling).TotalHours).DefaultIfEmpty().Max()));
+        outdoor = Report.OutdoorCelsius.Select(value => Celsius ? value : value * 9 / 5 + 32).ToArray();
+        if (outdoor.Min() is { } min && outdoor.Max() is { } max)
+        {
+            outdoorMin = Math.Floor(min) - 1;
+            outdoorMax = Math.Ceiling(max) + 1;
+        }
+    }
+
+    private RenderFragment Axis => @<div class="hvac-axis" style="grid-template-columns:repeat(@Report.Window.Labels.Length, minmax(0, 1fr))">
+        @{ var step = Math.Max(1, (Report.Window.Labels.Length + 5) / 6); }
+        @for (var i = 0; i < Report.Window.Labels.Length; i += step)
+        {
+            <span style="grid-column:@(i + 1) / -1">@Report.Window.Labels[i]</span>
+        }
+    </div>;
+
+    private TimeSpan Expected(DateTimeOffset start, DateTimeOffset end) =>
+        Now <= start ? TimeSpan.Zero : (Now < end ? Now : end) - start;
+    private string Temperature(double? value) => value is { } temperature ? $"{temperature:0.#}{Unit}" : "Missing";
+    private static string Hours(TimeSpan duration) => duration.TotalHours.ToString("0.##");
+    private static string RuntimeValue(HvacRuntime bucket, TimeSpan duration) =>
+        bucket.Observed == TimeSpan.Zero ? "—" : Hours(duration);
+    private static string RuntimeLabel(HvacRuntime bucket) => bucket.Observed == TimeSpan.Zero ? "No runtime data" :
+        $"Heating {Hours(bucket.Heating)} h, cooling {Hours(bucket.Cooling)} h, idle {Hours(bucket.Idle)} h";
+    private static string Percent(double fraction) => (fraction * 100).ToString("0.###", CultureInfo.InvariantCulture) + "%";
+}
