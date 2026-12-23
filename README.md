@@ -153,33 +153,6 @@ unavailable value. If a refresh fails, the last reading is marked
 The cache is in memory only. If no account is saved, the dashboard is
 unchanged. HomeApp never sends thermostat control commands.
 
-### Check Honeywell TCC compatibility
-
-The read-only probe checks whether .NET can sign in to the
-[US Total Connect Comfort portal](https://www.mytotalconnectcomfort.com/portal/)
-and discover and read the measured indoor temperature from both thermostats.
-It runs once, separately from HomeApp, and does not change thermostat settings
-or save credentials to HomeApp.
-
-Paste the entire block into your Bash prompt from the repository root with the
-.NET 10 SDK. Start with `(`, not `bash (`. Enter credentials at the prompts,
-not in command-line arguments or a tracked file:
-
-```bash
-(
-  read -r -p 'TCC username: ' HOMEAPP_TCC_USERNAME
-  read -r -s -p 'TCC password: ' HOMEAPP_TCC_PASSWORD
-  printf '\n'
-  export HOMEAPP_TCC_USERNAME HOMEAPP_TCC_PASSWORD
-  dotnet run --file scripts/Check-Tcc.cs
-)
-```
-
-Compare both names, temperatures, and units with the current **indoor**
-readings in the portal, not the target setpoints. A nonzero exit means the
-probe did not obtain the expected readings. Share only whether the readings
-matched or the sanitized error message, not account details or cookies.
-
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
