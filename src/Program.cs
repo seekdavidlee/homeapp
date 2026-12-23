@@ -77,7 +77,8 @@ internal partial class Program
         builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardCalendarFeed>());
         builder.Services.AddSingleton(provider => new DashboardThermostatFeed(
             devices, () => new TccClient(TccClient.CreateHttpClient()),
-            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()));
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DashboardThermostatFeed>>(),
+            provider.GetRequiredService<WeatherForecast>()));
         builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardThermostatFeed>());
         builder.Services.AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
             provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration));

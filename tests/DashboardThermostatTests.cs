@@ -80,6 +80,36 @@ public sealed class DashboardThermostatTests
     }
 
     [TestMethod]
+    public async Task HistoryButtonsGroupTheSelectedDateAndDefaultToToday()
+    {
+        var today = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+        var clock = new ScheduledClock(today);
+        var store = Open();
+        store.SaveHvacPoll([new(1, "Downstairs", new(70, "F", Activity: TccActivity.Heating))],
+            today.AddDays(-1), null, new Dictionary<long, (DateTimeOffset, TccActivity?)>(),
+            DashboardThermostatFeed.MaximumHistoryInterval);
+        using var feed = new DashboardThermostatFeed(store, () => throw new AssertFailedException("Unexpected TCC client."),
+            clock, NullLogger<DashboardThermostatFeed>.Instance);
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(feed)
+            .AddSingleton<TimeProvider>(clock).BuildServiceProvider();
+        await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
+        var dashboard = await renderer.StartAsync<HvacEnergyDashboard>();
+
+        Assert.IsTrue(await renderer.HasAttributeAsync(dashboard, "value", "2026-12-23"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(dashboard, "name", "Yearly"));
+        Assert.IsTrue(await renderer.HasTextAsync(dashboard, "No thermostat history for this period."));
+
+        await renderer.ClickAsync(dashboard, "Weekly");
+        Assert.IsFalse(await renderer.HasTextAsync(dashboard, "No thermostat history for this period."));
+
+        await renderer.ChangeAsync(dashboard, "input", "2026-12-23", "2026-12-01");
+        Assert.IsTrue(await renderer.HasTextAsync(dashboard, "No thermostat history for this period."));
+
+        await renderer.ClickAsync(dashboard, "Monthly");
+        Assert.IsFalse(await renderer.HasTextAsync(dashboard, "No thermostat history for this period."));
+    }
+
+    [TestMethod]
     public async Task PollsEveryFiveMinutesAndPreservesOnlyFailedDevicesLastReadings()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -87,12 +117,22 @@ public sealed class DashboardThermostatTests
         var clock = new ScheduledClock(start);
         var store = Open();
         store.SaveTccAccount("test-user", "test+password");
+        store.SaveWeatherPreferences(new(true, "60601", new("Chicago", "IL", 41.88, -87.63, "America/Chicago"),
+            null, null, false, false, 1, false));
+        var weatherRequests = 0;
+        using var weatherHandler = new DashboardWeatherTests.ForecastHandler(() => ++weatherRequests == 1
+            ? DashboardWeatherTests.ForecastResponse() : new(HttpStatusCode.ServiceUnavailable));
+        var services = new ServiceCollection();
+        services.AddHttpClient(nameof(WeatherForecast), client => client.BaseAddress = new Uri("https://api.open-meteo.com/"))
+            .ConfigurePrimaryHttpMessageHandler(() => weatherHandler);
+        await using var provider = services.BuildServiceProvider();
+        var weather = new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(), clock, TimeSpan.FromMinutes(1));
         using var handler = new PortalHandler
         {
             DiscoveryResponse = attempt => attempt is >= 5 and <= 8 ? new(HttpStatusCode.ServiceUnavailable) : null,
         };
         using var feed = new DashboardThermostatFeed(store, () => CreateClient(handler), clock,
-            NullLogger<DashboardThermostatFeed>.Instance);
+            NullLogger<DashboardThermostatFeed>.Instance, weather);
         var updates = Observe(feed);
         await feed.StartAsync(limit.Token);
         try
@@ -166,6 +206,35 @@ public sealed class DashboardThermostatTests
         {
             await feed.StopAsync(limit.Token);
         }
+
+        var reopened = Open();
+        var persisted = reopened.GetHvacHistory(start, start.AddHours(1));
+        Assert.HasCount(7, persisted);
+        Assert.AreEqual(new TccReading(70.5, "F", 42, TccMode.Heat, TccActivity.Neither), persisted[0].Reading);
+        Assert.AreEqual(20d / 9, persisted[0].OutdoorCelsius);
+        var partialHistory = persisted.Single(reading => reading.Observed == start.AddMinutes(5).AddSeconds(7));
+        Assert.AreEqual(1L, partialHistory.ThermostatId);
+        Assert.AreEqual(start, partialHistory.RuntimeStart);
+        Assert.AreEqual(TccActivity.Neither, partialHistory.RuntimeActivity);
+        Assert.IsNull(partialHistory.OutdoorCelsius);
+        Assert.IsTrue(persisted.Where(reading => reading.Observed > partialHistory.Observed)
+            .All(reading => reading.RuntimeStart is null));
+
+        var restart = start.AddMinutes(25);
+        using var restartedHandler = new PortalHandler();
+        using var restartedFeed = new DashboardThermostatFeed(reopened, () => CreateClient(restartedHandler),
+            new ScheduledClock(restart), NullLogger<DashboardThermostatFeed>.Instance);
+        var restarted = Observe(restartedFeed);
+        await restartedFeed.StartAsync(limit.Token);
+        try
+        {
+            await restarted.ReadAsync(limit.Token);
+            await restarted.ReadAsync(limit.Token);
+            var afterRestart = reopened.GetHvacHistory(restart, restart.AddMinutes(1));
+            Assert.HasCount(2, afterRestart);
+            Assert.IsTrue(afterRestart.All(reading => reading.RuntimeStart is null));
+        }
+        finally { await restartedFeed.StopAsync(limit.Token); }
     }
 
     [TestMethod]

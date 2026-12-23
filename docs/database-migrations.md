@@ -6,9 +6,9 @@ description: Storage boundaries, startup migrations, verification and recovery f
 ## Storage boundary
 
 Dashboard startup creates `devices.db` under `HOMEAPP_DATA_ROOT` before
-starting the saved-device monitors. Both `/` and `/dashboard` use the same
-saved ONVIF and RTSP devices. HomeApp reads camera credentials from the
-device store, not from environment settings.
+starting the saved-device monitors. `/dashboard` uses saved ONVIF and RTSP
+devices; `/` shows saved HVAC history instead of camera streams. HomeApp reads
+camera credentials from the device store, not from environment settings.
 
 SQLite stores device integrations, diagnostics, action configuration and
 dashboard preferences. The recording queue lives on disk outside the database.
@@ -25,6 +25,12 @@ Rolling back the Honeywell TCC and dashboard camera action migration
 (`20261221213144`) removes the saved TCC account, dashboard camera actions, and
 their device event assignments. It keeps sound and recording actions, camera
 settings, and calendar preferences.
+Rolling back the combined calendar privacy and HVAC history migration
+(`20261223150345`) deletes the calendar privacy timer and stored thermostat
+readings. It does not remove the saved TCC account or affect camera settings.
+If a development database ran the calendar-only version of `20261223150345`
+or the separate HVAC migration `20261223152640`, restore a backup from before
+`20261223150345` before upgrading to the combined version.
 
 ASP.NET Core Data Protection protects passwords, recording SAS URLs, the private
 calendar address, and both TCC credentials using the `keys`

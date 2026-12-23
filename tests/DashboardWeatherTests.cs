@@ -358,7 +358,7 @@ public sealed class DashboardWeatherTests
         return services;
     }
 
-    private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 49);
+    internal static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 49);
 
     private static HttpResponseMessage ForecastResponse(int rainChanceHours = 49, int observedHour = 0, int? missingTemperatureHour = null)
     {
@@ -386,7 +386,7 @@ public sealed class DashboardWeatherTests
         };
     }
 
-    private sealed class ForecastHandler(Func<HttpResponseMessage> response, Task? wait = null) : HttpMessageHandler
+    internal sealed class ForecastHandler(Func<HttpResponseMessage> response, Task? wait = null) : HttpMessageHandler
     {
         internal Uri? Request { get; private set; }
         internal int RequestCount { get; private set; }

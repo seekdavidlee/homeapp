@@ -180,6 +180,47 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public void CalendarPrivacyAndHvacMigrationUpgradesAndRollsBackWithoutRemovingTheTccAccount()
+    {
+        const string migration = "20261223150345";
+        var migrations = CopyMigrationsBefore(migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password')";
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = """
+            INSERT INTO DashboardCalendarPrivacy VALUES (1, 1000, 2000);
+            INSERT INTO HvacThermostats VALUES (1, 'Downstairs');
+            INSERT INTO HvacReadings (ThermostatId, Observed, IndoorTemperature, IndoorUnit) VALUES (1, 1000, 68, 'F');
+            """;
+        command.ExecuteNonQuery();
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT IndoorTemperature FROM HvacReadings";
+        Assert.AreEqual(68d, command.ExecuteScalar());
+        command.CommandText = "SELECT EndsUtcTicks FROM DashboardCalendarPrivacy";
+        Assert.AreEqual(2000L, command.ExecuteScalar());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT ProtectedUsername FROM TccAccount";
+        Assert.AreEqual("protected-username", command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT (SELECT COUNT(*) FROM HvacReadings) + (SELECT COUNT(*) FROM DashboardCalendarPrivacy)";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
     public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
     {
         var store = Open();
