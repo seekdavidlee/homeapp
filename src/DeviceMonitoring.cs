@@ -7,22 +7,22 @@ using static SQLitePCL.raw;
 namespace HomeApp;
 
 internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configuration,
-    ILogger<DoorbellMonitor> logger, ILogger<MotionRecorder> recorderLogger) : BackgroundService
+    ILogger<DoorbellMonitor> logger, ILogger<MotionRecorder> recorderLogger, RecordingActionUploads uploads) : BackgroundService
 {
     private sealed record RunningDevice(Device Device, OnvifClient Camera, DoorbellMonitor Monitor)
     {
-        internal volatile SoundTrigger[] Sounds = [];
+        internal volatile BrowserActionTrigger[] BrowserActions = [];
         internal RecordingActionBinding[] Bindings { get; set; } = [];
         internal MotionRecorder? Recorder { get; set; }
     }
 
-    internal sealed class SoundTrigger(RecordingActionBinding binding)
+    internal sealed class BrowserActionTrigger(RecordingActionBinding binding)
     {
         internal RecordingActionBinding Binding { get; } = binding;
         private DateTimeOffset? lastMotion;
         private bool reportsMotionEnd;
 
-        internal bool ShouldPlay(DateTimeOffset received, XElement message)
+        internal bool ShouldRun(DateTimeOffset received, XElement message)
         {
             if (Binding.Topic == null) return false;
             if (!DoorbellMonitor.MatchesTopic(message, Binding.Topic))
@@ -41,13 +41,26 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                 return false;
             }
             // Some cameras send only active notifications, without an end transition.
-            var play = lastMotion == null || (!reportsMotionEnd && received - lastMotion >= TimeSpan.FromSeconds(30));
+            var run = lastMotion == null || (!reportsMotionEnd && received - lastMotion >= TimeSpan.FromSeconds(30));
             lastMotion = received;
-            return play;
+            return run;
         }
     }
 
     internal event Action<long, RecordingActionBinding>? SoundRequested;
+    internal event Action<long, int>? DashboardCameraRequested;
+
+    internal void RunBrowserActions(long deviceId, BrowserActionTrigger[] triggers, DateTimeOffset received, XElement message)
+    {
+        foreach (var trigger in triggers)
+        {
+            if (!trigger.ShouldRun(received, message)) continue;
+            if (trigger.Binding.DashboardSeconds is int seconds)
+                DashboardCameraRequested?.Invoke(deviceId, seconds);
+            else if (trigger.Binding.Sound != null)
+                SoundRequested?.Invoke(deviceId, trigger.Binding);
+        }
+    }
 
     private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
     private readonly Dictionary<long, RunningDevice> running = [];
@@ -114,11 +127,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                         var current = new RunningDevice(device, camera, monitor);
                         running.Add(device.Id, current);
                         monitor.NotificationReceived += (received, message) =>
-                        {
-                            foreach (var trigger in current.Sounds)
-                                if (trigger.ShouldPlay(received, message))
-                                    SoundRequested?.Invoke(device.Id, trigger.Binding);
-                        };
+                            RunBrowserActions(device.Id, current.BrowserActions, received, message);
                         await RefreshRecordersAsync(current, actions[device.Id], stoppingToken);
                         await monitor.StartAsync(stoppingToken);
                     }
@@ -154,11 +163,11 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
     private async Task RefreshRecordersAsync(RunningDevice device, List<RecordingActionBinding> actions,
         CancellationToken token)
     {
-        var previous = device.Sounds;
-        device.Sounds = actions.Where(action => action.Sound != null)
-            .Select(action => previous.FirstOrDefault(trigger => trigger.Binding == action) ?? new SoundTrigger(action))
+        var previous = device.BrowserActions;
+        device.BrowserActions = actions.Where(action => !action.RecordsVideo)
+            .Select(action => previous.FirstOrDefault(trigger => trigger.Binding == action) ?? new BrowserActionTrigger(action))
             .ToArray();
-        var bindings = actions.Where(action => action.Sound == null).ToArray();
+        var bindings = actions.Where(action => action.RecordsVideo).ToArray();
         if (bindings.SequenceEqual(device.Bindings)) return;
         if (device.Recorder != null) await StopRecorderAsync(device.Recorder);
         device.Recorder = null;
@@ -167,7 +176,8 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
         {
             var targets = bindings.Select(binding => new RecordingTarget(
                 RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), UploadEnabled: true,
-                binding.Topic, binding.QuietSeconds)).ToArray();
+                binding.Topic, binding.QuietSeconds,
+                new RecordingHistoryTarget(binding.ActionId, device.Device.Name, uploads.ThumbnailReady))).ToArray();
             var recorder = new MotionRecorder(device.Camera, device.Monitor, recorderLogger,
                 targets);
             device.Recorder = recorder;

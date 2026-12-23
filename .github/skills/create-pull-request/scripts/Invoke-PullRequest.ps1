@@ -30,6 +30,69 @@ function Get-MatchingPullRequests {
     }
 }
 
+function Get-BodyIssueReferences {
+    param([string]$Text, [switch]$ClosingOnly)
+
+    $verbs = 'close[sd]?|fix(?:e[sd])?|resolve[sd]?'
+    if (-not $ClosingOnly) { $verbs += '|refs' }
+    $repository = [regex]::Escape($HomeAppRepository)
+    $textWithoutCode = $Text -replace '(?ms)<!--.*?(?:-->|\z)|^ {0,3}(?<fence>`{3,}|~{3,})[^\r\n]*\r?\n.*?(?:^ {0,3}\k<fence>[`~]*[ \t]*\r?$|\z)', ''
+    foreach ($match in [regex]::Matches($textWithoutCode, "(?im)^ {0,3}(?:$verbs)[ \t]+(?:$repository)?#([1-9][0-9]*)[ \t]*\r?$")) {
+        [int]$match.Groups[1].Value
+    }
+}
+
+function Get-ReleaseClosingIssues {
+    param($Snapshot, [string]$CommitRange)
+
+    $commits = [Collections.Generic.HashSet[string]]::new(
+        [string[]]@(Invoke-WorkflowGit @('rev-list', $CommitRange)))
+    $bodyIssues = [Collections.Generic.HashSet[int]]::new()
+    $openIssues = [Collections.Generic.SortedSet[int]]::new()
+    $owner, $repo = $HomeAppRepository -split '/', 2
+    $query = @'
+query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+    repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
+            closingIssuesReferences(first: 100, after: $endCursor) {
+                nodes { number state repository { nameWithOwner } }
+                pageInfo { hasNextPage endCursor }
+            }
+        }
+    }
+}
+'@
+    $pages = Invoke-WorkflowGitHub @('--method', 'GET', '--paginate', '--slurp', "repos/$HomeAppRepository/pulls",
+        '-f', 'state=closed', '-f', "base=$($Snapshot.Source)", '-f', 'per_page=100')
+    foreach ($page in $pages) {
+        foreach ($pr in $page) {
+            if ($pr.base.repo.full_name -ine $HomeAppRepository -or $pr.base.ref -cne $Snapshot.Source -or
+                -not $pr.merged_at -or -not $commits.Contains($pr.merge_commit_sha)) { continue }
+            $bodyIssues.UnionWith([int[]]@(Get-BodyIssueReferences $pr.body))
+            $linkedPages = Invoke-WorkflowGitHub @('graphql', '--paginate', '--slurp', '-f', "query=$query",
+                '-f', "owner=$owner", '-f', "repo=$repo", '-F', "number=$($pr.number)")
+            foreach ($linkedPage in $linkedPages) {
+                $linked = $linkedPage.data.repository.pullRequest.closingIssuesReferences
+                if (-not $linked) { throw "Cannot verify linked issues for pull request #$($pr.number)." }
+                foreach ($issue in $linked.nodes) {
+                    if ($issue.repository.nameWithOwner -ieq $HomeAppRepository -and $issue.state -ceq 'OPEN') {
+                        [void]$openIssues.Add($issue.number)
+                    }
+                }
+            }
+        }
+    }
+    $bodyIssues.ExceptWith($openIssues)
+    foreach ($number in ($bodyIssues | Sort-Object)) {
+        $issue = Invoke-WorkflowGitHub @("repos/$HomeAppRepository/issues/$number")
+        if ($issue.number -ne $number -or $issue.state -cnotin @('open', 'closed')) {
+            throw "Cannot verify issue #$number in $HomeAppRepository."
+        }
+        if (-not $issue.pull_request -and $issue.state -ceq 'open') { [void]$openIssues.Add($number) }
+    }
+    $openIssues
+}
+
 function Assert-PullRequest {
     param($PullRequest, $Snapshot)
 
@@ -59,10 +122,7 @@ try {
         $reason = 'Release branch targets main'
     }
     elseif (-not $Base) {
-        if (-not $remote.ContainsKey('main')) { throw 'Required origin/main branch was not found.' }
-        $candidates = @(Invoke-WorkflowGit @('for-each-ref', "--no-merged=$($remote['main'])",
-                '--format=%(refname:strip=3)', 'refs/remotes/origin/release/') |
-            Where-Object { $_ -cmatch $ReleasePattern })
+        $candidates = @(Get-WorkflowActiveReleases $remote)
         if ($candidates.Count -ne 1) {
             return [pscustomobject]@{
                 Status = 'BaseSelectionRequired'; Repository = $context.Repository; Source = $source
@@ -120,10 +180,17 @@ try {
         Confirm-WorkflowIssue $IssueNumber
         if ($Body -cnotmatch "(?m)^Refs #$IssueNumber$") { $Body += "`n`nRefs #$IssueNumber" }
     }
+    $commitRange = "$($snapshot.BaseHead)..$($snapshot.Head)"
+    if ($snapshot.PromotesRelease) {
+        $alreadyClosing = @(Get-BodyIssueReferences $Body -ClosingOnly)
+        $closingLines = @(Get-ReleaseClosingIssues $snapshot $commitRange | Where-Object { $_ -notin $alreadyClosing } |
+            ForEach-Object { "Closes #$_" })
+        if ($closingLines.Count) { $Body += "`n`n" + ($closingLines -join "`n") }
+    }
     $snapshot.Status = 'Preview'
     $snapshot | Add-Member -NotePropertyMembers @{
         Title = $Title; Body = $Body; Draft = [bool]$Draft; Files = $files
-        Commits = @(Invoke-WorkflowGit @('log', '--format=%h %s', "$($snapshot.BaseHead)..$($snapshot.Head)", '--'))
+        Commits = @(Invoke-WorkflowGit @('log', '--format=%h %s', $commitRange, '--'))
     }
     # Hash a fixed field order, independent of how PowerShell enumerates the note properties.
     $fingerprint = Get-WorkflowFingerprint -Snapshot @($snapshot.Repository, $source, $Base, $snapshot.Head,

@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using RtspClientSharp;
 using RtspClientSharp.Rtsp;
@@ -14,8 +15,21 @@ namespace HomeApp;
 
 public partial class DeviceVideo
 {
-    /// <summary>Shows the dashboard device link instead of device-detail controls.</summary>
-    [Parameter] public bool IsDashboardTile { get; set; }
+    /// <summary>Labels a dashboard tile and hides device-detail controls.</summary>
+    [Parameter] public string? DashboardRole { get; set; }
+    /// <summary>Hides camera links and controls in the full-width dashboard.</summary>
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Obscured { get; set; }
+    [Parameter] public RenderFragment? PopoutFooter { get; set; }
+    [Parameter] public EventCallback PopoutDismissed { get; set; }
+    /// <summary>Names the next camera when the tile is cycling through multiple cameras.</summary>
+    [Parameter] public string? NextCameraName { get; set; }
+    [Parameter] public bool RotationStandby { get; set; }
+    [Parameter] public string? RotationNotice { get; set; }
+    /// <summary>Supplies the identity and duration of the current rotation interval.</summary>
+    [Parameter] public (long Id, int Seconds)? RotationTimer { get; set; }
+    [Parameter] public EventCallback<long> RotationWarming { get; set; }
+    [Parameter] public Func<long, int?, bool>? RotationElapsed { get; set; }
     [CascadingParameter] private Device Device { get; set; } = default!;
     private OnvifClient? savedCamera;
     private ConnectionParameters? rtspConnection;
@@ -26,11 +40,16 @@ public partial class DeviceVideo
     private CancellationTokenSource? playback;
     private ElementReference screen;
     private ElementReference player;
+    private ElementReference tile;
     private XElement? capabilities;
     private Profile[] profiles = [];
     private string? defaultStreamToken;
     private string status = "Connecting";
-    private bool live, failed;
+    private ElementReference rotationRing;
+    private long? watchedRotationId, failedRotationId;
+    private bool live, failed, popoutFocused;
+    private int playbackVersion;
+    internal int? ReadyPlayback => live ? playbackVersion : null;
     private DateTimeOffset? lastFrame;
     private bool DefaultStreamUnavailable =>
         defaultStreamToken != null && profiles.Length > 0 && !profiles.Any(p => p.Token == defaultStreamToken);
@@ -54,8 +73,63 @@ public partial class DeviceVideo
     protected override void OnInitialized() => defaultStreamToken = Device.DefaultStreamToken;
 
     /// <inheritdoc/>
-    protected override Task OnAfterRenderAsync(bool firstRender) =>
-        firstRender ? ConnectAsync() : Task.CompletedTask;
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        var video = firstRender ? ConnectAsync() : Task.CompletedTask;
+        var isPoppedOut = PopoutFooter != null;
+        if (isPoppedOut != popoutFocused)
+        {
+            popoutFocused = isPoppedOut;
+            video = Task.WhenAll(video, SetPopoutFocusAsync(isPoppedOut));
+        }
+        if (RotationTimer is not { } timer || timer.Id == watchedRotationId) return video;
+        watchedRotationId = timer.Id;
+        return Task.WhenAll(video, WatchRotationAsync(timer.Id, rotationRing, lifetime.Token));
+    }
+
+    private async Task SetPopoutFocusAsync(bool isPoppedOut)
+    {
+        try { await JS.InvokeVoidAsync("doorVideo.setPopoutFocus", tile, isPoppedOut); }
+        catch (JSDisconnectedException) { /* This tab is no longer connected. */ }
+    }
+
+    private Task HandleKey(KeyboardEventArgs args) =>
+        PopoutFooter != null && args.Key == "Escape" ? PopoutDismissed.InvokeAsync() : Task.CompletedTask;
+
+    private async Task WatchRotationAsync(long id, ElementReference ring, CancellationToken cancellation)
+    {
+        try
+        {
+            using var observer = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("doorVideo.watchRotation", cancellation, ring, observer, id);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (JSDisconnectedException) { }
+        catch (JSException)
+        {
+            if (!cancellation.IsCancellationRequested && RotationTimer?.Id == id)
+            {
+                failedRotationId = id;
+                StateHasChanged();
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task<bool> WarmRotation(long id)
+    {
+        if (lifetime.IsCancellationRequested || RotationTimer?.Id != id) return false;
+        await RotationWarming.InvokeAsync(id);
+        return true;
+    }
+
+    [JSInvokable]
+    public bool TryAdvanceRotation(long id, int? readyPlayback)
+    {
+        if (lifetime.IsCancellationRequested || RotationTimer?.Id != id) return true;
+        var advance = RotationElapsed ?? throw new InvalidOperationException("Camera rotation callback is missing.");
+        return advance(id, readyPlayback);
+    }
 
     private async Task ConnectAsync()
     {
@@ -222,6 +296,7 @@ public partial class DeviceVideo
             if (!live)
             {
                 Record("Video live");
+                playbackVersion++;
                 live = true;
                 failed = false;
                 StateHasChanged();

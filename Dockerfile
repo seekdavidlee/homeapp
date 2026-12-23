@@ -9,7 +9,9 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 ENV HOMEAPP_DASHBOARD_BIND_ALL=true \
     HOMEAPP_DATA_ROOT=/data/integrations
-RUN mkdir /data && chown "$APP_UID" /data
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir /data && chown "$APP_UID" /data
 VOLUME ["/data"]
 COPY --from=build /publish/ ./
 USER $APP_UID

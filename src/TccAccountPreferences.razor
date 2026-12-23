@@ -1,0 +1,121 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@using System.Security.Cryptography
+@inject DeviceStore Store
+@implements IDisposable
+
+<section class="panel">
+    <h2>Total Connect Comfort (US)</h2>
+    <p>Save one Honeywell account to show indoor temperatures from its thermostats on the dashboard.
+        HomeApp does not change thermostat settings.</p>
+    @if (loaded)
+    {
+        @if (hasAccount)
+        {
+            <p>Credentials are saved and are not displayed. Enter both fields to replace them.</p>
+        }
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                TCC username
+                <input @key="usernameVersion" required maxlength="@DeviceStore.MaxTccCredentialLength"
+                       autocomplete="off" spellcheck="false" @oninput="CaptureUsername" />
+            </label>
+            <label>
+                TCC password
+                <input @key="passwordVersion" type="password" required maxlength="@DeviceStore.MaxTccCredentialLength"
+                       autocomplete="new-password" @oninput="CapturePassword" />
+            </label>
+            <button type="submit">@(hasAccount ? "Replace saved credentials" : "Save TCC account")</button>
+        </form>
+        @if (confirmRemoval)
+        {
+            <p>Remove the saved account and stop showing its thermostats on the dashboard?</p>
+            <button type="button" @onclick="Remove">Confirm removal</button>
+            <button type="button" @onclick="() => confirmRemoval = false">Cancel</button>
+        }
+        else if (hasAccount)
+        {
+            <p><button type="button" @onclick="() => confirmRemoval = true">Remove saved account</button></p>
+        }
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
+
+@code {
+    private string username = "", password = "";
+    private string? error, notice;
+    private bool loaded, hasAccount, confirmRemoval, disposed;
+    private object usernameVersion = new(), passwordVersion = new();
+
+    protected override void OnInitialized()
+    {
+        Store.TccAccountChanged += Refresh;
+        Load();
+    }
+
+    private void Load()
+    {
+        try
+        {
+            hasAccount = Store.HasTccAccount();
+            if (!hasAccount) confirmRemoval = false;
+            loaded = true;
+        }
+        catch (SqliteException)
+        {
+            error = "Could not load the TCC account. Check database storage.";
+            loaded = false;
+        }
+    }
+
+    private void CaptureUsername(ChangeEventArgs args) => username = args.Value as string ?? "";
+    private void CapturePassword(ChangeEventArgs args) => password = args.Value as string ?? "";
+
+    private void Save()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveTccAccount(username, password);
+            confirmRemoval = false;
+            notice = "TCC credentials saved. HomeApp will check for thermostats now.";
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not save the TCC account. Check database storage."; }
+        catch (CryptographicException) { error = "Could not protect the TCC credentials. Check the key directory."; }
+        finally { ClearInputs(); }
+    }
+
+    private void Remove()
+    {
+        error = notice = null;
+        try
+        {
+            Store.RemoveTccAccount();
+            notice = "TCC account removed.";
+        }
+        catch (SqliteException) { error = "Could not remove the TCC account. Check database storage."; }
+        finally { ClearInputs(); }
+    }
+
+    private void ClearInputs()
+    {
+        username = password = "";
+        usernameVersion = new();
+        passwordVersion = new();
+    }
+
+    private void Refresh() => _ = InvokeAsync(() =>
+    {
+        if (disposed) return;
+        Load();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        disposed = true;
+        Store.TccAccountChanged -= Refresh;
+    }
+}

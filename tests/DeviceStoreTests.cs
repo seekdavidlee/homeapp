@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Xml.Linq;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
@@ -30,6 +33,395 @@ public sealed class DeviceStoreTests
     [TestCleanup]
     public void Cleanup() => root.Delete(recursive: true);
 
+    [TestMethod]
+    public void DashboardRemindersPersistEditsAndDeletesAndRejectInvalidSchedules()
+    {
+        var store = Open();
+        store.SaveDashboardReminder(null, " Trash day ", DayOfWeek.Monday, null);
+        var saved = Open().ListDashboardReminders().Single();
+        Assert.AreEqual(new DashboardReminder(saved.Id, "Trash day", DayOfWeek.Monday, null), saved);
+
+        store.SaveDashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 1);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 6));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(null, " ", DayOfWeek.Monday, null));
+        Assert.AreEqual(new DashboardReminder(saved.Id, "Recycling", DayOfWeek.Saturday, 1),
+            Open().ListDashboardReminders().Single());
+
+        store.DeleteDashboardReminder(saved.Id);
+        Assert.HasCount(0, Open().ListDashboardReminders());
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveDashboardReminder(saved.Id, "Stale edit", DayOfWeek.Monday, null));
+    }
+
+    [TestMethod]
+    public void GivenExistingDashboard_WhenRemindersAndCalendarMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
+    {
+        const string migration = "20261221043014";
+        var migrations = CopyMigrationsBefore(migration);
+
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "INSERT INTO DashboardReminders VALUES ('reminder', 'Trash', 1, NULL)";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT Enabled FROM DashboardCalendarPreferences WHERE Singleton=1";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "UPDATE DashboardCalendarPreferences SET Enabled=1 WHERE Singleton=1";
+        Assert.AreEqual(1, command.ExecuteNonQuery());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Version=$version";
+        command.Parameters.AddWithValue("$version", migration);
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.Parameters.Clear();
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+        command.CommandText = """
+            SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('DashboardReminders', 'DashboardCalendarPreferences')
+            """;
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM DashboardReminders";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Enabled FROM DashboardCalendarPreferences WHERE Singleton=1";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void TccAccountIsProtectedAndRestorableWithoutBecomingACamera()
+    {
+        var store = Open();
+        store.SaveTccAccount("  test-tcc-user  ", " test-tcc-password ");
+        var account = Open().GetTccAccount();
+        Assert.AreEqual("test-tcc-user", account?.UserName);
+        Assert.AreEqual(" test-tcc-password ", account?.Password);
+        Assert.HasCount(0, store.List());
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveTccAccount("test-tcc-user", ""));
+
+        var backup = Path.Combine(root.FullName, "backup.db");
+        store.Snapshot(backup);
+        using (var connection = new SqliteConnection($"Data Source={backup};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ProtectedUsername || ProtectedPassword FROM TccAccount";
+            var stored = (string)command.ExecuteScalar()!;
+            Assert.IsFalse(stored.Contains("test-tcc-user", StringComparison.Ordinal));
+            Assert.IsFalse(stored.Contains("test-tcc-password", StringComparison.Ordinal));
+        }
+
+        store.RemoveTccAccount();
+        Assert.IsFalse(store.HasTccAccount());
+        Assert.ThrowsExactly<CryptographicException>(() => Open("OtherKeys").Restore(backup));
+        Assert.IsFalse(store.HasTccAccount());
+        store.Restore(backup);
+        Assert.AreEqual("test-tcc-user", store.GetTccAccount()?.UserName);
+    }
+
+    [TestMethod]
+    public void TccAndDashboardActionMigrationUpgradesAndRollsBackWithoutChangingExistingSettings()
+    {
+        const string migration = "20261221213144";
+        var migrations = CopyMigrationsBefore(migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE DashboardSettings SET RotationSeconds=45;
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound) VALUES ('bell', 'Chime', '', '', 'classic');
+            """;
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = """
+            INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password');
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, DashboardSeconds) VALUES ('show', 'Show Camera', '', '', 5);
+            """;
+        Assert.AreEqual(2, command.ExecuteNonQuery());
+        command.CommandText = "SELECT DashboardSeconds FROM RecordingActions WHERE Id='bell'";
+        Assert.AreEqual(DBNull.Value, command.ExecuteScalar());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM TccAccount";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Id FROM RecordingActions";
+        Assert.AreEqual("bell", command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM RecordingActions WHERE Id='show'";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void CalendarPrivacyAndHvacMigrationUpgradesAndRollsBackWithoutRemovingTheTccAccount()
+    {
+        const string migration = "20261223150345";
+        var migrations = CopyMigrationsBefore(migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO TccAccount VALUES (1, 'protected-username', 'protected-password')";
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = """
+            INSERT INTO DashboardCalendarPrivacy VALUES (1, 1000, 2000);
+            INSERT INTO HvacThermostats VALUES (1, 'Downstairs');
+            INSERT INTO HvacReadings (ThermostatId, Observed, IndoorTemperature, IndoorUnit) VALUES (1, 1000, 68, 'F');
+            """;
+        command.ExecuteNonQuery();
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT IndoorTemperature FROM HvacReadings";
+        Assert.AreEqual(68d, command.ExecuteScalar());
+        command.CommandText = "SELECT EndsUtcTicks FROM DashboardCalendarPrivacy";
+        Assert.AreEqual(2000L, command.ExecuteScalar());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT ProtectedUsername FROM TccAccount";
+        Assert.AreEqual("protected-username", command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT (SELECT COUNT(*) FROM HvacReadings) + (SELECT COUNT(*) FROM DashboardCalendarPrivacy)";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void RecordingHistoryPaginatesBySessionAndPreservesPartStatesAndOriginalDestination()
+    {
+        var store = Open();
+        var action = Guid.NewGuid();
+        var start = DateTimeOffset.UtcNow;
+        for (var i = 0; i < 7; i++)
+            store.StartRecording($"session{i}", action, "Front door", "Camera/Motion", start.AddMinutes(i));
+        store.StartRecording("other-action", Guid.NewGuid(), "Back door", "Camera/Motion", start.AddMinutes(8));
+        store.AddRecordingPart("session6", 2, "second.mp4");
+        store.AddRecordingPart("session6", 1, "first.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4");
+        store.AddRecordingPart("session6", 3, "failed.mp4", unavailable: true);
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.CompleteThumbnailUpload(action, "session6", container, "front/session6.jpg");
+        Assert.IsTrue(store.RecordingHistory(action, 0)[0].HasThumbnail);
+        Assert.IsNull(store.RecordingParts("session6", 1).Single().BlobName);
+        store.CompleteRecordingUpload(action, "first.mp4", container, "front/first.mp4");
+
+        var reopened = Open();
+        var firstPage = reopened.RecordingHistory(action, 0);
+        CollectionAssert.AreEqual(new[] { "session6", "session5", "session4", "session3", "session2", "session1" },
+            firstPage.Take(6).Select(session => session.Id).ToArray());
+        Assert.AreEqual("session0", reopened.RecordingHistory(action, 1).Single().Id);
+        Assert.AreEqual("other-action", reopened.RecordingHistory(null, 0)[0].Id);
+        Assert.AreEqual(new RecordingSession("session6", action, "Front door", "Camera/Motion",
+            start.AddMinutes(6), true, 3), firstPage[0]);
+        Assert.AreEqual((action, container, "front/session6.jpg"), reopened.RecordingThumbnail("session6")!.Value);
+        CollectionAssert.AreEqual(new RecordingPart[]
+        {
+            new(action, 1, false, container, "front/first.mp4"),
+            new(action, 2, false, null, null),
+            new(action, 3, true, null, null)
+        }, reopened.RecordingParts("session6"));
+    }
+
+    [TestMethod]
+    [DataRow(14, "2026-12-20 2:17 PM")]
+    [DataRow(0, "2026-12-20 12:17 AM")]
+    public async Task RecordingTileAndPlayerDisplayLocalTimeWithoutSecondsOrOffset(int hour, string expected)
+    {
+        var store = Open();
+        const string session = "session";
+        var triggered = new DateTimeOffset(new DateTime(2026, 12, 20, hour, 17, 22, DateTimeKind.Local));
+        store.StartRecording(session, Guid.NewGuid(), "Front door", "Camera/Motion", triggered.ToUniversalTime());
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<RecordingMedia>().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Recordings.SessionId)] = session });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Recordings>(parameters)).ToHtmlString());
+
+        StringAssert.Contains(html, $"<span>{expected}</span>");
+        StringAssert.Contains(html, $"<p>{expected}</p>");
+    }
+
+    [TestMethod]
+    public async Task FailedStillExtractionPreservesStagedFrameForRetry()
+    {
+        var store = Open();
+        store.SaveRecordingAction(null, "Front door", "https://example.blob.core.windows.net/clips?sr=c&sig=fake", "");
+        var action = store.RecordingActions().Single().Id;
+        const string session = "HomeApp-20261220-140811-00112233445566778899aabbccddeeff";
+        store.StartRecording(session, action, "Front door", "Camera/Motion", DateTimeOffset.UtcNow);
+        var folder = MotionRecorder.RecordingFolder(RecordingAction.VideosRoot(root.FullName, action));
+        Directory.CreateDirectory(folder);
+        var frame = Path.Combine(folder, $"{session}.h264");
+        await File.WriteAllBytesAsync(frame, []);
+        using var uploads = new RecordingActionUploads(store, new MonitoringConfiguration(root.FullName),
+            NullLogger<RecordingActionUploads>.Instance, NullLogger<BlobRecordingUploader>.Instance);
+
+        await uploads.UploadActionsAsync(thumbnails: true, CancellationToken.None);
+
+        Assert.IsTrue(File.Exists(frame));
+        Assert.IsNull(store.RecordingThumbnail(session));
+    }
+
+    [TestMethod]
+    public void RecordingHistoryMigrationAppliesAndRollsBackThumbnailReferencesWithSessions()
+    {
+        const string migration = "20261220164314";
+        var migrations = CopyMigrationsBefore(migration);
+        var scripts = CopyMigration(migrations, migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO RecordingSessions (Id, ActionId, Camera, Topic, TriggerTicks, ThumbnailContainer, ThumbnailBlobName)
+            VALUES ('session', 'action', 'Front', 'Motion', 0, 'container', 'session.jpg');
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction())
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('RecordingSessions', 'RecordingParts')";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(ThumbnailBlobName) FROM RecordingSessions";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void PlaybackRequiresReadAndNeverUsesCredentialsForADifferentContainer()
+    {
+        var store = Open();
+        const string container = "https://example.blob.core.windows.net/clips";
+        store.SaveRecordingAction(null, "Front door", container + "?sr=c&sp=cw&sig=fake", "current");
+        var action = store.RecordingActions().Single().Id;
+        var part = new RecordingPart(action, 1, false, container, "original/clip.mp4");
+        var media = new RecordingMedia(store, NullLogger<RecordingMedia>.Instance);
+        Assert.AreEqual("Pending upload.", media.PlaybackProblem(part with { BlobName = null }));
+        StringAssert.Contains(media.PlaybackProblem(part), "Add Read permission");
+
+        store.SaveRecordingAction(action, "Front door", container + "/?sr=c&sp=rcw&sig=rotated", "new-prefix");
+        Assert.IsNull(media.PlaybackProblem(part));
+        store.SaveRecordingAction(action, "Front door", "https://example.blob.core.windows.net/other?sr=c&sp=rcw&sig=fake", "");
+        StringAssert.Contains(media.PlaybackProblem(part), "different container");
+    }
+
+    [TestMethod]
+    public void GivenDashboardMainCamera_WhenReplacedOrDeleted_KeepsOneSelectionAndPreservesInterval()
+    {
+        var store = Open();
+        var front = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var side = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.21/live", "", "");
+        store.SetMainDevice(front);
+        store.SetRotationSeconds(45);
+        store.SetMainDevice(side);
+
+        var reopened = Open();
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+        reopened.Delete(reopened.List().Single(device => device.Id == front));
+        Assert.ThrowsExactly<InvalidDataException>(() => reopened.SetMainDevice(front));
+        Assert.AreEqual(new DashboardSettings(side, 45), reopened.GetDashboardSettings());
+
+        reopened.Delete(reopened.List().Single(device => device.Id == side));
+        Assert.AreEqual(new DashboardSettings(null, 45), Open().GetDashboardSettings());
+    }
+
+    [TestMethod]
+    public void GivenDashboardRotationInterval_WhenSaved_EnforcesInclusiveBounds()
+    {
+        var store = Open();
+        store.SetRotationSeconds(10);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(9));
+        Assert.AreEqual(10, store.GetDashboardSettings().RotationSeconds);
+
+        store.SetRotationSeconds(60);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SetRotationSeconds(61));
+        Assert.AreEqual(60, store.GetDashboardSettings().RotationSeconds);
+    }
+
+    [TestMethod]
+    public void GivenWeatherPreferences_WhenReopened_KeepsLocationUnitsOverridesAndRotation()
+    {
+        var store = Open();
+        Assert.IsNull(store.GetWeatherPreferences());
+        var settings = new WeatherPreferences(true, "02108",
+            new("Boston", "Massachusetts", 42.35843, -71.05977, "America/New_York"),
+            42.35, -71.05, true, true, 1, false, 8, 24);
+        store.SaveWeatherPreferences(settings);
+        Assert.AreEqual(settings, Open().GetWeatherPreferences());
+
+        var disabled = settings with
+        {
+            Enabled = false, OverrideLatitude = null, OverrideLongitude = null, AdditionalForecastHours = 23,
+            ForecastRotationSeconds = 30
+        };
+        store.SaveWeatherPreferences(disabled);
+        Assert.AreEqual(disabled, Open().GetWeatherPreferences());
+    }
+
+    [TestMethod]
+    public void GivenInvalidWeatherPreferences_WhenSaved_KeepsPreviousSettings()
+    {
+        var store = Open();
+        var settings = new WeatherPreferences(true, "02108",
+            new("Boston", "Massachusetts", 42.35843, -71.05977, "America/New_York"),
+            null, null, false, false, 1, true);
+        store.SaveWeatherPreferences(settings);
+        foreach (var invalid in new[]
+        {
+            settings with { Zip = "2108" },
+            settings with { OverrideLatitude = 42.35 },
+            settings with { OverrideLatitude = 42.35, OverrideLongitude = -181 },
+            settings with { ForecastDays = 3 },
+            settings with { AdditionalForecastHours = 0 },
+            settings with { AdditionalForecastHours = 24 },
+            settings with { ForecastRotationSeconds = 14 },
+            settings with { ForecastRotationSeconds = 31 }
+        })
+            Assert.ThrowsExactly<InvalidDataException>(() => store.SaveWeatherPreferences(invalid));
+        Assert.AreEqual(settings, Open().GetWeatherPreferences());
+    }
+
     /// <summary>Verifies that startup resumes after a database lock without another change notification.</summary>
     [TestMethod]
     public async Task GivenLockedDatabase_WhenLockClears_MonitoringStartsCamera()
@@ -50,8 +442,10 @@ public sealed class DeviceStoreTests
         command.ExecuteNonQuery();
 
         var logger = new MonitoringLockLogger();
-        using var monitoring = new DeviceMonitoring(store, new MonitoringConfiguration(root.FullName),
-            logger, NullLogger<MotionRecorder>.Instance);
+        var configuration = new MonitoringConfiguration(root.FullName);
+        using var uploads = new RecordingActionUploads(store, configuration, NullLogger<RecordingActionUploads>.Instance,
+            NullLogger<BlobRecordingUploader>.Instance);
+        using var monitoring = new DeviceMonitoring(store, configuration, logger, NullLogger<MotionRecorder>.Instance, uploads);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await monitoring.StartAsync(timeout.Token);
         try
@@ -263,11 +657,39 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(recording, reopened.RecordingActionBindings(device).Single());
     }
 
+    [TestMethod]
+    public void DashboardActionDurationIsValidatedAndSurvivesEditAndRestore()
+    {
+        var store = Open();
+        var device = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        const string topic = "Camera/Alarm";
+        store.Append(device, new("Event", DateTimeOffset.Now, "Alarm", Topic: topic));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveRecordingAction(null, "Show front", "", "", dashboardSeconds: 4));
+        store.SaveRecordingAction(null, "Show front", "", "", dashboardSeconds: 5);
+        var action = store.RecordingActions().Single();
+        store.AssignRecordingActions(device, [new(action.Id, topic)]);
+        Assert.AreEqual(5, store.RecordingActionBindings(device).Single().DashboardSeconds);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.SaveRecordingAction(action.Id, action.Name, "", "", dashboardSeconds: 61));
+        store.SaveRecordingAction(action.Id, action.Name, "", "", dashboardSeconds: 60);
+
+        var backup = Path.Combine(root.FullName, "dashboard-action.db");
+        store.Snapshot(backup);
+        store.Restore(backup);
+        var reopened = Open();
+        Assert.AreEqual(RecordingActionKind.ShowDashboardCamera, reopened.RecordingActions().Single().Kind);
+        var binding = reopened.RecordingActionBindings(device).Single();
+        Assert.AreEqual(topic, binding.Topic);
+        Assert.AreEqual(60, binding.DashboardSeconds);
+        Assert.IsFalse(binding.RecordsVideo);
+    }
+
     /// <summary>Motion end rearms the alert immediately, with a fallback for active-only cameras.</summary>
     [TestMethod]
     public void GivenMotionBurst_WhenEventsRepeat_PlaysOnceUntilEndOrMissingEndTimeout()
     {
-        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+        var trigger = new DeviceMonitoring.BrowserActionTrigger(new(Guid.NewGuid(), "Camera/Motion")
             { Sound = new("classic", 80), DurationSeconds = 1 });
         var now = DateTimeOffset.UtcNow;
         var message = XElement.Parse("""
@@ -276,17 +698,17 @@ public sealed class DeviceStoreTests
               <tt:Message PropertyOperation="Initialized"><tt:Data><tt:SimpleItem Name="IsMotion" Value="true"/></tt:Data></tt:Message>
             </NotificationMessage>
             """);
-        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now, message));
         message.Descendants(OnvifClient.Schema + "Message").Single().SetAttributeValue("PropertyOperation", "Changed");
-        Assert.IsTrue(trigger.ShouldPlay(now, message));
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(29), message));
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(59), message));
+        Assert.IsTrue(trigger.ShouldRun(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(29), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(59), message));
         var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
         state.SetAttributeValue("Value", "false");
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(60), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(60), message));
         state.SetAttributeValue("Value", "true");
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(61), message));
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(120), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(61), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(120), message));
     }
 
     [TestMethod]
@@ -296,7 +718,7 @@ public sealed class DeviceStoreTests
     public void GivenMotionEndWasPreviouslyReported_WhenSubscriptionRestarts_OnlyMatchingIdleStateRearms(
         string snapshotTopic, string snapshotState, bool playsAfterRecovery)
     {
-        var trigger = new DeviceMonitoring.SoundTrigger(new(Guid.NewGuid(), "Camera/Motion")
+        var trigger = new DeviceMonitoring.BrowserActionTrigger(new(Guid.NewGuid(), "Camera/Motion")
             { Sound = new("classic", 80), DurationSeconds = 1 });
         var now = DateTimeOffset.UtcNow;
         var message = XElement.Parse("""
@@ -307,19 +729,19 @@ public sealed class DeviceStoreTests
             """);
         var operation = message.Descendants(OnvifClient.Schema + "Message").Single();
         var state = message.Descendants(OnvifClient.Schema + "SimpleItem").Single();
-        Assert.IsFalse(trigger.ShouldPlay(now, message));
+        Assert.IsFalse(trigger.ShouldRun(now, message));
         state.SetAttributeValue("Value", "true");
-        Assert.IsTrue(trigger.ShouldPlay(now.AddSeconds(1), message));
+        Assert.IsTrue(trigger.ShouldRun(now.AddSeconds(1), message));
 
         message.Element("Topic")!.Value = snapshotTopic;
         operation.SetAttributeValue("PropertyOperation", "Initialized");
         state.SetAttributeValue("Value", snapshotState);
-        Assert.IsFalse(trigger.ShouldPlay(now.AddSeconds(45), message));
+        Assert.IsFalse(trigger.ShouldRun(now.AddSeconds(45), message));
 
         message.Element("Topic")!.Value = "Camera/Motion";
         operation.SetAttributeValue("PropertyOperation", "Changed");
         state.SetAttributeValue("Value", "true");
-        Assert.AreEqual(playsAfterRecovery, trigger.ShouldPlay(now.AddSeconds(46), message));
+        Assert.AreEqual(playsAfterRecovery, trigger.ShouldRun(now.AddSeconds(46), message));
     }
 
     [TestMethod]
@@ -362,6 +784,113 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public void GivenDeviceWithLogsAndSharedAction_WhenDeleted_OnlyItsLiveDataIsRemoved()
+    {
+        var store = Open();
+        var other = store.Save(null, "Back", "ONVIF", "192.168.1.21", "admin", "code");
+        var id = store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "code");
+        var device = store.List().Single(item => item.Id == id);
+        const string topic = "Camera/Motion";
+        var now = DateTimeOffset.UtcNow;
+        store.Append(id, new("Connection", now, "Connected"));
+        store.Append(id, new("Motion", now, "Motion detected"));
+        store.Append(id, new("Event", now, "Motion changed", Topic: topic));
+        store.Append(other, new("Event", now, "Motion changed", Topic: topic));
+        store.SaveRecordingAction(null, "Chime", "", "", new("classic", 80));
+        var action = store.RecordingActions().Single();
+        var binding = new RecordingActionBinding(action.Id, topic);
+        store.AssignRecordingActions(id, [binding]);
+        store.AssignRecordingActions(other, [binding]);
+
+        var refreshes = 0;
+        store.DevicesChanged += () =>
+        {
+            Assert.AreEqual(other, store.List().Single().Id);
+            refreshes++;
+        };
+        store.Delete(device);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(device));
+        Assert.AreEqual(1, refreshes);
+
+        var reopened = Open();
+        Assert.AreEqual(other, reopened.List().Single().Id);
+        Assert.AreEqual(0, reopened.Logs(id).Count);
+        Assert.AreEqual(0, reopened.ObservedEventTopics(id).Count);
+        Assert.AreEqual(0, reopened.RecordingActionBindings(id).Count);
+        Assert.AreEqual(topic, reopened.ObservedEventTopics(other).Single());
+        Assert.AreEqual("Motion changed", reopened.Logs(other).Single().Label);
+        Assert.AreEqual(binding, reopened.RecordingActionBindings(other).Single() with { Sound = null });
+        Assert.AreEqual(action, reopened.RecordingActions().Single());
+
+        var replacement = reopened.Save(null, "Replacement", "RTSP", "rtsp://192.168.1.22/live", "", "");
+        Assert.AreNotEqual(id, replacement);
+        Assert.ThrowsExactly<SqliteException>(() => store.Append(id, new("Connection", now, "Late log")));
+        Assert.AreEqual(0, reopened.Logs(replacement).Count);
+    }
+
+    [TestMethod]
+    public void GivenStaleDevice_WhenDeleted_PreservesNewerEdit()
+    {
+        var store = Open();
+        store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var stale = store.List().Single();
+        store.Save(stale, "Renamed", stale.Protocol, stale.Endpoint.AbsoluteUri, "", "");
+
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(stale));
+        Assert.AreEqual("Renamed", store.List().Single().Name);
+        store.Delete(store.List().Single());
+        Assert.AreEqual(0, store.List().Count);
+    }
+
+    [TestMethod]
+    [DataRow(null, "main-profile")]
+    [DataRow("main-profile", null)]
+    [DataRow("main-profile", "other-profile")]
+    public void GivenStaleDevice_WhenDeleted_PreservesNewerDefaultStream(string? previous, string? next)
+    {
+        var store = Open();
+        store.Save(null, "Front", "ONVIF", "192.168.1.20", "admin", "secret");
+        if (previous != null)
+            store.SaveDefaultStream(store.List().Single(), previous);
+        var stale = store.List().Single();
+        store.SaveDefaultStream(stale, next);
+
+        Assert.ThrowsExactly<InvalidDataException>(() => store.Delete(stale));
+        var current = store.List().Single();
+        Assert.AreEqual(next, current.DefaultStreamToken);
+        store.Delete(current);
+        Assert.AreEqual(0, store.List().Count);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void GivenDifferentIdCounters_WhenRestored_DoesNotReuseAnIdFromEitherDatabase(bool olderBackup)
+    {
+        var store = Open();
+        const string endpoint = "rtsp://192.168.1.20/live";
+        var firstId = store.Save(null, "First", "RTSP", endpoint, "", "");
+        var backup = Path.Combine(root.FullName, "backup.db");
+        if (olderBackup) store.Snapshot(backup);
+        var retiredId = store.Save(null, "Retired", "RTSP", endpoint, "", "");
+        store.Delete(store.List().Single(device => device.Id == retiredId));
+        if (!olderBackup)
+        {
+            store.Snapshot(backup);
+            store = new DeviceStore(Path.Combine(root.FullName, "replacement.db"),
+                DataProtectionProvider.Create(root).CreateProtector("TestDevices"));
+            store.Initialize();
+        }
+
+        store.Restore(backup);
+        Assert.AreEqual(firstId, store.List().Single().Id);
+        var newId = store.Save(null, "New", "RTSP", endpoint, "", "");
+        Assert.IsTrue(newId > retiredId, $"New device ID {newId} must be greater than retired ID {retiredId}.");
+        Assert.ThrowsExactly<SqliteException>(() => store.Append(retiredId, new("Connection", DateTimeOffset.UtcNow, "Late log")));
+        Assert.AreEqual(0, store.Logs(newId).Count);
+    }
+
+    [TestMethod]
     public void GivenNotifications_WhenHistoryIsCleared_OnlyDistinctValidTopicsRemainForTheDevice()
     {
         var store = Open();
@@ -389,8 +918,7 @@ public sealed class DeviceStoreTests
     [TestMethod]
     public void GivenInitialSchema_WhenRolledBack_CanReapplyMigration()
     {
-        var migrations = Path.Combine(AppContext.BaseDirectory, "Migrations");
-        var initial = Directory.GetDirectories(migrations).Single();
+        var (migrations, initial) = CopyInitialMigration();
         using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
@@ -422,6 +950,188 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(Path.GetFileName(initial), command.ExecuteScalar());
         command.CommandText = "SELECT COUNT(*) FROM DeviceRecordingActions";
         Assert.AreEqual(0L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void GivenExistingDatabase_WhenUpgraded_AllocatesAboveThePreviousHighestDeviceId()
+    {
+        var (migrations, _) = CopyInitialMigration();
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Foreign Keys=True"))
+        {
+            connection.Open();
+            SchemaInitializer.Initialize(connection, migrations);
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+                VALUES (42, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+                INSERT INTO DeviceLogs (DeviceId, Kind, Received, Label, Details)
+                VALUES (42, 'Connection', 0, 'Connected', '');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var store = Open();
+        var existing = store.List().Single();
+        Assert.AreEqual(42L, existing.Id);
+        Assert.AreEqual("Connected", store.Logs(existing.Id).Single().Label);
+        Assert.AreEqual(new DashboardSettings(null, 30), store.GetDashboardSettings());
+        store.Delete(existing);
+        Assert.IsTrue(Open().Save(null, "New", "RTSP", "rtsp://192.168.1.21/live", "", "") > existing.Id);
+    }
+
+    [TestMethod]
+    public void GivenReleaseSchema_WhenRolledBack_ReappliesAsOneMigrationWithoutLosingDevices()
+    {
+        const string release = "20261219224438";
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, release);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES (42, 'Front', 'ONVIF', 'http://192.168.1.20/', 'admin', 'protected');
+            UPDATE DeviceIdSequence SET LastId = 50;
+            UPDATE DashboardSettings SET MainDeviceId = 42, RotationSeconds = 45;
+            """;
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, release, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT Version FROM SchemaMigrations";
+        using (var history = command.ExecuteReader())
+        {
+            Assert.IsTrue(history.Read());
+            Assert.AreEqual("20261219005321", history.GetString(0));
+            Assert.IsFalse(history.Read());
+        }
+        command.CommandText = "SELECT DisplayName FROM Devices WHERE Id = 42";
+        Assert.AreEqual("Front", command.ExecuteScalar());
+        command.CommandText = "PRAGMA foreign_key_check";
+        Assert.IsNull(command.ExecuteScalar());
+
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations";
+        Assert.AreEqual(2L, command.ExecuteScalar());
+        command.CommandText = "SELECT LastId FROM DeviceIdSequence";
+        Assert.AreEqual(42L, command.ExecuteScalar());
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings WHERE MainDeviceId IS NULL";
+        Assert.AreEqual(30L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void GivenExistingDashboard_WhenWeatherMigrationIsAppliedAndRolledBack_KeepsCameraSettings()
+    {
+        const string weather = "20261220122500";
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, "20261219224438");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE DashboardSettings SET RotationSeconds=45";
+        command.ExecuteNonQuery();
+
+        CopyMigration(migrations, weather);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM WeatherPreferences";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(migrations, weather, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations WHERE Version=$weather";
+        command.Parameters.AddWithValue("$weather", weather);
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name='WeatherPreferences'";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT RotationSeconds FROM DashboardSettings";
+        Assert.AreEqual(45L, command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public void GivenSavedWeather_WhenRotationMigrationIsAppliedAndRolledBack_PreservesExistingPreferences()
+    {
+        const string rotation = "20261220131834";
+        var (migrations, _) = CopyInitialMigration();
+        CopyMigration(migrations, "20261219224438");
+        CopyMigration(migrations, "20261220122500");
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO WeatherPreferences (Singleton, Enabled, Zip, City, State, Latitude, Longitude, TimeZone,
+                Celsius, KilometersPerHour, ForecastDays, ShowAlerts)
+            VALUES (1, 1, '02108', 'Boston', 'Massachusetts', 42.35, -71.05, 'America/New_York', 1, 0, 2, 1);
+            """;
+        command.ExecuteNonQuery();
+
+        var scripts = CopyMigration(migrations, rotation);
+        SchemaInitializer.Initialize(connection, migrations);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT AdditionalForecastHours || '/' || ForecastRotationSeconds FROM WeatherPreferences";
+        Assert.AreEqual("5/15", command.ExecuteScalar());
+        command.CommandText = "UPDATE WeatherPreferences SET AdditionalForecastHours=10, ForecastRotationSeconds=25";
+        command.ExecuteNonQuery();
+
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        command.Transaction = null;
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('WeatherPreferences') WHERE name IN ('AdditionalForecastHours', 'ForecastRotationSeconds')";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Zip || '/' || Celsius || '/' || ForecastDays FROM WeatherPreferences";
+        Assert.AreEqual("02108/1/2", command.ExecuteScalar());
+
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT AdditionalForecastHours || '/' || ForecastRotationSeconds FROM WeatherPreferences";
+        Assert.AreEqual("5/15", command.ExecuteScalar());
+    }
+
+    private (string Root, string Initial) CopyInitialMigration()
+    {
+        var migrations = Path.Combine(root.FullName, "initial-migrations");
+        return (migrations, CopyMigration(migrations, "20261219005321"));
+    }
+
+    private string CopyMigrationsBefore(string migration)
+    {
+        var migrations = root.CreateSubdirectory("Migrations").FullName;
+        var packaged = Path.Combine(AppContext.BaseDirectory, "Migrations");
+        foreach (var path in Directory.EnumerateDirectories(packaged))
+        {
+            var version = Path.GetFileName(path);
+            if (string.CompareOrdinal(version, migration) < 0)
+                CopyMigration(migrations, version);
+        }
+        return migrations;
+    }
+
+    private static string CopyMigration(string migrations, string version)
+    {
+        var initial = Directory.CreateDirectory(Path.Combine(migrations, version)).FullName;
+        foreach (var script in new[] { "push.sql", "rollback.sql" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Migrations", version, script), Path.Combine(initial, script));
+        return initial;
     }
 
     [TestMethod]

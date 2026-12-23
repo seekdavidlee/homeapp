@@ -1,9 +1,12 @@
 <nav aria-label="Main navigation" data-enhance-nav="true">
     <a href="/" aria-current="@(Current == "Dashboard" ? "page" : null)">Dashboard</a>
+    <a href="/reminders" aria-current="@(Current == "Reminders" ? "page" : null)">Reminders</a>
+    <a href="/calendar" aria-current="@(Current == "Calendar" ? "page" : null)">Calendar</a>
     <a href="/integrations" aria-current="@(Current == "Devices" ? "page" : null)">Device integrations</a>
     <a href="/database" aria-current="@(Current == "Database" ? "page" : null)">Database</a>
     <a href="/actions" aria-current="@(Current == "Actions" ? "page" : null)">Actions</a>
-    <a href="/settings" aria-current="@(Current == "Settings" ? "page" : null)">Settings</a>
+    <a href="/recordings" data-enhance-nav="false" aria-current="@(Current == "Recordings" ? "page" : null)">Recordings</a>
+    <a href="/settings" aria-current="@(Current == "Settings" && !ChildPageSelected ? "page" : null)">Settings</a>
     @if (ChildContent != null)
     {
         <div role="group" aria-label="@Current">@ChildContent</div>
@@ -13,4 +16,5 @@
 @code {
     [Parameter, EditorRequired] public string Current { get; set; } = "";
     [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public bool ChildPageSelected { get; set; }
 }

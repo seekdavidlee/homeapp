@@ -1,0 +1,180 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@using System.Text.Json
+@implements IDisposable
+@inject DeviceStore Store
+@inject WeatherGeocoding Geocoding
+
+<section class="panel">
+    <h2>Dashboard weather setup</h2>
+    <p>Save a location and preferences for dashboard weather.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <fieldset disabled="@lookingUp">
+                <legend>Weather preferences</legend>
+                <label class="dashboard-switch"><input type="checkbox" role="switch" @bind="enabled" /> Show weather on the dashboard</label>
+                <div class="weather-zip-lookup">
+                    <label>
+                        US ZIP code
+                        <input type="text" inputmode="numeric" maxlength="5"
+                               aria-describedby="@(zipError is not null ? "weather-zip-error" : null)"
+                               @bind="zip" @bind:event="oninput" @bind:after="ZipChanged" />
+                    </label>
+                    @if (zipError is not null)
+                    {
+                        <p id="weather-zip-error" role="alert" class="warning">@zipError</p>
+                    }
+                    @if (lookingUp) { <p role="status">Looking up ZIP code…</p> }
+                    <div><button type="button" @onclick="LookupAsync">Look up ZIP code</button></div>
+                </div>
+                @if (locations.Length > 0)
+                {
+                    <label>
+                        Confirm city and state
+                        <select @bind="selectedLocation">
+                            <option value="-1" disabled>Choose a location</option>
+                            @for (var index = 0; index < locations.Length; index++)
+                            {
+                                var location = locations[index];
+                                <option value="@index">@LocationLabel(location)</option>
+                            }
+                        </select>
+                    </label>
+                }
+                <label>
+                    Temperature
+                    <select @bind="temperature"><option value="Fahrenheit">°F</option><option value="Celsius">°C</option></select>
+                </label>
+                <label>
+                    Wind speed
+                    <select @bind="windSpeed"><option value="Mph">mph</option><option value="Kmh">km/h</option></select>
+                </label>
+                <label>
+                    Default forecast range
+                    <select @bind="forecastDays">
+                        <option value="1">24 hours</option>
+                        <option value="2">48 hours</option>
+                        <option value="7">7 days</option>
+                    </select>
+                </label>
+                <label><input type="checkbox" @bind="showAlerts" /> Show official NWS alerts (not yet available)</label>
+                <details open="@(overrideLatitude is not null || overrideLongitude is not null)">
+                    <summary>Advanced: override coordinates</summary>
+                    <p>A ZIP code's representative point may be outside a warning area that includes your home.
+                        Forecasts always use the ZIP code location. Overrides are reserved for future alerts.</p>
+                    <label>Latitude <input type="number" step="any" min="-90" max="90" @bind="overrideLatitude" /></label>
+                    <label>Longitude <input type="number" step="any" min="-180" max="180" @bind="overrideLongitude" /></label>
+                </details>
+                <div><button type="submit">Save weather preferences</button></div>
+            </fieldset>
+        </form>
+    }
+    @if (error != null) { <p role="alert" class="warning">@error</p> }
+    @if (notice != null) { <p role="status">@notice</p> }
+    <p>ZIP lookup provided by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>.</p>
+</section>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private string zip = "";
+    private WeatherLocation[] locations = [];
+    private int selectedLocation = -1;
+    private bool loaded, lookingUp, enabled;
+    private enum Temperature { Fahrenheit, Celsius }
+    private enum WindSpeed { Mph, Kmh }
+    private Temperature temperature;
+    private WindSpeed windSpeed;
+    private bool showAlerts = true;
+    private int forecastDays = 1;
+    private (int Hours, int Seconds) savedRotation =
+        (WeatherPreferences.DefaultAdditionalForecastHours, WeatherPreferences.DefaultForecastRotationSeconds);
+    private double? overrideLatitude, overrideLongitude;
+    private string? zipError, error, notice;
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            if (Store.GetWeatherPreferences() is { } saved)
+            {
+                zip = saved.Zip;
+                locations = [saved.Location];
+                selectedLocation = 0;
+                enabled = saved.Enabled;
+                temperature = saved.Celsius ? Temperature.Celsius : Temperature.Fahrenheit;
+                windSpeed = saved.KilometersPerHour ? WindSpeed.Kmh : WindSpeed.Mph;
+                showAlerts = saved.ShowAlerts;
+                forecastDays = saved.ForecastDays;
+                savedRotation = (saved.AdditionalForecastHours, saved.ForecastRotationSeconds);
+                overrideLatitude = saved.OverrideLatitude;
+                overrideLongitude = saved.OverrideLongitude;
+            }
+            loaded = true;
+        }
+        catch (SqliteException) { error = "Could not load weather preferences. Check database storage."; }
+    }
+
+    private static string LocationLabel(WeatherLocation location) =>
+        FormattableString.Invariant($"{location.City}, {location.State} ({location.Latitude}, {location.Longitude})");
+
+    private void ZipChanged()
+    {
+        zipError = error = notice = null;
+        locations = [];
+        selectedLocation = -1;
+        overrideLatitude = overrideLongitude = null;
+    }
+
+    private async Task LookupAsync()
+    {
+        if (lookingUp) return;
+        zipError = error = notice = null;
+        lookingUp = true;
+        var requestedZip = zip;
+        var cancellationToken = lifetime.Token;
+        try
+        {
+            var matches = await Geocoding.FindAsync(requestedZip, cancellationToken);
+            if (zip != requestedZip || cancellationToken.IsCancellationRequested) return;
+            locations = matches;
+            selectedLocation = -1;
+            notice = locations.Length == 1
+                ? "Confirm the city and state before saving."
+                : "This ZIP matches multiple locations. Confirm the city and state before saving.";
+        }
+        catch (InvalidDataException ex) { if (zip == requestedZip) zipError = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+        {
+            if (zip == requestedZip && !cancellationToken.IsCancellationRequested)
+                zipError = "Open-Meteo ZIP lookup is unavailable. Try again.";
+        }
+        finally { lookingUp = false; }
+    }
+
+    private void Save()
+    {
+        if (lookingUp) return;
+        zipError = error = notice = null;
+        if (selectedLocation < 0 || selectedLocation >= locations.Length)
+        {
+            zipError = "Look up a five-digit US ZIP code and confirm a city and state before saving.";
+            return;
+        }
+        try
+        {
+            Store.SaveWeatherPreferences(new(enabled, zip, locations[selectedLocation], overrideLatitude,
+                overrideLongitude, temperature == Temperature.Celsius, windSpeed == WindSpeed.Kmh, forecastDays, showAlerts,
+                savedRotation.Hours, savedRotation.Seconds));
+            notice = "Weather preferences saved.";
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not save weather preferences. Check database storage."; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

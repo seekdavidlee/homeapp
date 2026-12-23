@@ -1,30 +1,43 @@
+using System.Globalization;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
 
 internal sealed class Configuration : IConfiguration
 {
-    internal static async Task<Configuration> LoadAsync()
+    internal static readonly TimeSpan DefaultWeatherCacheDuration = TimeSpan.FromMinutes(30);
+    private const int MaxWeatherCacheMinutes = (int)((uint.MaxValue - 1) / 60_000);
+    private const int MaxAuthSessionHours = (int)(long.MaxValue / TimeSpan.TicksPerHour);
+
+    internal static async Task<Configuration> LoadAsync(string[] args)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = 64 * 1024
         };
-        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client);
+        return await LoadAsync(FindEnvFile(), Environment.GetEnvironmentVariable, client, args);
     }
 
     internal static async Task<Configuration> LoadAsync(string envPath,
-        Func<string, string?> readEnvironment, HttpClient client)
+        Func<string, string?> readEnvironment, HttpClient client, string[]? args = null)
     {
+        int? portOverride = args switch
+        {
+            null or [] => null,
+            ["--port", var port] => ParsePort(port, "--port"),
+            [var option] when option.StartsWith("--port=", StringComparison.Ordinal) =>
+                ParsePort(option["--port=".Length..], "--port"),
+            _ => throw new InvalidDataException("The only supported command-line option is --port <port>.")
+        };
         var envLines = new Lazy<string[]>(() => File.Exists(envPath) ? File.ReadAllLines(envPath) : []);
         var location = readEnvironment("CONFIG_FILE") ?? ReadEnvValue(envLines.Value, "CONFIG_FILE");
         var remote = string.IsNullOrWhiteSpace(location) ? null : await ReadRemoteSettingsAsync(client, location);
-        return new Configuration(envLines, readEnvironment, remote);
+        return new Configuration(envLines, readEnvironment, remote, portOverride);
     }
 
     private Configuration(Lazy<string[]> envLines,
-        Func<string, string?> readEnvironment, Dictionary<string, string>? remote)
+        Func<string, string?> readEnvironment, Dictionary<string, string>? remote, int? portOverride)
     {
         string? ReadSetting(string key)
         {
@@ -33,7 +46,8 @@ internal sealed class Configuration : IConfiguration
 
             var localValue = ReadEnvValue(envLines.Value, key);
             if (localValue is not null)
-                return string.IsNullOrWhiteSpace(localValue) ? null : localValue;
+                return key is "HOMEAPP_AUTH_PIN" or "HOMEAPP_AUTH_SESSION_HOURS" ||
+                    !string.IsNullOrWhiteSpace(localValue) ? localValue : null;
 
             return remote?.GetValueOrDefault(key);
         }
@@ -45,6 +59,24 @@ internal sealed class Configuration : IConfiguration
 
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
+        DashboardPort = portOverride ?? (ReadSetting("PORT") is { } port ? ParsePort(port, "PORT") : 5180);
+        var pin = ReadSetting("HOMEAPP_AUTH_PIN");
+        if (!string.IsNullOrEmpty(pin))
+        {
+            if (!PinAuthentication.IsPin(pin))
+                throw new InvalidDataException("Set HOMEAPP_AUTH_PIN to 4–6 ASCII digits, or leave it empty.");
+            AuthPin = pin;
+            if (ReadSetting("HOMEAPP_AUTH_SESSION_HOURS") is { } hours)
+            {
+                if (!int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
+                    value is < 1 or > MaxAuthSessionHours)
+                    throw new InvalidDataException($"Set HOMEAPP_AUTH_SESSION_HOURS to a whole number from 1 to {MaxAuthSessionHours}.");
+                AuthSessionLifetime = TimeSpan.FromHours(value);
+            }
+        }
+        WeatherCacheDuration = ReadSetting("HOMEAPP_WEATHER_CACHE_MINUTES") is { } weatherCacheMinutes
+            ? ParseWeatherCacheDuration(weatherCacheMinutes)
+            : DefaultWeatherCacheDuration;
         DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
                 Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
@@ -54,7 +86,27 @@ internal sealed class Configuration : IConfiguration
 
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
+    internal int DashboardPort { get; }
+    internal string? AuthPin { get; }
+    internal TimeSpan AuthSessionLifetime { get; } = TimeSpan.FromHours(24);
+    internal TimeSpan WeatherCacheDuration { get; }
     public string DataRoot { get; }
+
+    private static TimeSpan ParseWeatherCacheDuration(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+            minutes is < 1 or > MaxWeatherCacheMinutes)
+            throw new InvalidDataException($"Set HOMEAPP_WEATHER_CACHE_MINUTES to a whole number from 1 to {MaxWeatherCacheMinutes}.");
+        return TimeSpan.FromMinutes(minutes);
+    }
+
+    private static int ParsePort(string value, string setting)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
+            port is < 1 or > 65535)
+            throw new InvalidDataException($"Set {setting} to a port number from 1 to 65535.");
+        return port;
+    }
 
     private static async Task<Dictionary<string, string>> ReadRemoteSettingsAsync(HttpClient client, string location)
     {

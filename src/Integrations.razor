@@ -6,7 +6,7 @@
 
 <main class="integrations" data-enhance-nav="false">
     <MainNavigation Current="Devices">
-        <a href="/integrations" aria-current="@(DeviceId == null ? "page" : null)">Add device</a>
+        <a href="/integrations" aria-current="@(DeviceId == null && !TccPage ? "page" : null)">Add device</a>
         <small>DEVICES</small>
         @foreach (var item in devices)
         {
@@ -14,22 +14,43 @@
                 @item.Name <span>@item.Protocol</span>
             </a>
         }
-        @if (devices.Count == 0) { <p>No saved devices yet.</p> }
+        @if (hasTccAccount || TccPage)
+        {
+            <a href="/integrations/tcc" aria-current="@(TccPage ? "page" : null)">
+                Honeywell TCC <span>Thermostats</span>
+            </a>
+        }
+        @if (devices.Count == 0 && !hasTccAccount && !TccPage) { <p>No saved devices yet.</p> }
     </MainNavigation>
     <div>
         <header>
             <div>
                 <small>HOMEAPP / DEVICE INTEGRATIONS</small>
-                <h1>@(device?.Name ?? "Device integrations")</h1>
+                <h1>@(TccPage ? "Honeywell TCC" : device?.Name ?? "Device integrations")</h1>
             </div>
-            @if (device != null && !editing)
+            @if (device != null && !editing && pendingDeletion == null)
             {
                 <button @onclick="Edit">Edit device</button>
+                <button @onclick="BeginDelete">Delete device</button>
             }
         </header>
         <SoundControls />
         @if (error != null) { <p role="alert" class="warning">@error</p> }
-        @if (editing)
+        @if (pendingDeletion is { } candidate)
+        {
+            <section class="panel">
+                <h2>Delete @candidate.Name?</h2>
+                <p class="warning">This removes the device, its logs, observed events, and event action assignments.
+                    Saved actions, recordings, and backups are kept.</p>
+                <button @onclick="() => Delete(candidate)">Confirm delete</button>
+                <button @onclick="CancelDelete">Cancel</button>
+            </section>
+        }
+        @if (TccPage)
+        {
+            <TccAccountPreferences />
+        }
+        else if (editing)
         {
             <section class="panel">
                 <h2>@(device == null ? "Add a device" : "Edit device")</h2>
@@ -38,6 +59,7 @@
                         <select @bind="protocol" @bind:after="ChangeProtocol" disabled="@(device != null)">
                             <option>ONVIF</option>
                             <option>RTSP</option>
+                            <option value="TCC">Honeywell TCC (US)</option>
                         </select>
                     </label>
                     <label>Display name
@@ -80,6 +102,19 @@
         else if (device != null)
         {
             <small>@device.Protocol / @device.Endpoint.Host</small>
+            <section class="panel">
+                <h2>Dashboard</h2>
+                @if (mainDeviceId == device.Id)
+                {
+                    <p role="status">Main dashboard camera</p>
+                }
+                else
+                {
+                    <p>The main camera stays visible while the second view cycles through the other cameras.</p>
+                    <button type="button" @onclick="SetMainCamera">Set as main camera</button>
+                }
+                @if (mainCameraError != null) { <p role="alert" class="warning">@mainCameraError</p> }
+            </section>
             <CascadingValue Value="device" IsFixed="true" @key="device">
                 <DeviceVideo />
             </CascadingValue>
@@ -87,7 +122,7 @@
             {
                 <section class="panel">
                     <h2>Event actions</h2>
-                    <p><a href="/actions">Manage Save to Blob and Play Sound actions</a></p>
+                    <p><a href="/actions">Manage event actions</a></p>
                     @if (actions.Count == 0) { <p>No actions to select.</p> }
                     else
                     {
@@ -115,11 +150,15 @@
                                         <option value="">Choose a saved action</option>
                                         @foreach (var action in actions)
                                         {
-                                            <option @key="action.Id" value="@action.Id">@action.Name (@(action.Sound == null ? "Save to Blob" : "Play Sound"))</option>
+                                            <option @key="action.Id" value="@action.Id">@action.Name (@RecordingAction.Label(action.Kind))</option>
                                         }
                                     </select>
                                 </label>
-                                @if (selectedActionId != null)
+                                @if (SelectedAction?.DashboardSeconds is int displaySeconds)
+                                {
+                                    <p>Shows this camera on the dashboard for @displaySeconds seconds. Edit the duration in <a href="/actions">Actions</a>.</p>
+                                }
+                                else if (SelectedAction != null)
                                 {
                                     <label>
                                         @(IsSound ? "Playback duration (seconds)" : "Quiet time (seconds)")
@@ -147,7 +186,12 @@
                                     {
                                         <li @key="action.Id">
                                             @(binding.Topic ?? "Motion detection (existing trigger)") &rarr; @action.Name
-                                            (@(action.Sound == null ? $"{binding.QuietSeconds} s quiet time" : $"{binding.DurationSeconds} s playback"))
+                                            (@(action.Kind switch
+                                            {
+                                                RecordingActionKind.PlaySound => $"{binding.DurationSeconds} s playback",
+                                                RecordingActionKind.ShowDashboardCamera => $"{action.DashboardSeconds} s on dashboard",
+                                                _ => $"{binding.QuietSeconds} s quiet time"
+                                            }))
                                             <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
                                                     @onclick="() => RemoveAction(action.Id)">Remove</button>
                                         </li>
@@ -192,6 +236,7 @@
 
 @code {
     [Parameter] public long? DeviceId { get; set; }
+    [Parameter] public bool TccPage { get; set; }
     private static readonly (string Kind, string Title)[] logGroups =
         [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
     private List<Device> devices = [];
@@ -202,20 +247,29 @@
     private string selectedTopic = "";
     private Guid? selectedActionId;
     private int? actionSeconds;
-    private bool IsSound => actions.Any(a => a.Id == selectedActionId && a.Sound != null);
+    private RecordingAction? SelectedAction => actions.Find(action => action.Id == selectedActionId);
+    private bool IsSound => SelectedAction?.Kind == RecordingActionKind.PlaySound;
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
-    private bool editing;
+    private Device? pendingDeletion;
+    private bool editing, hasTccAccount;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
     private string? error;
     private string? actionError, actionNotice;
+    private long? mainDeviceId;
+    private string? mainCameraError;
 
     protected override void OnInitialized()
     {
         Store.Restored += Reload;
+        Store.DevicesChanged += RefreshDevices;
+        Store.TccAccountChanged += RefreshDevices;
+        Store.DashboardSettingsChanged += RefreshMainCamera;
         try
         {
             devices = Store.List();
+            hasTccAccount = Store.HasTccAccount();
+            if (TccPage) return;
             if (DeviceId is not long id)
             {
                 editing = true;
@@ -227,6 +281,7 @@
                 error = "Device not found. Select a saved device or add one.";
                 return;
             }
+            LoadMainCamera();
             Store.LogsChanged += OnLogsChanged;
             logs = Store.Logs(id);
             if (device.Protocol == "ONVIF")
@@ -257,10 +312,17 @@
 
     private void SaveAction()
     {
-        if (!eventTopics.Contains(selectedTopic) || selectedActionId is not Guid id || !actions.Any(action => action.Id == id))
+        if (!eventTopics.Contains(selectedTopic) || SelectedAction is not { } action)
         {
             ClearActionFeedback();
             actionError = "Choose a listed ONVIF event and a saved action.";
+            return;
+        }
+
+        var id = action.Id;
+        if (action.Kind == RecordingActionKind.ShowDashboardCamera)
+        {
+            SaveActions(id, new(id, selectedTopic));
             return;
         }
 
@@ -298,7 +360,7 @@
         if (id != DeviceId) return;
         _ = InvokeAsync(() =>
         {
-            if (editing) return;
+            if (editing || device == null) return;
             try
             {
                 logs = Store.Logs(id);
@@ -317,6 +379,12 @@
 
     private void ChangeProtocol()
     {
+        if (protocol == "TCC")
+        {
+            password = "";
+            Navigation.NavigateTo("/integrations/tcc", forceLoad: true);
+            return;
+        }
         username = protocol == "ONVIF" ? "admin" : "";
         address = password = "";
     }
@@ -343,11 +411,78 @@
         catch (SqliteException) { error = "Could not save this device. Check database storage."; }
     }
 
+    private void BeginDelete()
+    {
+        error = null;
+        pendingDeletion = device;
+    }
+
+    private void CancelDelete()
+    {
+        pendingDeletion = null;
+        error = null;
+    }
+
+    private void LoadMainCamera()
+    {
+        if (device == null) return;
+        try { mainDeviceId = Store.GetDashboardSettings().MainDeviceId; }
+        catch (InvalidDataException ex) { mainCameraError = ex.Message; }
+        catch (SqliteException) { mainCameraError = "Could not load the main camera. Check database storage."; }
+    }
+
+    private void RefreshMainCamera() => _ = InvokeAsync(() =>
+    {
+        mainCameraError = null;
+        LoadMainCamera();
+        StateHasChanged();
+    });
+
+    private void SetMainCamera()
+    {
+        mainCameraError = null;
+        try { Store.SetMainDevice(device!.Id); }
+        catch (InvalidDataException ex) { mainCameraError = ex.Message; }
+        catch (SqliteException) { mainCameraError = "Could not save the main camera. Check database storage."; }
+    }
+
+    private void Delete(Device candidate)
+    {
+        try
+        {
+            Store.Delete(candidate);
+            Navigation.NavigateTo("/integrations", forceLoad: true);
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (SqliteException) { error = "Could not delete this device. Check database storage."; }
+    }
+
+    private void RefreshDevices() => _ = InvokeAsync(() =>
+    {
+        try
+        {
+            devices = Store.List();
+            hasTccAccount = Store.HasTccAccount();
+            if (device != null && !devices.Any(item => item.Id == device.Id))
+            {
+                device = pendingDeletion = null;
+                editing = false;
+                password = "";
+                error = "This device was deleted. Select a saved device or add one.";
+            }
+        }
+        catch (SqliteException) { error = "Could not refresh the device list. Check database storage."; }
+        StateHasChanged();
+    });
+
     private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations", forceLoad: true));
 
     public void Dispose()
     {
         Store.Restored -= Reload;
+        Store.DevicesChanged -= RefreshDevices;
+        Store.TccAccountChanged -= RefreshDevices;
+        Store.DashboardSettingsChanged -= RefreshMainCamera;
         Store.LogsChanged -= OnLogsChanged;
     }
 }

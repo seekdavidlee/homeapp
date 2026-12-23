@@ -4,14 +4,52 @@
 @inject IJSRuntime JS
 @implements IDisposable
 
-<section aria-label="@Device.Name">
+<section aria-label="@(PopoutFooter == null ? Device.Name : $"Event camera: {Device.Name}")"
+         class="@(PopoutFooter != null ? "dashboard-camera-popout" : null)" inert="@(RotationStandby || Obscured)"
+         role="@(PopoutFooter != null ? "dialog" : null)" aria-modal="@(PopoutFooter != null ? "true" : null)"
+         tabindex="@(PopoutFooter != null ? "-1" : ReadOnly && !RotationStandby && RotationTimer.HasValue ? "0" : null)"
+         @ref="tile" @onkeydown="HandleKey"
+         data-rotation-standby="@(RotationStandby ? "true" : null)"
+         data-rotation-ready="@(RotationStandby ? ReadyPlayback : null)">
     <header>
-        @if (IsDashboardTile)
+        @if (DashboardRole != null)
         {
-            <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
+            <div>
+                <small>
+                    @DashboardRole
+                    @if (NextCameraName != null)
+                    {
+                        <text> &middot; Next: @NextCameraName</text>
+                        @if (RotationTimer is { } timer)
+                        {
+                            <svg @key="timer" @ref="rotationRing" class="rotation-timer" viewBox="0 0 20 20"
+                                 style="--rotation-duration:@(timer.Seconds)s"
+                                 role="img" aria-label="Time until the next camera">
+                                <circle cx="10" cy="10" r="8" />
+                                <circle class="rotation-timer-progress" cx="10" cy="10" r="8" pathLength="1"
+                                        transform="rotate(-90 10 10)" />
+                            </svg>
+                        }
+                    }
+                </small>
+                @if (ReadOnly)
+                {
+                    <h2>@Device.Name</h2>
+                }
+                else
+                {
+                    <h2><a href="/integrations/@Device.Id">@Device.Name</a></h2>
+                }
+            </div>
+            @PopoutFooter
         }
         @if (live) { <span role="status" class="badge active">Live</span> }
     </header>
+    @if (failedRotationId is { } failedId && RotationTimer?.Id == failedId)
+    {
+        <p role="alert" class="warning">Could not run camera rotation. Reload the dashboard to try again.</p>
+    }
+    @if (RotationNotice != null) { <p aria-hidden="true" class="warning">@RotationNotice</p> }
     @if (logError != null) { <p role="alert" class="warning">@logError</p> }
     @if (DefaultStreamUnavailable) { <p role="status" class="warning">Default stream unavailable. Using automatic selection.</p> }
     <div class="monitor">
@@ -21,14 +59,14 @@
         {
             <div class="overlay">
                 <p role="status">@status</p>
-                @if (failed)
+                @if (failed && !ReadOnly)
                 {
                     <button @onclick="ConnectAsync">Reconnect</button>
                 }
             </div>
         }
     </div>
-    @if (!IsDashboardTile)
+    @if (DashboardRole == null && !ReadOnly)
     {
         <footer>
             @if (Device.Protocol == "ONVIF" && profiles.Length > 0)

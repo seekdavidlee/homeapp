@@ -9,8 +9,30 @@
             <div><small>HOMEAPP / ACTIONS</small><h1>Actions</h1></div>
             @if (!editing)
             {
-                <button @onclick="() => Add(false)">Add Save to Blob action</button>
-                <button @onclick="() => Add(true)">Add Play Sound action</button>
+                <div class="action-buttons" role="group" aria-label="Add an action">
+                    @foreach (var actionKind in Enum.GetValues<RecordingActionKind>())
+                    {
+                        var label = $"Add {RecordingAction.Label(actionKind)} action";
+                        <button type="button" aria-label="@label" title="@label" @onclick="() => Add(actionKind)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                @switch (actionKind)
+                                {
+                                    case RecordingActionKind.SaveToBlob:
+                                        <path d="M5 18h13a4 4 0 0 0 0-8h-1a5 5 0 0 0-9.7 1H5a3.5 3.5 0 0 0 0 7Z" />
+                                        break;
+                                    case RecordingActionKind.PlaySound:
+                                        <path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12" />
+                                        break;
+                                    case RecordingActionKind.ShowDashboardCamera:
+                                        <rect x="3" y="5" width="13" height="14" rx="2" />
+                                        <path d="m16 10 5-3v10l-5-3" />
+                                        break;
+                                }
+                            </svg>
+                        </button>
+                    }
+                </div>
             }
         </header>
         <SoundControls />
@@ -21,10 +43,10 @@
         @if (editing)
         {
             <section class="panel">
-                <h2>@(selected == null ? "Add" : "Edit") @(isSound ? "Play Sound" : "Save to Blob")</h2>
+                <h2>@(selected == null ? "Add" : "Edit") @RecordingAction.Label(kind)</h2>
                 <form @onsubmit="Save" @onsubmit:preventDefault>
-                    <label>Action name<input required maxlength="100" @bind="name" placeholder="@(isSound ? "Front door chime" : "Front door archive")" /></label>
-                    @if (isSound)
+                    <label>Action name<input required maxlength="100" @bind="name" placeholder="@NamePlaceholder" /></label>
+                    @if (kind == RecordingActionKind.PlaySound)
                     {
                         <label>Sound
                             <select @bind="soundKey">
@@ -41,13 +63,22 @@
                         </div>
                         <p>Sound is on by default. Keep HomeApp open and connected. You can mute alerts in Settings.</p>
                     }
+                    else if (kind == RecordingActionKind.ShowDashboardCamera)
+                    {
+                        <label>Display duration (seconds)
+                            <input type="number" required min="@RecordingAction.MinDashboardSeconds" max="@RecordingAction.MaxDashboardSeconds"
+                                   step="1" @bind="dashboardSeconds" />
+                        </label>
+                        <p>When a configured event fires, the camera appears in a dialog over open <a href="/dashboard">full-width dashboards</a> for this duration.</p>
+                    }
                     else
                     {
                         <label>Container SAS URL
                             <input type="password" autocomplete="new-password" @bind="sas" required="@(selected == null)"
                                    placeholder="@(selected == null ? "https://account.blob.core.windows.net/container?..." : "Leave blank to keep the saved SAS")" />
                         </label>
-                        <p>Use a private Azure Blob container and a SAS with Create and Write permissions.</p>
+                        <p>Use a private Azure Blob container and a SAS with Create and Write permissions.
+                            Add Read permission to view stills and play recordings in HomeApp.</p>
                         <label>Blob prefix (optional)
                             <input @bind="prefix" maxlength="512" placeholder="cameras/front-door" />
                         </label>
@@ -65,16 +96,21 @@
         {
             <section class="panel" @key="action.Id">
                 <header>
-                    <div><small>@(action.Sound == null ? "SAVE TO BLOB" : "PLAY SOUND")</small><h2>@action.Name</h2></div>
+                    <div><small>@RecordingAction.Label(action.Kind).ToUpperInvariant()</small><h2>@action.Name</h2></div>
                     <button @onclick="() => Edit(action)">Edit action</button>
                 </header>
                 @if (action.Sound is { } sound)
                 {
                     <p>Browser: @sounds[sound.Key] at @sound.Volume%</p>
                 }
+                else if (action.DashboardSeconds is int seconds)
+                {
+                    <p>Display duration: @seconds seconds</p>
+                }
                 else
                 {
                     <p>Blob prefix: @(action.Prefix.Length == 0 ? "Container root" : action.Prefix)</p>
+                    <a href="/recordings/action/@action.Id" data-enhance-nav="false">View recordings</a>
                 }
             </section>
         }
@@ -88,7 +124,14 @@
         ["classic"] = "Classic ding-dong",
         ["doorbell"] = "Doorbell by frosty ham (CC0)"
     };
-    private bool isSound;
+    private RecordingActionKind kind;
+    private string NamePlaceholder => kind switch
+    {
+        RecordingActionKind.PlaySound => "Front door chime",
+        RecordingActionKind.ShowDashboardCamera => "Show front door camera",
+        _ => "Front door archive"
+    };
+    private int? dashboardSeconds;
     private string soundKey = "classic";
     private int volume = 80;
     private Guid? selected;
@@ -104,18 +147,20 @@
         catch (SqliteException) { error = "Could not load actions. Check database storage."; }
     }
 
-    private void Add(bool playSound)
+    private void Add(RecordingActionKind actionKind)
     {
         Cancel();
-        isSound = playSound;
+        kind = actionKind;
         soundKey = "classic";
         volume = 80;
+        dashboardSeconds = RecordingAction.DefaultDashboardSeconds;
         editing = true;
     }
 
     private void Edit(RecordingAction action)
     {
-        Add(action.Sound != null);
+        Add(action.Kind);
+        dashboardSeconds = action.DashboardSeconds;
         if (action.Sound is { } sound)
         {
             soundKey = sound.Key;
@@ -139,7 +184,11 @@
         error = notice = null;
         try
         {
-            Store.SaveRecordingAction(selected, name, sas, prefix, isSound ? new BrowserSound(soundKey, volume) : null);
+            if (kind == RecordingActionKind.ShowDashboardCamera && dashboardSeconds == null)
+                throw new InvalidDataException("Enter a whole number for the dashboard duration.");
+            Store.SaveRecordingAction(selected, name, sas, prefix,
+                kind == RecordingActionKind.PlaySound ? new BrowserSound(soundKey, volume) : null,
+                kind == RecordingActionKind.ShowDashboardCamera ? dashboardSeconds : null);
             Cancel();
             notice = "Action saved.";
             Load();

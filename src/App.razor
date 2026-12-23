@@ -1,12 +1,20 @@
 @page "/"
 @page "/dashboard"
 @page "/integrations"
+@page "/integrations/tcc"
 @page "/integrations/{DeviceId:long}"
 @page "/database"
 @page "/database/restore"
 @page "/actions"
+@page "/recordings"
+@page "/recordings/action/{RecordingActionId:guid}"
 @page "/settings"
+@page "/settings/weather"
+@page "/reminders"
+@page "/calendar"
 @using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components.Forms
+@inject Configuration Configuration
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,32 +22,75 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
-        "Dashboard | HomeApp")</title>
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+        TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>
     @if (SettingsPage)
     {
         <main class="integrations">
-            <MainNavigation Current="Settings" />
+            <MainNavigation Current="Settings" ChildPageSelected="WeatherPage">
+                <a href="/settings/weather" aria-current="@(WeatherPage ? "page" : null)">Weather</a>
+            </MainNavigation>
             <div>
-                <header><div><small>HOMEAPP / SETTINGS</small><h1>Settings</h1></div></header>
+                <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : "Settings")</h1></div></header>
+                @if (!WeatherPage && Configuration.AuthPin is not null)
+                {
+                    <form class="pin-sign-out" method="post" action="/sign-out" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button type="submit">Sign out</button>
+                    </form>
+                }
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <section class="panel">
-                    <h2>Browser sound</h2>
-                    <p>Alerts for all saved devices are on by default. This setting applies to all HomeApp tabs in this browser.</p>
-                    <div class="sound-controls">
-                        <button type="button" data-enable-sound aria-pressed="true">Disable sound</button>
-                        <span role="status" data-sound-status></span>
-                    </div>
-                </section>
+                @if (WeatherPage)
+                {
+                    <DashboardWeatherPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                }
+                else
+                {
+                    <DashboardPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                    <section class="panel">
+                        <h2>Browser sound</h2>
+                        <p>Alerts for all saved devices are on by default. This setting applies to all HomeApp tabs in this browser.</p>
+                        <div class="sound-controls">
+                            <button type="button" data-enable-sound aria-pressed="true">Disable sound</button>
+                            <span role="status" data-sound-status></span>
+                        </div>
+                    </section>
+                }
+            </div>
+        </main>
+    }
+    else if (RemindersPage)
+    {
+        <main class="integrations">
+            <MainNavigation Current="Reminders" />
+            <div>
+                <header><div><small>HOMEAPP</small><h1>Reminders</h1></div></header>
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <DashboardReminderPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+            </div>
+        </main>
+    }
+    else if (CalendarPage)
+    {
+        <main class="integrations">
+            <MainNavigation Current="Calendar" />
+            <div>
+                <header><div><small>HOMEAPP</small><h1>Calendar</h1></div></header>
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <DashboardCalendarPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
             </div>
         </main>
     }
     else if (ActionsPage)
     {
         <Actions @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (RecordingsPage)
+    {
+        <Recordings ActionId="RecordingActionId" Page="RecordingPage" SessionId="@RecordingSessionId" PartNumber="RecordingPartNumber" />
     }
     else if (DatabasePage)
     {
@@ -48,35 +99,59 @@
     }
     else if (IntegrationsPage)
     {
-        <Integrations DeviceId="DeviceId" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+        <Integrations DeviceId="DeviceId" TccPage="@TccPage" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
     }
     else if (TilesOnlyPage)
     {
-        <main class="camera-wall" aria-label="Live cameras">
+        <main class="camera-wall" aria-label="Full-width dashboard">
             <Dashboard TilesOnly="true" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
         </main>
     }
     else
     {
         <main class="integrations">
-            <MainNavigation Current="Dashboard" />
+            <MainNavigation Current="Dashboard">
+                <a href="/dashboard" data-enhance-nav="false">Camera wall</a>
+            </MainNavigation>
             <div>
-                <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <HvacEnergyDashboard @rendermode="new InteractiveServerRenderMode()" />
             </div>
         </main>
     }
     <script src="@Assets["sounds.js"]"></script>
     <script src="@Assets["video.js"]"></script>
-    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    @if (RecordingsPage)
+    {
+        <script type="module" src="@Assets["recordings.js"]"></script>
+    }
+    @if (Configuration.AuthPin is not null && PinAuthentication.IsWallPage(Context.Request))
+    {
+        <script src="@Assets["_framework/blazor.web.js"]" autostart="false"></script>
+        <script>Blazor.start({ circuit: { configureSignalR: builder => builder.withUrl("@PinAuthentication.WallHubUrl") } });</script>
+    }
+    else
+    {
+        <script src="@Assets["_framework/blazor.web.js"]"></script>
+    }
 </body>
 </html>
 
 @code {
     [CascadingParameter] private HttpContext Context { get; set; } = default!;
     private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
+    private bool TccPage => Context.Request.Path.StartsWithSegments("/integrations/tcc");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
+    private bool RecordingsPage => Context.Request.Path.StartsWithSegments("/recordings");
+    private Guid? RecordingActionId => Guid.TryParse(Context.Request.RouteValues["RecordingActionId"]?.ToString(), out var id) ? id : null;
+    private int RecordingPage => int.TryParse(Context.Request.Query["page"], out var page) && page > 0 ? page - 1 : 0;
+    private string? RecordingSessionId => Context.Request.Query["session"].FirstOrDefault();
+    private int? RecordingPartNumber => int.TryParse(Context.Request.Query["part"], out var part) && part > 0 ? part : null;
     private bool SettingsPage => Context.Request.Path.StartsWithSegments("/settings");
+    private bool WeatherPage => Context.Request.Path.StartsWithSegments("/settings/weather");
+    private bool RemindersPage => Context.Request.Path.StartsWithSegments("/reminders");
+    private bool CalendarPage => Context.Request.Path.StartsWithSegments("/calendar");
     private bool TilesOnlyPage => Context.Request.Path.StartsWithSegments("/dashboard");
     private long? DeviceId => Context.Request.RouteValues["DeviceId"] is { } id
         ? Convert.ToInt64(id, System.Globalization.CultureInfo.InvariantCulture) : null;

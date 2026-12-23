@@ -15,17 +15,71 @@ h2 { font-size: 1.2rem; }
 .warning { color: #ffb19f; }
 .badge::before { content: ""; display: inline-block; height: 8px; width: 8px; border-radius: 50%; background: currentColor; margin-right: 8px; }
 .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.camera-grid > :only-child { grid-column: 1 / -1; }
+.rotating-camera { position: relative; isolation: isolate; }
+.rotation-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rotating-camera > section { position: relative; z-index: 1; }
+.rotating-camera > section[data-rotation-standby] { position: absolute; inset: 0; z-index: 0; }
 .camera-grid header { margin: 0; padding: 14px 20px; }
+.rotation-timer { width: 1.25rem; height: 1.25rem; margin-left: .25rem; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; }
+.rotation-timer circle:first-child { opacity: .3; }
+.rotation-timer-progress {
+    stroke-dasharray: 1;
+    animation: rotation-progress var(--rotation-duration) linear both;
+}
+.camera-grid section:focus-within .rotation-timer-progress { animation-play-state: paused; }
+@keyframes rotation-progress {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rotation-timer-progress { animation-timing-function: steps(5, end); }
+}
 .overlay { overflow: auto; text-align: center; }
 section { border: 1px solid #293640; background: #131d25; border-radius: 16px; overflow: hidden; }
 .monitor { position: relative; aspect-ratio: 4/3; background: #030709; }
 .monitor :is(canvas, video):not([hidden]) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dashboard-camera-backdrop { position: fixed; inset: 0; z-index: 2; background: rgb(6 13 18 / 65%); }
+.rotating-camera:has(> .dashboard-camera-popout) { isolation: auto; }
+.main-dashboard-camera:has(> .dashboard-camera-popout)::before,
+.rotating-camera:has(> section:first-of-type.dashboard-camera-popout)::before {
+    content: ""; display: block; aspect-ratio: 16/9;
+}
+.camera-wall .dashboard-camera-popout {
+    position: fixed; inset: 0; z-index: 3; margin: auto;
+    display: flex; flex-direction: column; width: 75vw; height: 75dvh;
+}
+.dashboard-camera-popout header { margin: 0; padding: 12px 16px; }
+.camera-wall .dashboard-camera-popout .monitor { flex: 1; min-height: 0; aspect-ratio: auto; }
+.dashboard-camera-popout footer { padding: 12px 16px; }
+.dashboard-camera-popout label { display: grid; gap: 4px; flex: 1; }
+.dashboard-camera-popout progress { width: 100%; accent-color: #72ebc8; }
 .overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: #060d12; }
 footer, .panel { padding: 20px; }
+.recording-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.recording-tile { display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid #293640; border-radius: 12px; background: #131d25; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.recording-tile:hover { border-color: #72ebc8; }
+.recording-tile img, .recording-placeholder { width: 100%; aspect-ratio: 16 / 9; background: #060d12; }
+.recording-tile img { display: block; object-fit: contain; }
+.recording-placeholder { display: grid; place-items: center; text-align: center; }
+.recording-player { margin-bottom: 16px; }
+.recording-player video { width: 100%; max-height: 65vh; background: #060d12; }
+.recording-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
+.recording-tile[aria-current], .recording-controls [aria-current] { outline: 2px solid #72ebc8; outline-offset: 3px; }
+@media (max-width: 1000px) { .recording-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .recording-grid { grid-template-columns: minmax(0, 1fr); } }
 select, button { border-radius: 8px; font: inherit; max-width: 100%; padding: 10px 14px; cursor: pointer; }
 select { border: 1px solid #384b58; background: #0e151b; }
 button { background: #72ebc8; color: #072920; font-weight: 600; border: none; }
 button:disabled { opacity: .45; cursor: not-allowed; }
+.pin-sign-in { margin: 2rem auto; width: min(24rem, calc(100% - 2rem)); }
+.pin-sign-in form { display: grid; gap: .75rem; }
+.pin-keypad:not([hidden]) { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.pin-keypad button { min-height: 44px; }
+.pin-keypad [data-pin-delete] { grid-column: span 2; }
+.action-buttons { display: flex; gap: 8px; }
+.action-buttons button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+.action-buttons svg { width: 24px; height: 24px; }
 ol { list-style: none; padding: 0; }
 li { padding: 10px 0; border-top: 1px solid #293640; }
 dt, time, p { color: #a3b7c6; }
@@ -47,33 +101,134 @@ a { color: #72ebc8; }
 .integrations nav a:hover, .integrations nav [aria-current] { background: #12352e; }
 .integrations nav small { margin: 20px 12px 0; }
 .integrations nav span { display: block; color: #a3b7c6; font-size: .8rem; }
-.integrations form, .integrations label { display: grid; gap: 8px; min-width: 0; }
-.integrations form { margin-top: 16px; gap: 18px; max-width: 620px; }
+.integrations form, .integrations label, .calendar-privacy-controls { display: grid; gap: 8px; min-width: 0; }
+.integrations form, .calendar-privacy-controls { margin-top: 16px; gap: 18px; max-width: 620px; }
+.integrations .pin-sign-out { justify-items: start; }
 .integrations form p { margin: 0; }
 .integrations form a { margin-left: 16px; }
 .integrations input { min-width: 0; border-radius: 8px; border: 1px solid #384b58; background: #0e151b; padding: 10px 14px; font: inherit; }
+.integrations label.dashboard-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.integrations .dashboard-switch input {
+    appearance: none; flex: 0 0 auto; width: 44px; height: 24px; margin: 0; padding: 2px;
+    border: 1px solid #8195a3; border-radius: 12px; background: #384b58; cursor: pointer;
+}
+.dashboard-switch input::before {
+    content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+}
+.integrations .dashboard-switch input:checked { background: #72ebc8; border-color: #72ebc8; }
+.dashboard-switch input:checked::before { transform: translateX(20px); background: #072920; }
+.dashboard-switch input:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.dashboard-switch input:disabled { opacity: .45; cursor: not-allowed; }
+@media (forced-colors: active) {
+    .integrations .dashboard-switch input { appearance: auto; }
+    .dashboard-switch input::before { content: none; }
+}
+.weather-zip-lookup { display: grid; gap: 8px; margin-bottom: 8px; }
+.dashboard-weather { margin-top: 16px; }
+.dashboard-weather > p:first-child { margin-top: 0; }
+.dashboard-weather-summary { overflow-wrap: anywhere; }
+.dashboard-weather-summary header { flex-wrap: nowrap; }
+.dashboard-weather-summary h2 { margin: 0; flex-shrink: 0; }
+.dashboard-weather-summary h2 svg { display: block; }
+.dashboard-weather-location { text-align: right; }
+.dashboard-reminders { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.dashboard-reminders .reminders-period { margin: 4px 0 12px; }
+.dashboard-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.dashboard-bottom:has(> *) { margin-top: 20px; }
+.dashboard-bottom > .dashboard-weather { margin: 0; }
+.dashboard-thermostats { overflow-wrap: anywhere; }
+.dashboard-thermostats ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.dashboard-thermostats li > strong { flex: 1 1 8rem; }
+.thermostat-reading { font-size: 1.25rem; }
+.thermostat-details { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.thermostat-details > span { display: inline-flex; align-items: center; gap: 4px; }
+.thermostat-humidity { margin-inline-end: auto; }
+.thermostat-mode, .thermostat-activity { padding: 3px; border: 1px solid #384b58; border-radius: 6px; }
+.thermostat-activity { background: #0e151b; border-radius: 50%; }
+.dashboard-calendar { overflow-wrap: anywhere; }
+.dashboard-calendar h2 { margin: 0; }
+.dashboard-calendar h3 { margin: 16px 0 6px; }
+.dashboard-calendar ul { list-style: none; margin: 0; padding: 0; }
+.dashboard-calendar li { padding: 6px 8px; }
+.calendar-today li, .calendar-upcoming li { display: grid; border-inline-start: 4px solid transparent; }
+.calendar-today li { grid-template-columns: fit-content(55%) minmax(0, 1fr); }
+.calendar-today-title { display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.calendar-upcoming { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
+.calendar-upcoming li { grid-template-columns: subgrid; grid-column: 1 / -1; white-space: nowrap; }
+.calendar-today strong, .calendar-upcoming strong { overflow: hidden; text-overflow: ellipsis; }
+.calendar-upcoming strong { justify-self: end; max-inline-size: 100%; }
+.dashboard-calendar .calendar-next { border-inline-start: 4px solid #72ebc8; background: #0e151b; }
+.calendar-next-label { font-size: .875rem; color: #72ebc8; }
+.camera-grid > .dashboard-weather-summary header { margin: 0; padding: 0; }
+.dashboard-current-weather, .dashboard-next-hour { width: fit-content; padding: 12px 16px; background: #0e151b; }
+.dashboard-current-weather { margin: 12px 0 8px; border-inline-start: 4px solid #72ebc8; }
+:is(.dashboard-current-weather, .dashboard-next-hour) h3 { margin: 0 0 4px; font-size: 1rem; }
+:is(.dashboard-current-weather, .dashboard-next-hour) p { margin: 0; }
+.dashboard-current-weather .dashboard-weather-temperature { display: block; margin-bottom: 4px; font-size: 2.5rem; line-height: 1.1; color: #edf5f5; }
+.dashboard-next-hour .dashboard-weather-icon { vertical-align: middle; }
+.dashboard-next-hour .dashboard-weather-temperature { font-size: 1.25rem; }
+.dashboard-precipitation { display: inline-flex; align-items: center; gap: .25rem; vertical-align: middle; }
+.forecast-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .875rem; }
+.forecast-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.forecast-legend > span > span { width: 1.5em; border-top: 3px var(--line-style, solid) var(--series-color); }
+.forecast-temperature { --series-color: #ffb57a; }
+.forecast-low { --series-color: #d3b0ff; --line-style: dashed; stroke-dasharray: 9 4; }
+.forecast-precipitation { --series-color: #70d9ff; --line-style: dotted; stroke-dasharray: 2 4; }
+.forecast-chart { display: block; width: 100%; max-height: 25rem; margin: 10px 0; }
+.forecast-chart text { fill: #c4d2de; font-size: 16px; }
+.forecast-grid line { stroke: #506371; }
+.forecast-chart path { fill: none; stroke: var(--series-color); stroke-width: 2.5; }
+.forecast-chart circle { fill: var(--series-color); stroke: #131d25; stroke-width: 1; stroke-dasharray: none; }
+@media (max-width: 520px) {
+    .forecast-chart text { font-size: 19px; }
+    .forecast-time-axis g:nth-of-type(even):not(:last-of-type) { display: none; }
+}
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
-@media (width > 640px) {
-    .camera-wall:has(.camera-grid > section:nth-child(3)),
-    .integrations > div:has(.camera-grid > section:nth-child(3)) {
-        display: flex;
-        flex-direction: column;
-        height: 92dvh;
-    }
-    .camera-grid:has(> section:nth-child(3)) {
-        flex: 1;
-        min-height: 0;
-        grid-auto-rows: max(180px, calc((100% - 20px) / 2));
-        align-items: stretch;
-    }
-    .camera-grid:has(> section:nth-child(3)) > section { display: flex; flex-direction: column; }
-    .camera-grid:has(> section:nth-child(3)) .monitor { flex: 1; min-height: 0; aspect-ratio: auto; }
+.hvac-energy { max-width: 1050px; }
+.hvac-energy section { margin-block: 20px; }
+.hvac-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-block: 12px; }
+.hvac-periods { display: flex; flex-wrap: wrap; gap: 6px; }
+.hvac-periods button[aria-pressed="false"] { background: #0e151b; color: inherit; box-shadow: inset 0 0 0 1px #384b58; }
+.hvac-plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin-block: 12px; font-size: .8rem; }
+.hvac-plot > span { text-align: right; }
+.hvac-buckets { display: flex; gap: 2px; grid-area: 1 / 2 / span 2; height: 7rem; border-block: 1px solid #536775; }
+.hvac-slot { display: flex; flex: 1; min-width: 0; flex-direction: column-reverse; position: relative; }
+.hvac-axis { grid-column: 2; display: grid; column-gap: 2px; padding-top: 4px; }
+.hvac-axis span { grid-row: 1; }
+.hvac-zero { height: 2px; background: #a3b7c6; }
+.hvac-key { display: inline-flex; gap: 5px; align-items: center; margin-inline-end: 8px; }
+.hvac-key::before { content: ""; width: 1em; height: 1em; border: 1px solid #536775; }
+.hvac-slot .hvac-heating, .hvac-key.hvac-heating::before { background: #ff9a68; }
+.hvac-slot .hvac-cooling, .hvac-key.hvac-cooling::before { background: #74c8ff; }
+.hvac-slot.hvac-gap, .hvac-key.hvac-gap::before {
+    background: repeating-linear-gradient(135deg, transparent 0 4px, #384b58 4px 5px);
+}
+.hvac-temperature-point { position: absolute; left: 50%; width: .55rem; height: .55rem; translate: -50% 50%;
+    background: #72ebc8; border-radius: 50%; }
+.hvac-table { overflow-x: auto; }
+.hvac-table th, .hvac-table td { text-align: left; padding: 4px 10px 4px 0; }
+@media (860px < width <= 960px) {
+    .camera-grid:has(> .rotating-camera + .dashboard-weather-summary) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 860px) {
+    .rotating-camera + .dashboard-weather-summary { grid-column: 1 / -1; }
     .integrations { grid-template-columns: minmax(0, 1fr); }
     .integrations nav { border-right: none; border-bottom: 1px solid #293640; padding: 0 0 12px; }
+}
+@media (max-width: 960px) {
+    .camera-wall .camera-grid > :first-child:nth-last-child(2) { grid-column: 1 / -1; }
+}
+@media (width > 960px) {
+    .camera-wall .camera-grid, .dashboard-bottom {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .camera-grid > .dashboard-weather-summary { grid-area: 1 / 3; }
+    .camera-grid > .dashboard-reminders { grid-area: 1 / 4; }
+    .dashboard-bottom > .dashboard-weather { grid-area: 1 / 1 / auto / span 2; }
+    .dashboard-bottom > .dashboard-thermostats { grid-area: 1 / 3; }
+    .dashboard-bottom > .dashboard-calendar { grid-area: 1 / 4; }
 }
 @media (max-width: 640px) {
     .camera-grid { grid-template-columns: minmax(0, 1fr); }

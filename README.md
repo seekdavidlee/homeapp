@@ -17,18 +17,40 @@ dotnet run --project src/HomeApp.csproj
 ```
 
 Open <http://localhost:5180> on the same computer. No `.env` file or camera
-is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
+is required to start. Open **Device integrations** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
-The dashboard shows cameras by display name. On desktop, the first four
-streams fit in two rows without cropping the video. Scroll to see additional
-cameras. Narrow screens show one camera per row.
-If a connection fails, select **Reconnect** on that tile.
-Select a camera name to open its details.
+To listen on a different port, pass `--port` after the `dotnet run` separator
+or set `PORT`:
 
-For a full-width view without the sidebar or heading, open
-<http://localhost:5180/dashboard>. Both views use the same saved cameras
-and stream preferences. The full-width view is empty until you add a camera.
+```shell
+dotnet run --project src/HomeApp.csproj -- --port 8080
+PORT=8080 dotnet run --project src/HomeApp.csproj
+```
+
+Open <http://localhost:8080> for either example. `--port` takes precedence
+over `PORT`, and the default is `5180`.
+
+The camera wall keeps the main camera visible and cycles through the other
+cameras by display name in a second tile. Choose **Set as main camera** on
+a saved camera's **Devices** page. Until you choose one, or if the chosen
+camera is deleted, the first camera by display name is used. With only one
+camera, the second tile is hidden. With two cameras, both stay visible.
+When the second tile rotates, its header shows which camera is next and a
+progress ring fills until the switch. Both the countdown and rotation pause
+while focus is inside the rotating tile and resume when focus leaves.
+The next feed starts connecting five seconds before the switch. The current
+feed stays visible until the next feed has video; if it is still not ready
+five seconds after the countdown ends, rotation skips it. If focus enters
+the tile after the countdown ends, the cutoff still applies, but the
+dashboard waits for focus to leave before switching or skipping.
+In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
+Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
+
+For a full-width, read-only view without buttons, the sidebar, or the heading, open
+<http://localhost:5180/dashboard>, or select **Camera wall** in the home sidebar.
+Tab to the rotating camera tile to pause it, and move focus away to resume.
+Open a camera's details from **Device integrations** for camera controls.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
@@ -115,6 +137,137 @@ The script prints CPU inference time, labels and confidence scores, and replaces
 means no boxes met the 25% threshold. When using SSH, retrieve the result
 from a local terminal with `scp user@host:camera-detected.jpg .`.
 
+## Schedule dashboard reminders
+
+Select **Reminders** in the main sidebar to add, edit, or remove a reminder. Choose a
+weekly weekday (such as every Monday) or a monthly weekday occurrence (such as
+the first Saturday). A fifth-weekday reminder skips months without that
+occurrence.
+
+The reminders tile appears only on `/dashboard`, in the fourth column on wide
+screens and below the other tiles on narrower screens. It shows reminders due
+today or tomorrow using the HomeApp server's local date. If none are due, it
+shows upcoming reminders instead. It shows at most three at a time, earliest first.
+
+## Set up dashboard weather
+
+In the sidebar, go to **Settings → Weather** and enter a five-digit US ZIP code,
+select **Look up ZIP code**, then confirm the city and state. Choose units and
+a forecast range (24 hours, 48 hours, or 7 days), turn on **Show weather on the
+dashboard**, and save. The full-width dashboard at `/dashboard` loads current
+conditions and the saved forecast range when opened, even if no cameras are
+configured. Dashboards on the same server share an in-memory forecast when the
+location, time zone, and units match. Open dashboards refresh when that forecast
+expires (30 minutes after it was requested by default). Set
+`HOMEAPP_WEATHER_CACHE_MINUTES` to change the cache duration. When enabled,
+the city and current conditions appear beside the cameras on wide screens and below them
+on narrower screens when both camera tiles are present. The **Now** card
+highlights the current temperature. The **Next hour** card below it shows a
+smaller temperature, a forecast conditions icon, and an umbrella next to the
+precipitation percentage in every forecast range.
+The chart at the bottom of the dashboard shows temperature and precipitation
+chance for the whole range at once: hourly for 24 hours, every two hours for
+48 hours, or daily highs, lows, and precipitation chance for 7 days. Choose the
+range in **Settings → Weather**.
+
+HomeApp saves these preferences in local SQLite storage. It sends the entered
+ZIP and US country filter to [Open-Meteo](https://open-meteo.com/) for lookup,
+and uses the confirmed ZIP location's representative coordinates and time zone
+for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
+are reserved for official NWS alerts, which are not displayed yet.
+
+## Review HVAC runtime history
+
+The home page (`/`) charts heating and cooling runtime instead of showing live
+cameras. After you [save a Honeywell TCC account](#set-up-dashboard-thermostats),
+HomeApp saves thermostat readings in SQLite every five minutes even when no
+browser is open, using the same poll as the wall display. It records indoor
+temperature and units, available humidity, system mode and equipment activity.
+If dashboard weather is enabled, it also records available outdoor temperature
+from the shared forecast. History survives restarts and changing or removing the
+account does not erase it.
+
+Choose **Daily**, **Weekly** (starting Monday), or **Monthly**. The history date
+starts at today and selects the day, week, or month containing that date.
+Intervals use the HomeApp server's time zone. Select thermostats
+to compare their heating and cooling runtime on the same scale, and see outdoor
+temperature for the same intervals when available. Totals cover only intervals
+bounded by consecutive valid activity readings. No interval is inferred after
+the last reading or across a missed poll, an offline reading, or a restart.
+Hatching indicates missing or partial runtime coverage, not zero usage.
+
+Runtime estimates are based on thermostat readings. Five-minute sampling can
+miss short cycles.
+
+## Set up the dashboard calendar
+
+The read-only calendar is off by default. In Google Calendar on a computer,
+open **Settings → Settings for my calendars → [your calendar] → Integrate calendar**.
+Copy the **Secret address in iCal format** (not the public address), and leave
+the calendar private. Some Google Workspace administrators disable this option.
+
+Open **Calendar** in the main sidebar (outside Settings). Paste the secret
+address into the password field and select **Save calendar**. Entering the first
+address turns on **Show calendar on the dashboard** by default. Switch it off
+before saving to keep the address without showing the tile. Use localhost or a trusted HTTPS connection to
+enter the address. Treat it like a password: never commit or share it. If it is
+exposed, reset it in Google Calendar and replace the saved address in HomeApp.
+
+The address is protected in the database and is never displayed after saving.
+Leave the input blank to keep it, enter a new address to replace it, or select
+**Remove saved address** and save. Changes apply immediately without restarting.
+HomeApp fetches the feed server-side on enable or replacement, and then every
+15 minutes while enabled. If a refresh fails, the dashboard warns that the
+agenda may be out of date. Events are held in memory only, and changing or
+removing the address discards the previous agenda.
+
+When visitors are over, use **Calendar privacy timer** on the Calendar page.
+Enter how many minutes to hide the dashboard calendar and choose **Hide now**,
+or pick a one-time start date and time in the displayed server time zone and
+choose **Schedule hide**. The timer survives a HomeApp restart. The calendar
+returns automatically if it is enabled in settings. Choose **Cancel schedule**
+before the start or **Show calendar now** to end a hide early. The timer does
+not change the saved calendar address or stop server-side feed updates.
+
+On `/dashboard`, **Today** includes ongoing and all-day events, with the time
+on the left and the title on the right. **Upcoming** shows events over the next
+seven days in the server's local time, one per row with the weekday, start time
+(or **All day**), and title. Long titles end in
+an ellipsis when space is tight; hover over a title to read it in full. Anyone
+who can access the dashboard can read event titles without signing into Google.
+On wide screens the forecast chart spans the left half of the bottom row and the
+calendar takes the rightmost quarter. On narrower screens they stack.
+
+## Set up dashboard thermostats
+
+Open **Device integrations → Add device**, choose **Honeywell TCC (US)**,
+and save your TCC username and password. One account discovers all its
+thermostats. Enter credentials on the HomeApp host using localhost
+(for example, `http://localhost:5180`). HomeApp does not support HTTPS browser
+origins. HomeApp protects both fields in its device database and never
+displays the saved values. It does not read TCC credentials from environment
+variables.
+
+To replace or remove the account, select **Honeywell TCC** in the saved device
+list. Changes apply immediately without restarting HomeApp. Replacing or
+removing credentials discards the previous account's cached readings.
+
+On `/dashboard`, **Thermostats** appears between the weather forecast and
+Google Calendar. HomeApp polls the US TCC portal every five minutes and shares
+the results across all dashboard sessions. It shows each thermostat's measured
+indoor temperature in the unit reported by TCC, a droplet with the indoor
+humidity percentage, a square icon for the selected mode, and a round icon
+for whether the equipment was heating, cooling, or neither when polled.
+A dash for humidity or a question mark for mode or activity indicates an
+unavailable value. For temporary failures, HomeApp retries within the poll
+up to three times, waiting 1, 2, and 4 seconds between attempts. A thermostat
+read that returns HTTP 429 waits 10 seconds before retrying; HomeApp still
+checks the other thermostats before that wait.
+If a refresh still fails, the last reading is marked
+**Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
+The cache is in memory only. If no account is saved, the dashboard is
+unchanged. HomeApp never sends thermostat control commands.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
@@ -126,10 +279,42 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   for same-PC use with .NET. The Docker image sets it to `true` internally.
 * `HOMEAPP_DASHBOARD_HOST` allows one additional hostname or IPv4 address
   in dashboard requests. Omit the scheme, port and path.
+* `PORT` sets the dashboard listen port (`1`–`65535`). Some hosting platforms
+  already set `PORT`, so check its value if HomeApp listens on an unexpected port.
+* `HOMEAPP_WEATHER_CACHE_MINUTES` sets the weather cache and dashboard refresh
+  interval in whole minutes (`1`–`71582`, default `30`).
 
 For direct LAN access with .NET, set both network options and use the
-configured hostname or IP address in your browser. The dashboard has no
-login and uses unencrypted HTTP. Allow access only from trusted clients.
+configured hostname or IP address in your browser. Allow access only from
+trusted clients.
+
+## Require a PIN on the trusted LAN
+
+Set these in `.env`, or pass that file to Docker using `--env-file .env`
+as shown below:
+
+```dotenv
+HOMEAPP_AUTH_PIN=
+HOMEAPP_AUTH_SESSION_HOURS=24
+```
+
+Replace the empty PIN with 4–6 digits. Leading zeros count. An empty or
+omitted PIN leaves authentication disabled; the optional session lifetime is
+in whole positive hours and defaults to 24 when omitted. Sign in again after
+the session expires, after signing out, or after restarting HomeApp. The
+session does not extend with activity. To end it early, open **Settings** and
+select **Sign out** at the top.
+
+`/dashboard` remains public, including its live camera feeds, sound, and
+calendar. A live wall display keeps running when a PIN session expires or
+signs out in another tab. Anyone who can reach it can see its contents. All
+other HomeApp pages (including `/`), settings, and recording media require
+sign-in when a PIN is configured. The sign-in flow and resources needed for
+the wall display remain accessible.
+
+HTTP exposes both the PIN and session cookie to interception. Publish
+HomeApp only on a trusted LAN; do not forward its port or expose it to the
+internet. Keep the PIN and `.env` out of version control.
 
 ## Load settings from Azure Blob Storage
 
@@ -170,6 +355,11 @@ Choose **Device integrations** on the dashboard or open
    views and device details. **Automatic**
    prefers `subStream` when available, then the first H.264 stream. The tile also
    uses automatic selection if the saved stream is no longer available.
+6. To remove an integration, open the saved device and choose **Delete device**,
+   then **Confirm delete**. HomeApp removes its credentials, logs, observed
+   event topics, and action assignments from the live database. Shared actions,
+   saved recordings, and existing backups are kept. If the device or its default
+   stream changed in another session, reload the page before confirming again.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
 connections run only while viewing video. Recent logs survive restarts.
@@ -210,6 +400,21 @@ needs no audio device. The classic chime uses HomeApp's generated WAV. The bundl
 [Doorbell by frosty ham](https://opengameart.org/content/doorbell) is
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Both work offline.
 
+## Show a camera on the dashboard when an ONVIF event fires
+
+1. Open [Actions](http://localhost:5180/actions), select **Add Show Camera on
+   Dashboard action**, and set a **Display duration** from 5 to 60 seconds.
+2. In **Device integrations**, open a saved ONVIF device. Under **Event actions**,
+   select one of its reported events and the saved action.
+3. Keep the full-width [`/dashboard`](http://localhost:5180/dashboard) open.
+   The event's live camera appears in a centered dialog over the dashboard.
+   The countdown shows when camera rotation will resume. Press **Escape** to
+   dismiss the dialog sooner. A newer matching event takes
+   over and starts its own countdown. Repeated updates from the same motion
+   event don't restart the countdown.
+   If the camera already has a player on the dashboard, the dialog reuses it
+   instead of opening a second connection.
+
 ## Save ONVIF event recordings to Azure Blob Storage
 
 1. Open [Actions](http://localhost:5180/actions) and select **Add Save to Blob action**.
@@ -241,6 +446,33 @@ a SAS, edit its action. Pending clips use the saved destination on retry.
 SAS URLs are protected using the HomeApp keys. Use localhost or a secure
 connection when entering them.
 
+Open [Recordings](http://localhost:5180/recordings) to browse the newest six
+triggered Save to Blob sessions at a time, or choose **View recordings** on an
+action to see its own history. Select a tile to see the camera, event, time,
+and all video parts in order. Recording times use the server's local time,
+for example `2026-12-20 2:17 PM`. Repeated triggers within the quiet time extend
+the same session. Use **Refresh** to check for new sessions or pending uploads.
+History starts with new events after upgrading; existing blobs are not imported.
+HomeApp stages recording metadata on disk and writes history in the background,
+so SQLite locks don't block capture. Queued media keeps its metadata until
+upload and a successful history update, allowing retries to rebuild missing
+history after a database restore.
+
+When an event starts a recording, HomeApp stages its first decodable frame
+(which can come from the buffered video just before the event) and uploads one
+JPEG per session without waiting for the video to finish. The JPEG uses the
+same Azure Blob container and folder prefix as the clips, and SQLite keeps
+only its location.
+The Linux Docker image includes FFmpeg; for a direct installation, install
+`ffmpeg` on the application's `PATH` to generate stills. Without it, video
+uploads and playback still work. HomeApp keeps staged frames and retries
+thumbnail generation and upload; watch disk space if failures persist.
+To view uploaded stills or play video, add **Read**
+to the action's container SAS while keeping **Create** and **Write**. Existing
+upload-only SAS URLs can still upload. HomeApp serves both without exposing
+the private SAS to the browser. If the blob is deleted in Azure, or the action
+or its original container is no longer available, that media cannot be viewed.
+
 ## Back up and restore the database
 
 Open [Database](http://localhost:5180/database) on the trusted dashboard.
@@ -259,8 +491,9 @@ zone, especially in Docker. The dashboard's .NET background service runs only
 while the dashboard is running. Missed times aren't replayed. Use **Back up now**
 to test the saved destination. Backups use `yyyy/MM/dd/devices-HHmmss-<id>.db.protected`
 under the selected prefix and contain saved devices, stream preferences, logs,
-event topics, actions and their assignments. They don't include MP4 recordings,
-browser sound preferences, backup settings or keys.
+event topics, actions and their assignments, and recording history with thumbnail
+references. They don't include Azure media files, browser sound preferences,
+backup settings or keys.
 Protected snapshots are limited to 64 MiB. **Keep backups for (days)** defaults to
 60 when blank and accepts 1–90 days. The background service checks hourly while
 HomeApp is running and deletes matching backup blobs only when their Azure last
@@ -305,22 +538,28 @@ on the Docker host. Keep the port published to `127.0.0.1` unless you need
 LAN access. The container needs network access to the cameras' ONVIF
 and RTSP services.
 
+To change only the host port, use `-p 127.0.0.1:8080:5180` without setting
+`PORT`. Docker does not reserve `PORT`; if you pass `--env PORT=8080` or
+append `--port 8080` to the image name, HomeApp listens on `8080` inside the
+container, so the right-hand port in `-p` must also be `8080`.
+
 For LAN access, publish the port on the Docker host's LAN IP and set
 `HOMEAPP_DASHBOARD_HOST` to the hostname or IPv4 address you will use in
 your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
 host's LAN IP, not the camera's IP:
 
 ```bash
-docker run --rm --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
   -p 192.0.2.10:5180:5180 -v homeapp-data:/data homeapp
 ```
 
-Open `http://<docker-host-ip>:5180/` for live video. Select a camera name to open
-its details and use **Save snapshot**.
+Open `http://<docker-host-ip>:5180/dashboard` for the public wall display.
+Open `http://<docker-host-ip>:5180/` for the main app and sign in if you set a
+PIN. Select a camera name to open its details and use **Save snapshot**.
 For HTTP on the LAN, use a browser that supports H.264 playback through
 Media Source Extensions. Playback may start a few seconds behind live
 while the browser buffers video. Snapshots download as JPEGs to the viewing
-device. The dashboard has no login and HTTP is unencrypted. Only expose
+device. `/dashboard` has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
 
 ## Run automated tests
@@ -334,14 +573,27 @@ or a network connection.
 dotnet test tests/HomeApp.Tests.csproj
 ```
 
+With Node.js, run the JavaScript camera rotation tests:
+
+```shell
+node --test tests/CameraRotation.test.cjs
+```
+
 GitHub Actions runs the unit tests on every branch push. Release Promotion
 runs the same tests against the merged commit and requires them to pass
 before tagging the release or building its container image.
 
-## Commit changes and open a pull request
+## Create an issue branch, commit changes, and open a pull request
 
-These skills run PowerShell 7.4+ scripts. Pull requests also require
-authenticated GitHub CLI (`gh`).
+These skills run PowerShell 7.4+ scripts. Issue branches and pull requests
+also require authenticated GitHub CLI (`gh`).
+
+Run `/create-issue-branch 17 feature dashboard-camera-rotation` to create a
+local branch from the selected release tip. Issue branches use
+`<type>/<issue-number>-<slug>` with a lowercase hyphenated slug and a
+49-character limit for the full name. The allowed types are `feature`, `fix`,
+`doc`, and `refactor`. The skill asks you to choose a release base when there
+isn't exactly one active release.
 
 In Copilot, run `/commit-and-push` to review selected task files, preview the
 commit and destination, and commit and push after approval. Unrelated changes
@@ -361,9 +613,10 @@ branch without opening a pull request.
 
 Run `/create-pull-request` to open a pull request from a branch in this
 repository named `release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging
-it runs Release Promotion. The workflow builds and smoke-tests the Docker
-image from the merged commit, publishes it to GitHub Container Registry as
-`ghcr.io/<owner>/<repository>:1.2.3`, and creates the GitHub Release `1.2.3`.
+it runs Release Promotion. The workflow builds the Docker image from the merged
+commit and smoke-tests its `/dashboard` page before publishing the image to
+GitHub Container Registry as `ghcr.io/<owner>/<repository>:1.2.3` and creating the
+GitHub Release `1.2.3`.
 The release includes a `deployment-manifest.json` with the exact image digest.
 
 The workflow uses the built-in `GITHUB_TOKEN` to publish the release and

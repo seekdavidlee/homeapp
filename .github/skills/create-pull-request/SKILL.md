@@ -15,28 +15,29 @@ Use [Invoke-PullRequest.ps1](scripts/Invoke-PullRequest.ps1) with PowerShell
 * `Action`: `Resolve` (default), `Preview`, or `Create`
 * `Base`: optional explicit remote base branch
 * `Title`, `Body`, `Draft`, `IssueNumber`: proposed PR content; issue
-  association and draft status are optional
+  association and draft status are optional. Include actual validation results
+  and limitations in `Body`, without secrets or machine-local details. For
+  non-release PRs, use closing keywords only if requested; use a standalone
+  `Refs #123` line to associate an issue without closing it.
 * `ApprovedFingerprint`, `CreateAuthorized`: pass only after approval
-
-Review the resolved branch comparison and report actual validation results
-and limitations in the PR body. Exclude secrets and machine-local details.
-Show the full preview to the user and obtain separate approval for PR creation.
-If `PromotesRelease` is true, explain that merging publishes a container
-image and GitHub Release. Use issue-closing keywords only if requested.
-If the source is unpublished, use [commit and push](../commit-and-push/SKILL.md)
-as a separate operation.
 
 ## Outputs
 
 * `Resolved`: repository, source and base, routing reason, and commit SHAs
 * `BaseSelectionRequired`: ask the user to select a base; do not guess
-* `Preview`: exact PR content, changed files, commits, and fingerprint
+* `Preview`: exact PR content, changed files, commits, and fingerprint. Show
+  the full preview and obtain approval before creating the PR. If
+  `PromotesRelease` is true, the body includes any generated `Closes #123`
+  lines for open HomeApp issues from merged PRs. Explain that merging closes
+  those issues and publishes a container image and GitHub Release.
 * `Created` or `Reused`: verified PR URL; register the created PR as an
   artifact or the existing PR as a reference
 * `PullRequestSelectionRequired`: ask the user which matching PR to use
 
-Report script errors without retrying a write blindly. Creation does not
-authorize editing an existing PR, merging, or publishing a release.
+Report script errors without retrying a write blindly. If the source is
+unpublished, use [commit and push](../commit-and-push/SKILL.md) as a separate
+operation. Do not edit an existing PR, merge, or publish a release as part of
+PR creation.
 
 ## Example
 

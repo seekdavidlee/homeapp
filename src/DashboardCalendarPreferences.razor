@@ -1,0 +1,167 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@using System.Security.Cryptography
+@inject DeviceStore Store
+@inject DashboardCalendarPrivacy Privacy
+@implements IDisposable
+
+<section class="panel">
+    <h2>Google Calendar</h2>
+    <p>The dashboard shows today and the next seven days in the HomeApp server's local time.
+        Anyone who can open the dashboard can see event titles.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                Google Calendar secret iCal address
+                <input @key="addressInputVersion" type="password" maxlength="@DashboardCalendarFeed.MaxAddressLength"
+                       autocomplete="new-password" spellcheck="false" disabled="@removeFeed" @oninput="CaptureAddress" />
+            </label>
+            <p>@(hasFeed
+                    ? "An address is saved. Leave the field blank to keep it."
+                    : "Copy the Secret address in iCal format from Google Calendar under Integrate calendar.")</p>
+            @if (hasFeed)
+            {
+                <label>
+                    <input type="checkbox" @bind="removeFeed" />
+                    Remove saved address
+                </label>
+            }
+            <label class="dashboard-switch">
+                <input type="checkbox" role="switch" @bind="ShowOnDashboard" />
+                Show calendar on the dashboard
+            </label>
+            <button type="submit">Save calendar</button>
+        </form>
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
+
+<section class="panel">
+    <h2>Calendar privacy timer</h2>
+    <p>Temporarily hide Google Calendar on the dashboard without changing your calendar settings.</p>
+    @{ var privacy = Privacy.Status; }
+    @if (privacy.Unavailable)
+    {
+        <p role="alert" class="warning">Could not load the privacy timer. The calendar is hidden. Check database storage.</p>
+    }
+    @if (privacy.Window is { } window)
+    {
+        @if (privacy.Hidden)
+        {
+            <p role="status">Calendar hidden until @FormatLocal(window.End).</p>
+            <button type="button" name="show-calendar" @onclick="() => CancelPrivacy(window)">Show calendar now</button>
+        }
+        else
+        {
+            <p role="status">Scheduled to hide from @FormatLocal(window.Start) to @FormatLocal(window.End).</p>
+            <button type="button" name="cancel-schedule" @onclick="() => CancelPrivacy(window)">Cancel schedule</button>
+        }
+    }
+    else
+    {
+        <div class="calendar-privacy-controls">
+            <label>
+                Hide for (minutes)
+                <input type="number" min="1" step="1" value="@duration" @oninput="args => duration = args.Value as string ?? string.Empty" />
+            </label>
+            <label>
+                Scheduled start (@Privacy.TimeZone.Id)
+                <input type="datetime-local" value="@scheduledStart" @onchange="args => scheduledStart = args.Value as string ?? string.Empty" />
+            </label>
+            <div>
+                <button type="button" name="hide-now" @onclick="() => StartPrivacy(false)">Hide now</button>
+                <button type="button" name="schedule-hide" @onclick="() => StartPrivacy(true)">Schedule hide</button>
+            </div>
+        </div>
+    }
+    @if (privacyError is not null) { <p role="alert" class="warning">@privacyError</p> }
+</section>
+
+@code {
+    private bool enabled, loaded, hasFeed, removeFeed;
+    private bool? visibilityOverride;
+    private string? address, error, notice;
+    private int addressInputVersion;
+    private string duration = "", scheduledStart = "";
+    private string? privacyError;
+    private bool disposed;
+
+    private bool ShowOnDashboard
+    {
+        get => visibilityOverride ?? (enabled || (!hasFeed && !string.IsNullOrWhiteSpace(address)));
+        set => visibilityOverride = value;
+    }
+
+    protected override void OnInitialized()
+    {
+        Privacy.Changed += OnPrivacyChanged;
+        try
+        {
+            (enabled, hasFeed) = Store.GetDashboardCalendarPreferences();
+            loaded = true;
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+        {
+            error = "Could not load calendar preferences. Check database storage.";
+        }
+    }
+
+    private void CaptureAddress(ChangeEventArgs args) => address = args.Value as string;
+
+    private string FormatLocal(DateTimeOffset utc)
+    {
+        var local = TimeZoneInfo.ConvertTime(utc, Privacy.TimeZone);
+        return $"{local:g} ({local:zzz})";
+    }
+
+    private void StartPrivacy(bool scheduled) => ChangePrivacy(() => Privacy.Start(duration, scheduled ? scheduledStart : null));
+
+    private void CancelPrivacy(CalendarPrivacyWindow window) => ChangePrivacy(() => Privacy.Cancel(window));
+
+    private void ChangePrivacy(Action change)
+    {
+        privacyError = null;
+        try { change(); }
+        catch (InvalidDataException ex) { privacyError = ex.Message; }
+        catch (SqliteException) { privacyError = "Could not save the privacy timer. Check database storage."; }
+    }
+
+    private void OnPrivacyChanged() => _ = InvokeAsync(() =>
+    {
+        if (!disposed) StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        disposed = true;
+        Privacy.Changed -= OnPrivacyChanged;
+    }
+
+    private void Save()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveDashboardCalendarPreferences(ShowOnDashboard, address, removeFeed);
+            (enabled, hasFeed) = Store.GetDashboardCalendarPreferences();
+            visibilityOverride = null;
+            removeFeed = false;
+            notice = "Calendar preferences saved.";
+        }
+        catch (InvalidDataException ex)
+        {
+            error = ex.Message;
+        }
+        catch (Exception ex) when (ex is SqliteException or CryptographicException)
+        {
+            error = "Could not save calendar preferences. Check database storage.";
+        }
+        finally
+        {
+            address = null;
+            addressInputVersion++;
+        }
+    }
+}

@@ -13,17 +13,35 @@ internal sealed class AzureBlobRecordingClient(Uri containerSasUri, HttpClient? 
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     }) { Timeout = TimeSpan.FromMinutes(5) };
 
-    public async Task UploadAsync(string name, Stream content, CancellationToken cancellation)
+    private HttpRequestMessage Request(HttpMethod method, string name)
     {
         var destination = new UriBuilder(containerSasUri)
         {
             Path = $"{containerSasUri.AbsolutePath.TrimEnd('/')}/{string.Join('/', name.Split('/').Select(Uri.EscapeDataString))}"
         }.Uri;
-        using var request = new HttpRequestMessage(HttpMethod.Put, destination) { Content = new StreamContent(content) };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
-        request.Headers.Add("x-ms-blob-type", "BlockBlob");
+        var request = new HttpRequestMessage(method, destination);
         request.Headers.Add("x-ms-date", DateTimeOffset.UtcNow.ToString("R", CultureInfo.InvariantCulture));
         request.Headers.Add("x-ms-version", "2023-11-03");
+        return request;
+    }
+
+    internal async Task<HttpResponseMessage> ReadAsync(string name, RangeHeaderValue? range, CancellationToken cancellation)
+    {
+        using var request = Request(HttpMethod.Get, name);
+        request.Headers.Range = range;
+        return await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+    }
+
+    public Task UploadAsync(string name, Stream content, CancellationToken cancellation) =>
+        UploadAsync(name, content, "video/mp4", cancellation);
+
+    internal async Task UploadAsync(string name, Stream content, string contentType, CancellationToken cancellation)
+    {
+        using var request = Request(HttpMethod.Put, name);
+        request.Content = new StreamContent(content);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        request.Headers.Add("x-ms-blob-content-type", contentType);
+        request.Headers.Add("x-ms-blob-type", "BlockBlob");
 
         try
         {
