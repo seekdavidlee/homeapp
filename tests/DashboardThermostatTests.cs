@@ -193,6 +193,44 @@ public sealed class DashboardThermostatTests
     }
 
     [TestMethod]
+    [DataRow(2, 1, true)]
+    [DataRow(5, 3, false)]
+    public async Task DeviceRateLimitRetriesAfterTenSecondsWithoutSkippingOtherDevices(
+        int recoveryAttempt, int retries, bool recovered)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new ScheduledClock(DateTimeOffset.UnixEpoch);
+        var requests = new List<(string Name, TimeSpan Elapsed)>();
+        var downstairsAttempts = 0;
+        using var handler = new PortalHandler
+        {
+            DeviceResponse = path =>
+            {
+                var name = path.EndsWith("/1", StringComparison.Ordinal) ? "Downstairs" : "Upstairs";
+                requests.Add((name, clock.GetUtcNow() - DateTimeOffset.UnixEpoch));
+                return name == "Downstairs" && ++downstairsAttempts < recoveryAttempt
+                    ? new(HttpStatusCode.TooManyRequests)
+                    : null;
+            },
+        };
+        using var client = CreateClient(handler);
+
+        var read = client.ReadAsync("test-user", "test+password", clock, limit.Token);
+        for (var retry = 0; retry < retries; retry++)
+            await clock.Tick(TimeSpan.FromSeconds(10), limit.Token);
+        var results = await read.WaitAsync(limit.Token);
+
+        var expectedRequests = new[] { ("Downstairs", TimeSpan.Zero), ("Upstairs", TimeSpan.Zero) }
+            .Concat(Enumerable.Range(1, retries).Select(retry => ("Downstairs", TimeSpan.FromSeconds(10 * retry))))
+            .ToArray();
+        CollectionAssert.AreEqual(expectedRequests, requests);
+        Assert.AreEqual(recovered, results.Single(device => device.Id == 1).Reading is not null);
+        Assert.IsNotNull(results.Single(device => device.Id == 2).Reading);
+        Assert.AreEqual(1, handler.SignIns);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.TooManyRequests, null, HttpStatusCode.TooManyRequests)]
     [DataRow(HttpStatusCode.Unauthorized, null, HttpStatusCode.Unauthorized)]
     [DataRow(HttpStatusCode.Found, "/portal/Error/TooManyAttempts", HttpStatusCode.TooManyRequests)]
     [DataRow(HttpStatusCode.Found, null, HttpStatusCode.Unauthorized)]
@@ -269,6 +307,7 @@ public sealed class DashboardThermostatTests
         internal int SignIns { get; private set; }
         internal Func<HttpResponseMessage>? SignInResponse { get; init; }
         internal Func<int, HttpResponseMessage?>? DiscoveryResponse { get; init; }
+        internal Func<string, HttpResponseMessage?>? DeviceResponse { get; init; }
         private int polls;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -296,6 +335,7 @@ public sealed class DashboardThermostatTests
                     : Content($$"""[{"Devices":[{"DeviceID":1,"Name":"{{downstairs}}"}]},{"Devices":[{"DeviceID":"2","Name":"Upstairs"}]}]""");
             }
             Assert.AreEqual(HttpMethod.Get, request.Method);
+            if (path is not null && DeviceResponse?.Invoke(path) is { } deviceResponse) return deviceResponse;
             return path switch
             {
                 "/portal/Device/CheckDataSession/1" => Content(polls switch

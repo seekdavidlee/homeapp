@@ -16,6 +16,7 @@ internal sealed record TccDeviceReading(long Id, string Name, TccReading? Readin
 internal sealed class TccClient(HttpClient client) : IDisposable
 {
     private const int MaxRetries = 3;
+    private static readonly TimeSpan RateLimitDelay = TimeSpan.FromSeconds(10);
     private enum SessionState { SignedOut, Unverified, Verified }
     private SessionState session;
 
@@ -35,10 +36,12 @@ internal sealed class TccClient(HttpClient client) : IDisposable
     {
         Dictionary<long, TccDeviceReading>? results = null;
         var pending = new HashSet<long>();
+        var rateLimited = false;
         for (var attempt = 0; ; attempt++)
         {
             if (attempt > 0)
-                await Task.Delay(TimeSpan.FromSeconds(1 << (attempt - 1)), clock, cancellationToken);
+                await Task.Delay(rateLimited ? RateLimitDelay : TimeSpan.FromSeconds(1 << (attempt - 1)), clock, cancellationToken);
+            rateLimited = false;
             cancellationToken.ThrowIfCancellationRequested();
 
             if (results is null || session != SessionState.Verified)
@@ -71,6 +74,11 @@ internal sealed class TccClient(HttpClient client) : IDisposable
                 }
                 catch (Exception ex) when (IsReadFailure(ex) && !cancellationToken.IsCancellationRequested)
                 {
+                    if (ex is DataRateLimitException)
+                    {
+                        rateLimited = true;
+                        continue;
+                    }
                     if (ex is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
                         return results.Values.ToArray();
                     if (!IsRetryable(ex)) pending.Remove(id);
@@ -186,6 +194,7 @@ internal sealed class TccClient(HttpClient client) : IDisposable
         {
             if (IsSignInRateLimitRedirect(response))
                 throw new HttpRequestException("TCC rate-limited the data request.", null, HttpStatusCode.TooManyRequests);
+            if (status == HttpStatusCode.TooManyRequests) throw new DataRateLimitException();
             if (needsSignIn) throw AuthenticationFailure(canReauthenticate);
             throw new HttpRequestException("TCC data request failed.", null, status);
         }
@@ -193,6 +202,9 @@ internal sealed class TccClient(HttpClient client) : IDisposable
 
     private static bool IsSignInRateLimitRedirect(HttpResponseMessage response) =>
         response.Headers.Location?.OriginalString.Contains("/Error/TooManyAttempts", StringComparison.OrdinalIgnoreCase) == true;
+
+    private sealed class DataRateLimitException() :
+        HttpRequestException("TCC rate-limited the data request.", null, HttpStatusCode.TooManyRequests);
 
     private HttpRequestException AuthenticationFailure(bool canReauthenticate, Exception? inner = null)
     {

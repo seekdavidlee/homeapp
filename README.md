@@ -149,7 +149,9 @@ humidity percentage, a square icon for the selected mode, and a round icon
 for whether the equipment was heating, cooling, or neither when polled.
 A dash for humidity or a question mark for mode or activity indicates an
 unavailable value. For temporary failures, HomeApp retries within the poll
-up to three times, waiting 1, 2, and 4 seconds between attempts.
+up to three times, waiting 1, 2, and 4 seconds between attempts. A thermostat
+read that returns HTTP 429 waits 10 seconds before retrying; HomeApp still
+checks the other thermostats before that wait.
 If a refresh still fails, the last reading is marked
 **Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
 The cache is in memory only. If no account is saved, the dashboard is
