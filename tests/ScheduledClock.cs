@@ -28,6 +28,12 @@ internal sealed class ScheduledClock(DateTimeOffset start) : TimeProvider
         timer.Fire();
     }
 
+    internal async Task WaitForDelay(TimeSpan expected, CancellationToken token)
+    {
+        var timer = await timers.Reader.ReadAsync(token);
+        Assert.AreEqual(expected, timer.Delay);
+    }
+
     private sealed class ScheduledTimer(TimerCallback callback, object? state, TimeSpan delay) : ITimer
     {
         internal TimeSpan Delay => delay;
