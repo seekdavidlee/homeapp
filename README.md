@@ -57,85 +57,8 @@ the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
 ## Start the optional HomeApp Vision service on Ubuntu
 
-This Python service checks that the vision libraries load. It doesn't analyze
-streams or raise events yet. HomeApp runs independently.
-
-Use a local Docker Engine with Docker Compose v2.20 or newer, permission to
-run Docker, and a free port 8000. From the repository root, run:
-
-```bash
-bash vision/setup.sh
-curl -fsS http://127.0.0.1:8000/health
-```
-
-The script builds the image, starts the service and waits for a healthy
-response. Check the library versions and ONNX Runtime providers in the JSON.
-Only the host loopback interface publishes port 8000.
-
-To connect a running HomeApp container on the same Docker host, use its name
-from `docker ps` in place of `homeapp`:
-
-```bash
-bash vision/setup.sh homeapp
-docker run --rm --network homeapp-network curlimages/curl -fsS http://homeapp-vision:8000/health
-```
-
-You can rerun setup after updates. It reuses `homeapp-network` and doesn't
-change HomeApp's published ports. If you recreate HomeApp, pass
-`--network homeapp-network` to `docker run` or rerun setup with its name.
-Use `docker logs homeapp-vision` to troubleshoot startup. To remove the
-Compose-managed container without removing the shared network, run
-`docker compose -f vision/compose.yaml down`.
-
-### Run Vision without Docker Compose
-
-If you already have a Docker network, pass its name to run Vision by itself.
-From the repository root:
-
-```bash
-bash vision/setup.sh --network homeapp-network
-curl -fsS --retry 12 --retry-connrefused http://127.0.0.1:8000/health
-```
-
-This mode uses plain Docker and does not create the network, start HomeApp,
-or wait for Vision to become healthy. Other containers on the same
-user-defined network can use `http://homeapp-vision:8000/health`.
-To remove or rebuild the standalone container, first run
-`docker stop homeapp-vision && docker rm homeapp-vision`.
-
-For development from another machine or VM, recreate the standalone container
-with `--bind` set to the Docker host's LAN IPv4 address (replace `192.168.1.50`):
-
-```bash
-bash vision/setup.sh --network homeapp-network --bind 192.168.1.50
-```
-
-From the other machine, check `http://192.168.1.50:8000/health`. If needed,
-allow inbound TCP port 8000 from that machine in the Docker host's firewall.
-Vision does not authenticate requests; use a trusted network and do not forward
-the port to the internet.
-
-### Test object detection on a saved snapshot
-
-With `homeapp-vision` running on an AMD64 Docker host, run from the repository
-root as a user with Docker access:
-
-```bash
-bash vision/test-snapshot.sh "$HOME/camera-test.jpg"
-```
-
-If Docker requires sudo, run `sudo bash vision/test-snapshot.sh "$HOME/camera-test.jpg"`
-so the shell expands your home directory before switching users.
-The input defaults to `~/camera-test.jpg` on the Docker host. The first run
-uses a temporary Ultralytics CPU container to export pretrained YOLO11n
-(AGPL-3.0) to ONNX. This needs internet access and several GB of free disk.
-The model stays in the Vision container until it is recreated. Only Vision
-receives the snapshot; the exporter never sees it. No rebuild or restart is needed.
-
-The script prints CPU inference time, labels and confidence scores, and replaces
-`camera-detected.jpg` beside the input with the annotated JPEG. Zero detections
-means no boxes met the 25% threshold. When using SSH, retrieve the result
-from a local terminal with `scp user@host:camera-detected.jpg .`.
+HomeApp runs independently of Vision. See the [Vision setup guide](vision/README.md)
+to build the separate Docker image, start it and verify runtime connectivity.
 
 ## Schedule dashboard reminders
 
