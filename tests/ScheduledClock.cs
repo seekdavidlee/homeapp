@@ -3,11 +3,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
 
-internal sealed class ScheduledClock(DateTimeOffset start) : TimeProvider
+internal sealed class ScheduledClock(DateTimeOffset start, TimeZoneInfo? timeZone = null) : TimeProvider
 {
     private readonly Channel<ScheduledTimer> timers = Channel.CreateUnbounded<ScheduledTimer>();
     private long elapsed;
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    public override TimeZoneInfo LocalTimeZone => timeZone ?? TimeZoneInfo.Utc;
     public override DateTimeOffset GetUtcNow() => start.AddTicks(GetTimestamp());
     public override long GetTimestamp() => Interlocked.Read(ref elapsed);
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;

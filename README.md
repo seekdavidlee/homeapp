@@ -118,6 +118,14 @@ HomeApp fetches the feed server-side on enable or replacement, and then every
 agenda may be out of date. Events are held in memory only, and changing or
 removing the address discards the previous agenda.
 
+When visitors are over, use **Calendar privacy timer** on the Calendar page.
+Enter how many minutes to hide the dashboard calendar and choose **Hide now**,
+or pick a one-time start date and time in the displayed server time zone and
+choose **Schedule hide**. The timer survives a HomeApp restart. The calendar
+returns automatically if it is enabled in settings. Choose **Cancel schedule**
+before the start or **Show calendar now** to end a hide early. The timer does
+not change the saved calendar address or stop server-side feed updates.
+
 On `/dashboard`, **Today** includes ongoing and all-day events, with the time
 on the left and the title on the right. **Upcoming** shows events over the next
 seven days in the server's local time, one per row with the weekday, start time
