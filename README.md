@@ -93,6 +93,28 @@ allow inbound TCP port 8000 from that machine in the Docker host's firewall.
 Vision does not authenticate requests; use a trusted network and do not forward
 the port to the internet.
 
+### Test object detection on a saved snapshot
+
+With `homeapp-vision` running on an AMD64 Docker host, run from the repository
+root as a user with Docker access:
+
+```bash
+bash vision/test-snapshot.sh "$HOME/camera-test.jpg"
+```
+
+If Docker requires sudo, run `sudo bash vision/test-snapshot.sh "$HOME/camera-test.jpg"`
+so the shell expands your home directory before switching users.
+The input defaults to `~/camera-test.jpg` on the Docker host. The first run
+uses a temporary Ultralytics CPU container to export pretrained YOLO11n
+(AGPL-3.0) to ONNX. This needs internet access and several GB of free disk.
+The model stays in the Vision container until it is recreated. Only Vision
+receives the snapshot; the exporter never sees it. No rebuild or restart is needed.
+
+The script prints CPU inference time, labels and confidence scores, and replaces
+`camera-detected.jpg` beside the input with the annotated JPEG. Zero detections
+means no boxes met the 25% threshold. When using SSH, retrieve the result
+from a local terminal with `scp user@host:camera-detected.jpg .`.
+
 ## Configure dashboard storage and network access
 
 For `dotnet run`, put optional settings in `.env` in the project root.
