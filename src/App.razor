@@ -13,6 +13,8 @@
 @page "/reminders"
 @page "/calendar"
 @using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components.Forms
+@inject Configuration Configuration
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -33,6 +35,13 @@
             </MainNavigation>
             <div>
                 <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : "Settings")</h1></div></header>
+                @if (!WeatherPage && Configuration.AuthPin is not null)
+                {
+                    <form class="pin-sign-out" method="post" action="/sign-out" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button type="submit">Sign out</button>
+                    </form>
+                }
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
                 @if (WeatherPage)
                 {

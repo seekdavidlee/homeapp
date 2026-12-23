@@ -45,7 +45,8 @@ internal sealed class Configuration : IConfiguration
 
             var localValue = ReadEnvValue(envLines.Value, key);
             if (localValue is not null)
-                return string.IsNullOrWhiteSpace(localValue) ? null : localValue;
+                return key is "HOMEAPP_AUTH_PIN" or "HOMEAPP_AUTH_SESSION_HOURS" ||
+                    !string.IsNullOrWhiteSpace(localValue) ? localValue : null;
 
             return remote?.GetValueOrDefault(key);
         }
@@ -58,6 +59,19 @@ internal sealed class Configuration : IConfiguration
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
         DashboardPort = portOverride ?? (ReadSetting("PORT") is { } port ? ParsePort(port, "PORT") : 5180);
+        var pin = ReadSetting("HOMEAPP_AUTH_PIN");
+        if (!string.IsNullOrEmpty(pin))
+        {
+            if (!PinAuthentication.IsPin(pin))
+                throw new InvalidDataException("Set HOMEAPP_AUTH_PIN to 4–6 ASCII digits, or leave it empty.");
+            AuthPin = pin;
+            if (ReadSetting("HOMEAPP_AUTH_SESSION_HOURS") is { } hours)
+            {
+                if (!int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
+                    throw new InvalidDataException("Set HOMEAPP_AUTH_SESSION_HOURS to a positive whole number of hours.");
+                AuthSessionLifetime = TimeSpan.FromHours(value);
+            }
+        }
         WeatherCacheDuration = ReadSetting("HOMEAPP_WEATHER_CACHE_MINUTES") is { } weatherCacheMinutes
             ? ParseWeatherCacheDuration(weatherCacheMinutes)
             : DefaultWeatherCacheDuration;
@@ -71,6 +85,8 @@ internal sealed class Configuration : IConfiguration
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
     internal int DashboardPort { get; }
+    internal string? AuthPin { get; }
+    internal TimeSpan AuthSessionLifetime { get; } = TimeSpan.FromHours(24);
     internal TimeSpan WeatherCacheDuration { get; }
     public string DataRoot { get; }
 
