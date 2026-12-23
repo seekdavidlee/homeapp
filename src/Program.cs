@@ -59,6 +59,7 @@ internal partial class Program
             client.Timeout = TimeSpan.FromSeconds(10);
         }).RemoveAllLoggers();
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<DashboardCalendarPrivacy>();
         builder.Services.AddHttpClient(nameof(DashboardCalendarFeed), client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);

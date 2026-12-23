@@ -346,6 +346,7 @@ public sealed class DashboardWeatherTests
         store.Initialize();
         if (preferences is not null) store.SaveWeatherPreferences(preferences);
         var services = new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
+            .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
             .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                 clock, cacheDuration ?? Configuration.DefaultWeatherCacheDuration))
@@ -493,6 +494,10 @@ public sealed class DashboardWeatherTests
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
         internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
+
+        internal Task ClickAsync(int id, string name) =>
+            DispatchAsync(id, "button", "onclick", EventArgs.Empty,
+                attributes => attributes.Any(frame => frame.AttributeName == "name" && Equals(frame.AttributeValue, name)));
 
         internal Task InputAsync(int id, string eventName, string attribute, string match, object value) =>
             DispatchAsync(id, "input", eventName, new ChangeEventArgs { Value = value },
