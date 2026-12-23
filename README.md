@@ -55,6 +55,11 @@ Open a camera's details from **Device integrations** for camera controls.
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
+## Start the optional HomeApp Vision service on Ubuntu
+
+HomeApp runs independently of Vision. See the [Vision setup guide](vision/README.md)
+to build the separate Docker image, start it and verify runtime connectivity.
+
 ## Schedule dashboard reminders
 
 Select **Reminders** in the main sidebar to add, edit, or remove a reminder. Choose a
