@@ -12,6 +12,53 @@ public sealed class ConfigurationTests
     public void Cleanup() => File.Delete(_envPath);
 
     [TestMethod]
+    [DataRow("0001")]
+    [DataRow("00001")]
+    [DataRow("000001")]
+    public async Task DotEnvPreservesPinDigitsAndDefaultLifetime(string pin)
+    {
+        File.WriteAllText(_envPath, $"HOMEAPP_AUTH_PIN={pin}");
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, _ => null, client);
+        Assert.AreEqual(pin, config.AuthPin);
+        Assert.AreEqual(TimeSpan.FromHours(24), config.AuthSessionLifetime);
+    }
+
+    [TestMethod]
+    [DataRow("HOMEAPP_AUTH_PIN", "123")]
+    [DataRow("HOMEAPP_AUTH_PIN", "1234567")]
+    [DataRow("HOMEAPP_AUTH_PIN", "١٢٣٤")]
+    [DataRow("HOMEAPP_AUTH_PIN", "12a4")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "-1")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "0")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "1.5")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "2147483647")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "256204779")]
+    public async Task InvalidAuthenticationSettingsFailWithoutExposingThePin(string key, string value)
+    {
+        using var client = new HttpClient();
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            Configuration.LoadAsync(_envPath, setting => setting == key ? value :
+                setting == "HOMEAPP_AUTH_PIN" ? "0012" : null, client));
+        StringAssert.Contains(error.Message, key);
+        if (key == "HOMEAPP_AUTH_PIN") Assert.IsFalse(error.Message.Contains(value, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task AcceptsLargestRepresentableWholeHourSession()
+    {
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, key => key switch
+        {
+            "HOMEAPP_AUTH_PIN" => "0012",
+            "HOMEAPP_AUTH_SESSION_HOURS" => "256204778",
+            _ => null
+        }, client);
+        Assert.AreEqual(TimeSpan.FromHours(256204778), config.AuthSessionLifetime);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task GivenOnlyConfigFile_WhenStarted_LoadsRemoteSettings(bool useProcessEnvironment)

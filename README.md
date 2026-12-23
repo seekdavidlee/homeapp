@@ -174,8 +174,36 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   interval in whole minutes (`1`–`71582`, default `30`).
 
 For direct LAN access with .NET, set both network options and use the
-configured hostname or IP address in your browser. The dashboard has no
-login and uses unencrypted HTTP. Allow access only from trusted clients.
+configured hostname or IP address in your browser. Allow access only from
+trusted clients.
+
+## Require a PIN on the trusted LAN
+
+Set these in `.env`, or pass that file to Docker using `--env-file .env`
+as shown below:
+
+```dotenv
+HOMEAPP_AUTH_PIN=
+HOMEAPP_AUTH_SESSION_HOURS=24
+```
+
+Replace the empty PIN with 4–6 digits. Leading zeros count. An empty or
+omitted PIN leaves authentication disabled; the optional session lifetime is
+in whole positive hours and defaults to 24 when omitted. Sign in again after
+the session expires, after signing out, or after restarting HomeApp. The
+session does not extend with activity. To end it early, open **Settings** and
+select **Sign out** at the top.
+
+`/dashboard` remains public, including its live camera feeds, sound, and
+calendar. A live wall display keeps running when a PIN session expires or
+signs out in another tab. Anyone who can reach it can see its contents. All
+other HomeApp pages (including `/`), settings, and recording media require
+sign-in when a PIN is configured. The sign-in flow and resources needed for
+the wall display remain accessible.
+
+HTTP exposes both the PIN and session cookie to interception. Publish
+HomeApp only on a trusted LAN; do not forward its port or expose it to the
+internet. Keep the PIN and `.env` out of version control.
 
 ## Load settings from Azure Blob Storage
 
@@ -410,16 +438,17 @@ your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
 host's LAN IP, not the camera's IP:
 
 ```bash
-docker run --rm --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
   -p 192.0.2.10:5180:5180 -v homeapp-data:/data homeapp
 ```
 
-Open `http://<docker-host-ip>:5180/` for live video. Select a camera name to open
-its details and use **Save snapshot**.
+Open `http://<docker-host-ip>:5180/dashboard` for the public wall display.
+Open `http://<docker-host-ip>:5180/` for the main app and sign in if you set a
+PIN. Select a camera name to open its details and use **Save snapshot**.
 For HTTP on the LAN, use a browser that supports H.264 playback through
 Media Source Extensions. Playback may start a few seconds behind live
 while the browser buffers video. Snapshots download as JPEGs to the viewing
-device. The dashboard has no login and HTTP is unencrypted. Only expose
+device. `/dashboard` has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
 
 ## Run automated tests

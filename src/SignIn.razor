@@ -1,0 +1,39 @@
+@using Microsoft.AspNetCore.Components.Forms
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in | HomeApp</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+</head>
+<body>
+    <main class="panel pin-sign-in">
+        <form method="post" action="/sign-in">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+            <label for="pin">PIN</label>
+            <input id="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{4,6}"
+                   minlength="4" maxlength="6" autocomplete="current-password" required autofocus />
+            <div class="pin-keypad" role="group" aria-label="PIN keypad" hidden>
+                @foreach (var digit in "1234567890")
+                {
+                    <button type="button" data-pin-digit="@digit">@digit</button>
+                }
+                <button type="button" data-pin-delete>Delete</button>
+            </div>
+            @if (Error is not null)
+            {
+                <p role="alert" class="warning">@Error</p>
+            }
+            <button type="submit">Sign in</button>
+        </form>
+    </main>
+    <script src="/pin.js" defer></script>
+</body>
+</html>
+
+@code {
+    [Parameter] public string ReturnUrl { get; set; } = "/";
+    [Parameter] public string? Error { get; set; }
+}
