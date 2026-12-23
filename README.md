@@ -531,9 +531,10 @@ branch without opening a pull request.
 
 Run `/create-pull-request` to open a pull request from a branch in this
 repository named `release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging
-it runs Release Promotion. The workflow builds and smoke-tests the Docker
-image from the merged commit, publishes it to GitHub Container Registry as
-`ghcr.io/<owner>/<repository>:1.2.3`, and creates the GitHub Release `1.2.3`.
+it runs Release Promotion. The workflow builds the Docker image from the merged
+commit and smoke-tests its `/dashboard` page before publishing the image to
+GitHub Container Registry as `ghcr.io/<owner>/<repository>:1.2.3` and creating the
+GitHub Release `1.2.3`.
 The release includes a `deployment-manifest.json` with the exact image digest.
 
 The workflow uses the built-in `GITHUB_TOKEN` to publish the release and
