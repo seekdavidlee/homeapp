@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Net;
+using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -6,7 +8,10 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
@@ -34,10 +39,15 @@ public sealed class PinAuthenticationTests
         Assert.AreEqual("/sign-in?returnUrl=%2F", root.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Redirect, (await host.Client.GetAsync("/settings/weather")).StatusCode);
         foreach (var path in new[] { "/future-feature", "/recordings/thumbnail/example",
-            "/recordings/video/example/0", "/recordings.js", "/dashboard/extra" })
+            "/recordings/video/example/0", "/recordings.js", "/dashboard/extra", "/future-feature?wall=1" })
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.Client.GetAsync(path)).StatusCode, path);
 
-        var wall = await host.Client.GetStringAsync("/dashboard");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/dashboard");
+        request.Headers.Accept.ParseAdd("text/html; blazor-enhanced-nav=on");
+        using var response = await host.Client.SendAsync(request);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsFalse(response.Headers.Contains("blazor-enhanced-nav"));
+        var wall = await response.Content.ReadAsStringAsync();
         StringAssert.Contains(wall, "Full-width dashboard");
         StringAssert.Contains(wall, "<!--Blazor:");
         Assert.IsFalse(wall.Contains("Sign out", StringComparison.Ordinal));
@@ -48,9 +58,55 @@ public sealed class PinAuthenticationTests
         Assert.AreEqual(HttpStatusCode.OK, (await host.Client.GetAsync("/classic.wav")).StatusCode);
         Assert.AreEqual(HttpStatusCode.OK, (await host.Client.GetAsync("/doorbell.wav")).StatusCode);
         Assert.AreEqual(HttpStatusCode.OK, (await host.Client.GetAsync("/_blazor/initializers")).StatusCode);
-        using var negotiate = await host.Client.PostAsync("/_blazor/negotiate?negotiateVersion=1", null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await host.Client.PostAsync("/_blazor/negotiate?negotiateVersion=1", null)).StatusCode);
+        using var negotiate = await host.Client.PostAsync("/_blazor/negotiate?wall=1&negotiateVersion=1", null);
         Assert.AreEqual(HttpStatusCode.OK, negotiate.StatusCode);
         StringAssert.Contains(await negotiate.Content.ReadAsStringAsync(), "WebSockets");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PrivateLiveConnectionEndsWithoutInterruptingTheWall(bool expire)
+    {
+        await using var host = await TestHost.StartAsync("0042", "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var cancellation = timeout.Token;
+        using var signIn = await host.SignInAsync("0042");
+        Assert.AreEqual(HttpStatusCode.Redirect, signIn.StatusCode);
+
+        var wall = await host.Client.GetStringAsync("/dashboard", cancellation);
+        StringAssert.Contains(wall, """builder.withUrl("/_blazor?wall=1")""");
+        using var wallCircuit = await host.OpenCircuitAsync(PinAuthentication.WallHubUrl, cancellation);
+        await wallCircuit.StartAsync(host.Client.BaseAddress!, "/dashboard", wall, cancellation);
+        await wallCircuit.NextRenderAsync(cancellation);
+
+        using var privateCircuit = await host.OpenCircuitAsync("/_blazor", cancellation);
+        var privatePage = await host.Client.GetStringAsync("/", cancellation);
+        var privateId = await privateCircuit.StartAsync(host.Client.BaseAddress!, "/", privatePage, cancellation);
+        await privateCircuit.NextRenderAsync(cancellation);
+
+        if (expire)
+            host.Clock.Advance(TimeSpan.FromHours(1));
+        else
+        {
+            using var form = Form(await host.Client.GetStringAsync("/settings", cancellation));
+            using var logout = await host.Client.PostAsync("/sign-out", form, cancellation);
+            Assert.AreEqual(HttpStatusCode.Redirect, logout.StatusCode);
+        }
+
+        await privateCircuit.WaitForDisconnectAsync(cancellation);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await host.Client.PostAsync("/_blazor/negotiate?negotiateVersion=1", null, cancellation)).StatusCode);
+        host.Services.GetRequiredService<DeviceStore>().SaveDashboardReminder(
+            null, "Still live", host.Clock.GetLocalNow().DayOfWeek, null);
+        while ((await wallCircuit.NextRenderAsync(cancellation)).AsSpan().IndexOf("Still live"u8) < 0) { }
+
+        using var newSignIn = await host.SignInAsync("0042");
+        Assert.AreEqual(HttpStatusCode.Redirect, newSignIn.StatusCode);
+        using var newCircuit = await host.OpenCircuitAsync("/_blazor", cancellation);
+        Assert.IsFalse(await newCircuit.ReconnectAsync(privateId, cancellation));
     }
 
     [TestMethod]
@@ -156,10 +212,10 @@ public sealed class PinAuthenticationTests
         return Convert.FromBase64String(json.RootElement.GetProperty("descriptor").GetString()!);
     }
 
-    private sealed class TestHost(WebApplication app, DirectoryInfo directory, TestClock clock) : IAsyncDisposable
+    private sealed class TestHost(WebApplication app, DirectoryInfo directory, FakeTimeProvider clock) : IAsyncDisposable
     {
         internal CookieContainer Cookies { get; } = new();
-        internal TestClock Clock { get; } = clock;
+        internal FakeTimeProvider Clock { get; } = clock;
         internal IServiceProvider Services => app.Services;
         internal HttpClient Client { get; private set; } = null!;
 
@@ -179,7 +235,7 @@ public sealed class PinAuthenticationTests
                 ApplicationName = typeof(Program).Assembly.GetName().Name,
                 ContentRootPath = AppContext.BaseDirectory
             });
-            var clock = new TestClock();
+            var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
             builder.Services.AddSingleton<TimeProvider>(clock);
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
             var app = Program.BuildApp(builder, configuration);
@@ -208,6 +264,31 @@ public sealed class PinAuthenticationTests
             return await Client.PostAsync("/sign-in", form);
         }
 
+        internal async Task<LiveCircuit> OpenCircuitAsync(string hub, CancellationToken cancellation)
+        {
+            var protocol = Services.GetServices<IHubProtocol>().Single(protocol => protocol.Name == "blazorpack");
+            var endpoint = new UriBuilder(new Uri(Client.BaseAddress!, hub)) { Scheme = "ws" }.Uri;
+            var socket = new ClientWebSocket();
+            socket.Options.Cookies = Cookies;
+            try
+            {
+                await socket.ConnectAsync(endpoint, cancellation);
+                var handshake = new ArrayBufferWriter<byte>();
+                HandshakeProtocol.WriteRequestMessage(new(protocol.Name, protocol.Version), handshake);
+                await socket.SendAsync(handshake.WrittenMemory, WebSocketMessageType.Text, true, cancellation);
+                var circuit = new LiveCircuit(socket, protocol);
+                var response = await circuit.ReceiveAsync(cancellation);
+                Assert.IsTrue(HandshakeProtocol.TryParseResponseMessage(ref response, out var result));
+                Assert.IsNull(result.Error);
+                return circuit;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
         public async ValueTask DisposeAsync()
         {
             Client?.Dispose();
@@ -217,11 +298,95 @@ public sealed class PinAuthenticationTests
         }
     }
 
-    private sealed class TestClock : TimeProvider
+    private sealed class LiveCircuit(ClientWebSocket socket, IHubProtocol protocol) : IInvocationBinder, IDisposable
     {
-        private readonly DateTimeOffset start = DateTimeOffset.UtcNow;
-        private long elapsed;
-        public override DateTimeOffset GetUtcNow() => start.AddTicks(Interlocked.Read(ref elapsed));
-        internal void Advance(TimeSpan duration) => Interlocked.Add(ref elapsed, duration.Ticks);
+        private readonly Queue<HubMessage> messages = new();
+
+        internal async Task<string> StartAsync(Uri baseAddress, string path, string html, CancellationToken cancellation)
+        {
+            var marker = Regex.Match(html, "<!--Blazor:(.*?)-->");
+            Assert.IsTrue(marker.Success);
+            var response = await InvokeAsync(new InvocationMessage("start", "StartCircuit",
+                [baseAddress.AbsoluteUri, new Uri(baseAddress, path).AbsoluteUri, $"[{marker.Groups[1].Value}]", ""]),
+                cancellation);
+            Assert.IsInstanceOfType<string>(response);
+            return (string)response;
+        }
+
+        internal async Task<bool> ReconnectAsync(string id, CancellationToken cancellation) =>
+            (bool)(await InvokeAsync(new InvocationMessage("reconnect", "ConnectCircuit", [id]), cancellation))!;
+
+        private async Task<object?> InvokeAsync(InvocationMessage invocation, CancellationToken cancellation)
+        {
+            await SendAsync(invocation, cancellation);
+            var completion = await WaitForAsync<CompletionMessage>(message => message.InvocationId == invocation.InvocationId,
+                cancellation);
+            Assert.IsNull(completion.Error, completion.Error);
+            return completion.Result;
+        }
+
+        internal async Task<byte[]> NextRenderAsync(CancellationToken cancellation)
+        {
+            var render = await WaitForAsync<InvocationMessage>(message => message.Target == "JS.RenderBatch", cancellation);
+            await SendAsync(new InvocationMessage("OnRenderCompleted", [render.Arguments[0], null]), cancellation);
+            return (byte[])render.Arguments[1]!;
+        }
+
+        private Task SendAsync(InvocationMessage invocation, CancellationToken cancellation) =>
+            socket.SendAsync(protocol.GetMessageBytes(invocation), WebSocketMessageType.Binary, true, cancellation).AsTask();
+
+        private async Task<T> WaitForAsync<T>(Func<T, bool> predicate, CancellationToken cancellation) where T : HubMessage
+        {
+            while (true)
+            {
+                for (var pending = messages.Count; pending > 0; pending--)
+                {
+                    var message = messages.Dequeue();
+                    if (message is T match && predicate(match)) return match;
+                    messages.Enqueue(message);
+                }
+
+                var payload = await ReceiveAsync(cancellation);
+                Assert.IsFalse(payload.IsEmpty, "The connection closed before the expected hub message.");
+                while (protocol.TryParseMessage(ref payload, this, out var message))
+                {
+                    if (message is InvocationMessage { Target: "JS.Error" } error)
+                        Assert.Fail($"Blazor circuit failed: {error.Arguments[0]}");
+                    messages.Enqueue(message);
+                }
+            }
+        }
+
+        internal async Task WaitForDisconnectAsync(CancellationToken cancellation)
+        {
+            try
+            {
+                while (!(await ReceiveAsync(cancellation)).IsEmpty) { }
+            }
+            catch (WebSocketException error) when (error.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely) { }
+        }
+
+        internal async Task<ReadOnlySequence<byte>> ReceiveAsync(CancellationToken cancellation)
+        {
+            var payload = new ArrayBufferWriter<byte>();
+            ValueWebSocketReceiveResult message;
+            do
+            {
+                message = await socket.ReceiveAsync(payload.GetMemory(4096), cancellation);
+                payload.Advance(message.Count);
+            } while (!message.EndOfMessage);
+            return new(payload.WrittenMemory);
+        }
+
+        public Type GetReturnType(string invocationId) => invocationId == "start" ? typeof(string) : typeof(bool);
+        public Type GetStreamItemType(string streamId) => throw new NotSupportedException();
+        public IReadOnlyList<Type> GetParameterTypes(string methodName) => methodName switch
+        {
+            "JS.RenderBatch" => [typeof(long), typeof(byte[])],
+            "JS.Error" => [typeof(string)],
+            _ => []
+        };
+
+        public void Dispose() => socket.Dispose();
     }
 }

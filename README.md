@@ -195,10 +195,11 @@ session does not extend with activity. To end it early, open **Settings** and
 select **Sign out** at the top.
 
 `/dashboard` remains public, including its live camera feeds, sound, and
-calendar. Anyone who can reach it can see its contents. All other HomeApp
-pages (including `/`), settings, and recording media require sign-in when a
-PIN is configured. The sign-in flow and resources needed for the wall display
-remain accessible.
+calendar. A live wall display keeps running when a PIN session expires or
+signs out in another tab. Anyone who can reach it can see its contents. All
+other HomeApp pages (including `/`), settings, and recording media require
+sign-in when a PIN is configured. The sign-in flow and resources needed for
+the wall display remain accessible.
 
 HTTP exposes both the PIN and session cookie to interception. Publish
 HomeApp only on a trusted LAN; do not forward its port or expose it to the

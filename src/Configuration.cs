@@ -7,6 +7,7 @@ internal sealed class Configuration : IConfiguration
 {
     internal static readonly TimeSpan DefaultWeatherCacheDuration = TimeSpan.FromMinutes(30);
     private const int MaxWeatherCacheMinutes = (int)((uint.MaxValue - 1) / 60_000);
+    private const int MaxAuthSessionHours = (int)(long.MaxValue / TimeSpan.TicksPerHour);
 
     internal static async Task<Configuration> LoadAsync(string[] args)
     {
@@ -67,8 +68,9 @@ internal sealed class Configuration : IConfiguration
             AuthPin = pin;
             if (ReadSetting("HOMEAPP_AUTH_SESSION_HOURS") is { } hours)
             {
-                if (!int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
-                    throw new InvalidDataException("Set HOMEAPP_AUTH_SESSION_HOURS to a positive whole number of hours.");
+                if (!int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ||
+                    value is < 1 or > MaxAuthSessionHours)
+                    throw new InvalidDataException($"Set HOMEAPP_AUTH_SESSION_HOURS to a whole number from 1 to {MaxAuthSessionHours}.");
                 AuthSessionLifetime = TimeSpan.FromHours(value);
             }
         }

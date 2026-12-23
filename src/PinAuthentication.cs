@@ -17,6 +17,7 @@ namespace HomeApp;
 internal sealed class PinAuthentication(Configuration configuration, TimeProvider clock, IMemoryCache cache)
 {
     internal const string SessionClaim = "homeapp-session";
+    internal const string WallHubUrl = "/_blazor?wall=1";
     private const string SignInPath = "/sign-in";
     private static readonly TimeSpan AttemptWindow = TimeSpan.FromMinutes(5);
     private static readonly HashSet<string> DashboardAssets = new(StringComparer.Ordinal)
@@ -46,7 +47,9 @@ internal sealed class PinAuthentication(Configuration configuration, TimeProvide
             options.Events.OnValidatePrincipal = context =>
             {
                 var auth = context.HttpContext.RequestServices.GetRequiredService<PinAuthentication>();
-                if (auth.GetSession(context.Principal) is null)
+                // The wall only issues and accepts public Blazor state, even in a signed-in browser.
+                if (IsWallPage(context.Request) || IsWallTransport(context.HttpContext) ||
+                    auth.GetSession(context.Principal) is null)
                     context.RejectPrincipal();
                 return Task.CompletedTask;
             };
@@ -65,9 +68,10 @@ internal sealed class PinAuthentication(Configuration configuration, TimeProvide
         var request = context.Request;
         var endpoint = context.GetEndpoint();
         var asset = endpoint?.Metadata.GetMetadata<StaticAssetDescriptor>();
-        var hub = request.Path.Value is "/_blazor" or "/_blazor/negotiate" or
-            "/_blazor/disconnect" or "/_blazor/initializers" &&
-            endpoint?.Metadata.GetMetadata<InteractiveServerRenderMode>() is not null;
+        var hub = IsHubTransport(context);
+        var publicBlazor = IsWallTransport(context) ||
+            (IsBlazorEndpoint(context) && request.Path.Value is "/_blazor/disconnect" or "/_blazor/initializers");
+        var wallPage = IsWallPage(request);
         var read = HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method);
         var publicAsset = asset is not null && DashboardAssets.Contains(
             asset.Properties.FirstOrDefault(property => property.Name == "label")?.Value ?? asset.Route);
@@ -76,10 +80,12 @@ internal sealed class PinAuthentication(Configuration configuration, TimeProvide
             context.Response.OnStarting(() =>
             {
                 context.Response.Headers.CacheControl = "no-store";
+                // Load the wall in its own document so it doesn't reuse a private Blazor connection.
+                if (wallPage) context.Response.Headers.Remove("blazor-enhanced-nav");
                 return Task.CompletedTask;
             });
-        if (session is null && !hub && !publicAsset &&
-            !(read && request.Path.Value is "/dashboard" or "/classic.wav") &&
+        if (session is null && !publicBlazor && !publicAsset &&
+            !wallPage && !(read && request.Path.Value == "/classic.wav") &&
             !(request.Path == SignInPath && (read || HttpMethods.IsPost(request.Method))))
         {
             if (read && endpoint?.Metadata.GetMetadata<ComponentTypeMetadata>() is not null)
@@ -107,6 +113,18 @@ internal sealed class PinAuthentication(Configuration configuration, TimeProvide
             await expiration;
         }
     }
+
+    internal static bool IsWallPage(HttpRequest request) =>
+        request.Path.Value == "/dashboard" && (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method));
+
+    private static bool IsBlazorEndpoint(HttpContext context) =>
+        context.GetEndpoint()?.Metadata.GetMetadata<InteractiveServerRenderMode>() is not null;
+
+    private static bool IsHubTransport(HttpContext context) =>
+        IsBlazorEndpoint(context) && context.Request.Path.Value is "/_blazor" or "/_blazor/negotiate";
+
+    private static bool IsWallTransport(HttpContext context) =>
+        IsHubTransport(context) && context.Request.Query["wall"] == "1";
 
     private async Task ExpireTransportAsync(DateTimeOffset expires, HttpContext context, CancellationToken cancellation)
     {

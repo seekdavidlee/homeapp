@@ -33,6 +33,8 @@ public sealed class ConfigurationTests
     [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "-1")]
     [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "0")]
     [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "1.5")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "2147483647")]
+    [DataRow("HOMEAPP_AUTH_SESSION_HOURS", "256204779")]
     public async Task InvalidAuthenticationSettingsFailWithoutExposingThePin(string key, string value)
     {
         using var client = new HttpClient();
@@ -41,6 +43,19 @@ public sealed class ConfigurationTests
                 setting == "HOMEAPP_AUTH_PIN" ? "0012" : null, client));
         StringAssert.Contains(error.Message, key);
         if (key == "HOMEAPP_AUTH_PIN") Assert.IsFalse(error.Message.Contains(value, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task AcceptsLargestRepresentableWholeHourSession()
+    {
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, key => key switch
+        {
+            "HOMEAPP_AUTH_PIN" => "0012",
+            "HOMEAPP_AUTH_SESSION_HOURS" => "256204778",
+            _ => null
+        }, client);
+        Assert.AreEqual(TimeSpan.FromHours(256204778), config.AuthSessionLifetime);
     }
 
     [TestMethod]

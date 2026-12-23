@@ -122,7 +122,15 @@
     {
         <script type="module" src="@Assets["recordings.js"]"></script>
     }
-    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    @if (Configuration.AuthPin is not null && PinAuthentication.IsWallPage(Context.Request))
+    {
+        <script src="@Assets["_framework/blazor.web.js"]" autostart="false"></script>
+        <script>Blazor.start({ circuit: { configureSignalR: builder => builder.withUrl("@PinAuthentication.WallHubUrl") } });</script>
+    }
+    else
+    {
+        <script src="@Assets["_framework/blazor.web.js"]"></script>
+    }
 </body>
 </html>
 
