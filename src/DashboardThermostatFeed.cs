@@ -80,7 +80,7 @@ internal sealed class DashboardThermostatFeed(DeviceStore store, Func<TccClient>
         string? error = null;
         try
         {
-            var results = await client.ReadAsync(username, password, clock.GetLocalNow(), cancellationToken);
+            var results = await client.ReadAsync(username, password, clock, cancellationToken);
             var updated = clock.GetUtcNow();
             foreach (var result in results)
             {

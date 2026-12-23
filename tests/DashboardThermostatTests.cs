@@ -87,7 +87,10 @@ public sealed class DashboardThermostatTests
         var clock = new ScheduledClock(start);
         var store = Open();
         store.SaveTccAccount("test-user", "test+password");
-        using var handler = new PortalHandler();
+        using var handler = new PortalHandler
+        {
+            DiscoveryResponse = attempt => attempt is >= 5 and <= 8 ? new(HttpStatusCode.ServiceUnavailable) : null,
+        };
         using var feed = new DashboardThermostatFeed(store, () => CreateClient(handler), clock,
             NullLogger<DashboardThermostatFeed>.Instance);
         var updates = Observe(feed);
@@ -120,41 +123,114 @@ public sealed class DashboardThermostatTests
             Assert.AreEqual(firstView, await Render(feed));
             Assert.AreEqual(5, handler.Requests);
 
-            var partial = await Advance();
+            await clock.Tick(TimeSpan.FromMinutes(5), limit.Token);
+            foreach (var seconds in new[] { 1, 2, 4 })
+                await clock.Tick(TimeSpan.FromSeconds(seconds), limit.Token);
+            var partial = await updates.ReadAsync(limit.Token);
             Assert.IsNull(partial.Error);
             Assert.AreEqual(new ThermostatStatus(1, "Downstairs", new(71, "F", null, TccMode.Heat, TccActivity.Heating),
-                start.AddMinutes(5)), partial.Devices[0]);
+                start.AddMinutes(5).AddSeconds(7)), partial.Devices[0]);
             Assert.AreEqual(first.Devices[1] with { Stale = true }, partial.Devices[1]);
             var partialView = await Render(feed);
             StringAssert.Contains(partialView, "aria-label=\"Activity: Heating\"");
             StringAssert.Contains(partialView, "Stale");
             Assert.AreEqual(1, handler.SignIns);
+            Assert.AreEqual(11, handler.Requests);
 
-            var expired = await Advance();
-            Assert.IsNotNull(expired.Error);
-            Assert.AreEqual(partial.Devices[0] with { Stale = true }, expired.Devices[0]);
-            Assert.AreEqual(partial.Devices[1], expired.Devices[1]);
-
-            var recovered = await Advance();
+            await clock.Tick(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(7), limit.Token);
+            await clock.Tick(TimeSpan.FromSeconds(1), limit.Token);
+            var recovered = await updates.ReadAsync(limit.Token);
             Assert.IsNull(recovered.Error);
-            Assert.IsTrue(recovered.Devices.All(device => !device.Stale && device.Updated == start.AddMinutes(15)));
+            Assert.IsTrue(recovered.Devices.All(device => !device.Stale && device.Updated == start.AddMinutes(10).AddSeconds(1)));
             Assert.AreEqual(new TccReading(71, "F", null, TccMode.Cool), recovered.Devices[0].Reading);
             var recoveredView = await Render(feed);
             StringAssert.Contains(recoveredView, "aria-label=\"Mode: Cool\"");
             StringAssert.Contains(recoveredView, "aria-label=\"Activity: Unavailable\"");
             Assert.IsFalse(recoveredView.Contains("Activity: Heating", StringComparison.Ordinal));
             Assert.AreEqual(2, handler.SignIns);
+
+            await clock.Tick(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1), limit.Token);
+            foreach (var seconds in new[] { 1, 2, 4 })
+                await clock.Tick(TimeSpan.FromSeconds(seconds), limit.Token);
+            var failed = await updates.ReadAsync(limit.Token);
+            Assert.AreEqual(DashboardThermostatFeed.RefreshError, failed.Error);
+            CollectionAssert.AreEqual(recovered.Devices.Select(device => device with { Stale = true }).ToArray(),
+                failed.Devices.ToArray());
+
+            await clock.Tick(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(7), limit.Token);
+            var nextPoll = await updates.ReadAsync(limit.Token);
+            Assert.IsNull(nextPoll.Error);
+            Assert.IsTrue(nextPoll.Devices.All(device => !device.Stale));
         }
         finally
         {
             await feed.StopAsync(limit.Token);
         }
+    }
 
-        async Task<ThermostatSnapshot> Advance()
+    [TestMethod]
+    public async Task DiscoveryRetriesTransientFailuresWithoutRepeatingSignIn()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new ScheduledClock(DateTimeOffset.UnixEpoch);
+        using var handler = new PortalHandler
         {
-            await clock.Tick(TimeSpan.FromMinutes(5), limit.Token);
-            return await updates.ReadAsync(limit.Token);
-        }
+            DiscoveryResponse = attempt => attempt switch
+            {
+                1 => throw new HttpRequestException("Temporary connection failure."),
+                2 => throw new TaskCanceledException("Request timed out."),
+                _ => new(HttpStatusCode.OK) { Content = new StringContent("""[{"Devices":[{"DeviceID":1,"Name":"Downstairs"}]}]""") },
+            },
+        };
+        using var client = CreateClient(handler);
+
+        var read = client.ReadAsync("test-user", "test+password", clock, limit.Token);
+        await clock.Tick(TimeSpan.FromSeconds(1), limit.Token);
+        await clock.Tick(TimeSpan.FromSeconds(2), limit.Token);
+        Assert.IsNotNull((await read.WaitAsync(limit.Token)).Single().Reading);
+        Assert.AreEqual(1, handler.SignIns);
+        Assert.AreEqual(6, handler.Requests);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized, null, HttpStatusCode.Unauthorized)]
+    [DataRow(HttpStatusCode.Found, "/portal/Error/TooManyAttempts", HttpStatusCode.TooManyRequests)]
+    [DataRow(HttpStatusCode.Found, null, HttpStatusCode.Unauthorized)]
+    public async Task RejectedOrRateLimitedSignInDoesNotRetry(HttpStatusCode status, string? location, HttpStatusCode expected)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new ScheduledClock(DateTimeOffset.UnixEpoch);
+        using var handler = new PortalHandler
+        {
+            SignInResponse = () => new(status) { Headers = { Location = location is null ? null : new Uri(location, UriKind.Relative) } },
+            DiscoveryResponse = _ => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>Sign in</html>", null, "text/html"),
+            },
+        };
+        using var client = CreateClient(handler);
+
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            client.ReadAsync("test-user", "test+password", clock, limit.Token).WaitAsync(limit.Token));
+        Assert.AreEqual(expected, error.StatusCode);
+        Assert.AreEqual(1, handler.SignIns);
+        Assert.AreEqual(location is null && status == HttpStatusCode.Found ? 3 : 2, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task CancellationStopsPendingRetry()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var poll = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        var clock = new ScheduledClock(DateTimeOffset.UnixEpoch);
+        using var handler = new PortalHandler { DiscoveryResponse = _ => new(HttpStatusCode.ServiceUnavailable) };
+        using var client = CreateClient(handler);
+
+        var read = client.ReadAsync("test-user", "test+password", clock, poll.Token);
+        await clock.WaitForDelay(TimeSpan.FromSeconds(1), limit.Token);
+        poll.Cancel();
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => read.WaitAsync(limit.Token));
+        Assert.AreEqual(3, handler.Requests);
     }
 
     private DeviceStore Open()
@@ -191,6 +267,8 @@ public sealed class DashboardThermostatTests
     {
         internal int Requests { get; private set; }
         internal int SignIns { get; private set; }
+        internal Func<HttpResponseMessage>? SignInResponse { get; init; }
+        internal Func<int, HttpResponseMessage?>? DiscoveryResponse { get; init; }
         private int polls;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -205,13 +283,14 @@ public sealed class DashboardThermostatTests
                 Assert.AreEqual(username, form["UserName"].ToString());
                 Assert.AreEqual(password, form["Password"].ToString());
                 SignIns++;
-                return new(HttpStatusCode.Found);
+                return SignInResponse?.Invoke() ?? new(HttpStatusCode.Found);
             }
 
             Assert.AreEqual("XMLHttpRequest", request.Headers.GetValues("X-Requested-With").Single());
             if (path == "/portal/Location/GetLocationListData?page=1&filter=" && request.Method == HttpMethod.Post)
             {
                 polls++;
+                if (DiscoveryResponse?.Invoke(polls) is { } response) return response;
                 return polls == 3
                     ? new(HttpStatusCode.Found) { Headers = { Location = new Uri("/portal/", UriKind.Relative) } }
                     : Content($$"""[{"Devices":[{"DeviceID":1,"Name":"{{downstairs}}"}]},{"Devices":[{"DeviceID":"2","Name":"Upstairs"}]}]""");
