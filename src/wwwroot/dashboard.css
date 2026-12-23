@@ -72,6 +72,11 @@ select, button { border-radius: 8px; font: inherit; max-width: 100%; padding: 10
 select { border: 1px solid #384b58; background: #0e151b; }
 button { background: #72ebc8; color: #072920; font-weight: 600; border: none; }
 button:disabled { opacity: .45; cursor: not-allowed; }
+.pin-sign-in { margin: 2rem auto; width: min(24rem, calc(100% - 2rem)); }
+.pin-sign-in form { display: grid; gap: .75rem; }
+.pin-keypad:not([hidden]) { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.pin-keypad button { min-height: 44px; }
+.pin-keypad [data-pin-delete] { grid-column: span 2; }
 .action-buttons { display: flex; gap: 8px; }
 .action-buttons button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
 .action-buttons svg { width: 24px; height: 24px; }
@@ -96,8 +101,9 @@ a { color: #72ebc8; }
 .integrations nav a:hover, .integrations nav [aria-current] { background: #12352e; }
 .integrations nav small { margin: 20px 12px 0; }
 .integrations nav span { display: block; color: #a3b7c6; font-size: .8rem; }
-.integrations form, .integrations label { display: grid; gap: 8px; min-width: 0; }
-.integrations form { margin-top: 16px; gap: 18px; max-width: 620px; }
+.integrations form, .integrations label, .calendar-privacy-controls { display: grid; gap: 8px; min-width: 0; }
+.integrations form, .calendar-privacy-controls { margin-top: 16px; gap: 18px; max-width: 620px; }
+.integrations .pin-sign-out { justify-items: start; }
 .integrations form p { margin: 0; }
 .integrations form a { margin-left: 16px; }
 .integrations input { min-width: 0; border-radius: 8px; border: 1px solid #384b58; background: #0e151b; padding: 10px 14px; font: inherit; }
@@ -180,6 +186,29 @@ a { color: #72ebc8; }
 .integrations .monitor, .camera-wall .monitor { aspect-ratio: 16/9; }
 .integrations .badge { margin-left: 12px; }
 .integrations > div > section { margin-top: 16px; }
+.hvac-energy { max-width: 1050px; }
+.hvac-energy section { margin-block: 20px; }
+.hvac-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-block: 12px; }
+.hvac-periods { display: flex; flex-wrap: wrap; gap: 6px; }
+.hvac-periods button[aria-pressed="false"] { background: #0e151b; color: inherit; box-shadow: inset 0 0 0 1px #384b58; }
+.hvac-plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin-block: 12px; font-size: .8rem; }
+.hvac-plot > span { text-align: right; }
+.hvac-buckets { display: flex; gap: 2px; grid-area: 1 / 2 / span 2; height: 7rem; border-block: 1px solid #536775; }
+.hvac-slot { display: flex; flex: 1; min-width: 0; flex-direction: column-reverse; position: relative; }
+.hvac-axis { grid-column: 2; display: grid; column-gap: 2px; padding-top: 4px; }
+.hvac-axis span { grid-row: 1; }
+.hvac-zero { height: 2px; background: #a3b7c6; }
+.hvac-key { display: inline-flex; gap: 5px; align-items: center; margin-inline-end: 8px; }
+.hvac-key::before { content: ""; width: 1em; height: 1em; border: 1px solid #536775; }
+.hvac-slot .hvac-heating, .hvac-key.hvac-heating::before { background: #ff9a68; }
+.hvac-slot .hvac-cooling, .hvac-key.hvac-cooling::before { background: #74c8ff; }
+.hvac-slot.hvac-gap, .hvac-key.hvac-gap::before {
+    background: repeating-linear-gradient(135deg, transparent 0 4px, #384b58 4px 5px);
+}
+.hvac-temperature-point { position: absolute; left: 50%; width: .55rem; height: .55rem; translate: -50% 50%;
+    background: #72ebc8; border-radius: 50%; }
+.hvac-table { overflow-x: auto; }
+.hvac-table th, .hvac-table td { text-align: left; padding: 4px 10px 4px 0; }
 @media (860px < width <= 960px) {
     .camera-grid:has(> .rotating-camera + .dashboard-weather-summary) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

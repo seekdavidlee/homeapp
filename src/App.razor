@@ -13,6 +13,8 @@
 @page "/reminders"
 @page "/calendar"
 @using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components.Forms
+@inject Configuration Configuration
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -21,7 +23,7 @@
     <base href="/" />
     <link rel="icon" href="data:," />
     <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
-        "Dashboard | HomeApp")</title>
+        TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body>
@@ -33,6 +35,13 @@
             </MainNavigation>
             <div>
                 <header><div><small>HOMEAPP / SETTINGS</small><h1>@(WeatherPage ? "Weather" : "Settings")</h1></div></header>
+                @if (!WeatherPage && Configuration.AuthPin is not null)
+                {
+                    <form class="pin-sign-out" method="post" action="/sign-out" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button type="submit">Sign out</button>
+                    </form>
+                }
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
                 @if (WeatherPage)
                 {
@@ -101,9 +110,12 @@
     else
     {
         <main class="integrations">
-            <MainNavigation Current="Dashboard" />
+            <MainNavigation Current="Dashboard">
+                <a href="/dashboard" data-enhance-nav="false">Camera wall</a>
+            </MainNavigation>
             <div>
-                <Dashboard @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <HvacEnergyDashboard @rendermode="new InteractiveServerRenderMode()" />
             </div>
         </main>
     }
@@ -113,7 +125,15 @@
     {
         <script type="module" src="@Assets["recordings.js"]"></script>
     }
-    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    @if (Configuration.AuthPin is not null && PinAuthentication.IsWallPage(Context.Request))
+    {
+        <script src="@Assets["_framework/blazor.web.js"]" autostart="false"></script>
+        <script>Blazor.start({ circuit: { configureSignalR: builder => builder.withUrl("@PinAuthentication.WallHubUrl") } });</script>
+    }
+    else
+    {
+        <script src="@Assets["_framework/blazor.web.js"]"></script>
+    }
 </body>
 </html>
 

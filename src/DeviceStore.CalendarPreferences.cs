@@ -59,4 +59,31 @@ internal sealed partial class DeviceStore
         if (command.ExecuteNonQuery() != 0)
             DashboardCalendarChanged?.Invoke();
     }
+
+    internal CalendarPrivacyWindow? GetCalendarPrivacyWindow()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT StartsUtcTicks, EndsUtcTicks FROM DashboardCalendarPrivacy WHERE Singleton=1";
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? new(new(reader.GetInt64(0), TimeSpan.Zero), new(reader.GetInt64(1), TimeSpan.Zero)) : null;
+    }
+
+    internal void SaveCalendarPrivacyWindow(CalendarPrivacyWindow? window)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        if (window is null)
+            command.CommandText = "DELETE FROM DashboardCalendarPrivacy WHERE Singleton=1";
+        else
+        {
+            command.CommandText = """
+                INSERT INTO DashboardCalendarPrivacy (Singleton, StartsUtcTicks, EndsUtcTicks) VALUES (1, $start, $end)
+                ON CONFLICT (Singleton) DO UPDATE SET StartsUtcTicks=excluded.StartsUtcTicks, EndsUtcTicks=excluded.EndsUtcTicks
+                """;
+            command.Parameters.AddWithValue("$start", window.Start.UtcTicks);
+            command.Parameters.AddWithValue("$end", window.End.UtcTicks);
+        }
+        command.ExecuteNonQuery();
+    }
 }

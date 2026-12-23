@@ -17,7 +17,7 @@ dotnet run --project src/HomeApp.csproj
 ```
 
 Open <http://localhost:5180> on the same computer. No `.env` file or camera
-is required to start. Choose **Add a device** to [save your first camera](#manage-device-integrations).
+is required to start. Open **Device integrations** to [save your first camera](#manage-device-integrations).
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
 
 To listen on a different port, pass `--port` after the `dotnet run` separator
@@ -31,7 +31,7 @@ PORT=8080 dotnet run --project src/HomeApp.csproj
 Open <http://localhost:8080> for either example. `--port` takes precedence
 over `PORT`, and the default is `5180`.
 
-The dashboard keeps the main camera visible and cycles through the other
+The camera wall keeps the main camera visible and cycles through the other
 cameras by display name in a second tile. Choose **Set as main camera** on
 a saved camera's **Devices** page. Until you choose one, or if the chosen
 camera is deleted, the first camera by display name is used. With only one
@@ -46,13 +46,11 @@ the tile after the countdown ends, the cutoff still applies, but the
 dashboard waits for focus to leave before switching or skipping.
 In **Settings**, set the rotation interval to **10–60 seconds** (default **30**).
 Both settings are shared across dashboard sessions. Narrow screens stack the tiles.
-On the home page (`/`), select **Reconnect** if a connection fails, or select a
-camera name to open its details.
 
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
-<http://localhost:5180/dashboard>. Both views use the same saved cameras
-and stream preferences. On the full-width view, Tab to the rotating camera tile
-to pause it, and move focus away to resume.
+<http://localhost:5180/dashboard>, or select **Camera wall** in the home sidebar.
+Tab to the rotating camera tile to pause it, and move focus away to resume.
+Open a camera's details from **Device integrations** for camera controls.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
@@ -96,6 +94,29 @@ and uses the confirmed ZIP location's representative coordinates and time zone
 for forecasts. Advanced coordinate overrides are not sent to Open-Meteo and
 are reserved for official NWS alerts, which are not displayed yet.
 
+## Review HVAC runtime history
+
+The home page (`/`) charts heating and cooling runtime instead of showing live
+cameras. After you [save a Honeywell TCC account](#set-up-dashboard-thermostats),
+HomeApp saves thermostat readings in SQLite every five minutes even when no
+browser is open, using the same poll as the wall display. It records indoor
+temperature and units, available humidity, system mode and equipment activity.
+If dashboard weather is enabled, it also records available outdoor temperature
+from the shared forecast. History survives restarts and changing or removing the
+account does not erase it.
+
+Choose **Daily**, **Weekly** (starting Monday), or **Monthly**. The history date
+starts at today and selects the day, week, or month containing that date.
+Intervals use the HomeApp server's time zone. Select thermostats
+to compare their heating and cooling runtime on the same scale, and see outdoor
+temperature for the same intervals when available. Totals cover only intervals
+bounded by consecutive valid activity readings. No interval is inferred after
+the last reading or across a missed poll, an offline reading, or a restart.
+Hatching indicates missing or partial runtime coverage, not zero usage.
+
+Runtime estimates are based on thermostat readings. Five-minute sampling can
+miss short cycles.
+
 ## Set up the dashboard calendar
 
 The read-only calendar is off by default. In Google Calendar on a computer,
@@ -117,6 +138,14 @@ HomeApp fetches the feed server-side on enable or replacement, and then every
 15 minutes while enabled. If a refresh fails, the dashboard warns that the
 agenda may be out of date. Events are held in memory only, and changing or
 removing the address discards the previous agenda.
+
+When visitors are over, use **Calendar privacy timer** on the Calendar page.
+Enter how many minutes to hide the dashboard calendar and choose **Hide now**,
+or pick a one-time start date and time in the displayed server time zone and
+choose **Schedule hide**. The timer survives a HomeApp restart. The calendar
+returns automatically if it is enabled in settings. Choose **Cancel schedule**
+before the start or **Show calendar now** to end a hide early. The timer does
+not change the saved calendar address or stop server-side feed updates.
 
 On `/dashboard`, **Today** includes ongoing and all-day events, with the time
 on the left and the title on the right. **Upcoming** shows events over the next
@@ -148,37 +177,14 @@ indoor temperature in the unit reported by TCC, a droplet with the indoor
 humidity percentage, a square icon for the selected mode, and a round icon
 for whether the equipment was heating, cooling, or neither when polled.
 A dash for humidity or a question mark for mode or activity indicates an
-unavailable value. If a refresh fails, the last reading is marked
+unavailable value. For temporary failures, HomeApp retries within the poll
+up to three times, waiting 1, 2, and 4 seconds between attempts. A thermostat
+read that returns HTTP 429 waits 10 seconds before retrying; HomeApp still
+checks the other thermostats before that wait.
+If a refresh still fails, the last reading is marked
 **Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
 The cache is in memory only. If no account is saved, the dashboard is
 unchanged. HomeApp never sends thermostat control commands.
-
-### Check Honeywell TCC compatibility
-
-The read-only probe checks whether .NET can sign in to the
-[US Total Connect Comfort portal](https://www.mytotalconnectcomfort.com/portal/)
-and discover and read the measured indoor temperature from both thermostats.
-It runs once, separately from HomeApp, and does not change thermostat settings
-or save credentials to HomeApp.
-
-Paste the entire block into your Bash prompt from the repository root with the
-.NET 10 SDK. Start with `(`, not `bash (`. Enter credentials at the prompts,
-not in command-line arguments or a tracked file:
-
-```bash
-(
-  read -r -p 'TCC username: ' HOMEAPP_TCC_USERNAME
-  read -r -s -p 'TCC password: ' HOMEAPP_TCC_PASSWORD
-  printf '\n'
-  export HOMEAPP_TCC_USERNAME HOMEAPP_TCC_PASSWORD
-  dotnet run --file scripts/Check-Tcc.cs
-)
-```
-
-Compare both names, temperatures, and units with the current **indoor**
-readings in the portal, not the target setpoints. A nonzero exit means the
-probe did not obtain the expected readings. Share only whether the readings
-matched or the sanitized error message, not account details or cookies.
 
 ## Configure dashboard storage and network access
 
@@ -197,8 +203,36 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   interval in whole minutes (`1`–`71582`, default `30`).
 
 For direct LAN access with .NET, set both network options and use the
-configured hostname or IP address in your browser. The dashboard has no
-login and uses unencrypted HTTP. Allow access only from trusted clients.
+configured hostname or IP address in your browser. Allow access only from
+trusted clients.
+
+## Require a PIN on the trusted LAN
+
+Set these in `.env`, or pass that file to Docker using `--env-file .env`
+as shown below:
+
+```dotenv
+HOMEAPP_AUTH_PIN=
+HOMEAPP_AUTH_SESSION_HOURS=24
+```
+
+Replace the empty PIN with 4–6 digits. Leading zeros count. An empty or
+omitted PIN leaves authentication disabled; the optional session lifetime is
+in whole positive hours and defaults to 24 when omitted. Sign in again after
+the session expires, after signing out, or after restarting HomeApp. The
+session does not extend with activity. To end it early, open **Settings** and
+select **Sign out** at the top.
+
+`/dashboard` remains public, including its live camera feeds, sound, and
+calendar. A live wall display keeps running when a PIN session expires or
+signs out in another tab. Anyone who can reach it can see its contents. All
+other HomeApp pages (including `/`), settings, and recording media require
+sign-in when a PIN is configured. The sign-in flow and resources needed for
+the wall display remain accessible.
+
+HTTP exposes both the PIN and session cookie to interception. Publish
+HomeApp only on a trusted LAN; do not forward its port or expose it to the
+internet. Keep the PIN and `.env` out of version control.
 
 ## Load settings from Azure Blob Storage
 
@@ -433,16 +467,17 @@ your browser, without a scheme or port. Replace `192.0.2.10` with the Docker
 host's LAN IP, not the camera's IP:
 
 ```bash
-docker run --rm --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
+docker run --rm --env-file .env --env HOMEAPP_DASHBOARD_HOST=192.0.2.10 \
   -p 192.0.2.10:5180:5180 -v homeapp-data:/data homeapp
 ```
 
-Open `http://<docker-host-ip>:5180/` for live video. Select a camera name to open
-its details and use **Save snapshot**.
+Open `http://<docker-host-ip>:5180/dashboard` for the public wall display.
+Open `http://<docker-host-ip>:5180/` for the main app and sign in if you set a
+PIN. Select a camera name to open its details and use **Save snapshot**.
 For HTTP on the LAN, use a browser that supports H.264 playback through
 Media Source Extensions. Playback may start a few seconds behind live
 while the browser buffers video. Snapshots download as JPEGs to the viewing
-device. The dashboard has no login and HTTP is unencrypted. Only expose
+device. `/dashboard` has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
 
 ## Run automated tests

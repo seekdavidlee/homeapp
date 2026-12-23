@@ -346,6 +346,7 @@ public sealed class DashboardWeatherTests
         store.Initialize();
         if (preferences is not null) store.SaveWeatherPreferences(preferences);
         var services = new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
+            .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
             .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                 clock, cacheDuration ?? Configuration.DefaultWeatherCacheDuration))
@@ -357,7 +358,7 @@ public sealed class DashboardWeatherTests
         return services;
     }
 
-    private static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 49);
+    internal static HttpResponseMessage ForecastResponse() => ForecastResponse(rainChanceHours: 49);
 
     private static HttpResponseMessage ForecastResponse(int rainChanceHours = 49, int observedHour = 0, int? missingTemperatureHour = null)
     {
@@ -385,7 +386,7 @@ public sealed class DashboardWeatherTests
         };
     }
 
-    private sealed class ForecastHandler(Func<HttpResponseMessage> response, Task? wait = null) : HttpMessageHandler
+    internal sealed class ForecastHandler(Func<HttpResponseMessage> response, Task? wait = null) : HttpMessageHandler
     {
         internal Uri? Request { get; private set; }
         internal int RequestCount { get; private set; }
@@ -493,6 +494,10 @@ public sealed class DashboardWeatherTests
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
         internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
+
+        internal Task ClickAsync(int id, string name) =>
+            DispatchAsync(id, "button", "onclick", EventArgs.Empty,
+                attributes => attributes.Any(frame => frame.AttributeName == "name" && Equals(frame.AttributeValue, name)));
 
         internal Task InputAsync(int id, string eventName, string attribute, string match, object value) =>
             DispatchAsync(id, "input", eventName, new ChangeEventArgs { Value = value },

@@ -205,7 +205,7 @@ public sealed class DashboardCalendarTests
     public async Task FirstSaveEnablesCalendarUnlessSwitchedOffAndLaterSavesRespectTheSwitch(bool useDefault)
     {
         var store = Open();
-        await using var services = new ServiceCollection().AddLogging().AddSingleton(store).BuildServiceProvider();
+        await using var services = RegisterPrivacy(store, TimeProvider.System).BuildServiceProvider();
         await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
         var page = await renderer.StartAsync<DashboardCalendarPreferences>();
         await renderer.InputAsync(page, "oninput", "type", "password", Address);
@@ -242,13 +242,114 @@ public sealed class DashboardCalendarTests
         Assert.IsNotNull(saved);
         Assert.IsFalse(saved.Contains("fake-token", StringComparison.Ordinal));
 
-        await using var services = new ServiceCollection().AddLogging().AddSingleton(store).BuildServiceProvider();
+        await using var services = RegisterPrivacy(store, TimeProvider.System).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         var html = await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<DashboardCalendarPreferences>()).ToHtmlString());
         StringAssert.Contains(html, "type=\"password\"");
         StringAssert.Contains(html, "An address is saved.");
         Assert.IsFalse(html.Contains("fake-token", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task PrivacyControlsHideAndRestoreAnOpenDashboardWithoutChangingCalendarPreferences()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var now = new DateTimeOffset(2026, 12, 21, 23, 55, 0, TimeSpan.Zero);
+        var privacyClock = new ScheduledClock(now);
+        var store = Open();
+        store.SaveDashboardCalendarPreferences(true, Address);
+        using var feed = new DashboardCalendarFeed(store, new HttpClient(new FeedHandler()), new ScheduledClock(now),
+            NullLogger<DashboardCalendarFeed>.Instance);
+        var updates = Observe(feed);
+        await feed.StartAsync(limit.Token);
+        try
+        {
+            await WaitFor(updates, status => status.Agenda is not null, limit.Token);
+            await using var services = RegisterPrivacy(store, privacyClock).AddSingleton(feed).BuildServiceProvider();
+            await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
+            var settings = await renderer.StartAsync<DashboardCalendarPreferences>();
+            var wall = await renderer.StartAsync<DashboardCalendar>();
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+            Assert.IsTrue(await renderer.HasTextAsync(settings, "UTC"));
+
+            await renderer.InputAsync(settings, "oninput", "type", "number", "1.5");
+            await renderer.ClickAsync(settings, "hide-now");
+            Assert.IsTrue(await renderer.HasTextAsync(settings, "positive whole minutes"));
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+
+            await renderer.InputAsync(settings, "oninput", "type", "number", "3");
+            await renderer.InputAsync(settings, "onchange", "type", "datetime-local", "2026-12-21T23:54:00");
+            await renderer.ClickAsync(settings, "schedule-hide");
+            Assert.IsTrue(await renderer.HasTextAsync(settings, "in the future"));
+            await renderer.InputAsync(settings, "onchange", "type", "datetime-local", "2026-12-21T23:57:00");
+            await renderer.ClickAsync(settings, "schedule-hide");
+            Assert.IsTrue(await renderer.HasTextAsync(settings, "Scheduled to hide"));
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+
+            await privacyClock.Tick(TimeSpan.FromMinutes(2), limit.Token);
+            Assert.IsTrue(await renderer.HasTextAsync(settings, "Calendar hidden until"));
+            Assert.IsFalse(await renderer.HasTextAsync(wall, "Next event"));
+            var reopened = await renderer.StartAsync<DashboardCalendar>();
+            Assert.IsFalse(await renderer.HasTextAsync(reopened, "Next event"));
+
+            await privacyClock.Tick(TimeSpan.FromMinutes(3), limit.Token);
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+            Assert.IsTrue(await renderer.HasTextAsync(reopened, "Next event"));
+            await renderer.ClickAsync(settings, "hide-now");
+            Assert.IsFalse(await renderer.HasTextAsync(wall, "Next event"));
+            await renderer.ClickAsync(settings, "show-calendar");
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+            await renderer.InputAsync(settings, "onchange", "type", "datetime-local", "2026-12-22T00:02");
+            await renderer.ClickAsync(settings, "schedule-hide");
+            await renderer.ClickAsync(settings, "cancel-schedule");
+            Assert.IsNull(store.GetCalendarPrivacyWindow());
+            Assert.IsTrue(await renderer.HasTextAsync(wall, "Next event"));
+            Assert.AreEqual(Address, store.GetDashboardCalendarSource().Feed?.AbsoluteUri);
+        }
+        finally { await feed.StopAsync(CancellationToken.None); }
+    }
+
+    [TestMethod]
+    public void PrivacyScheduleSurvivesRestartAndCanBeCanceledBeforeStarting()
+    {
+        var now = new DateTimeOffset(2026, 12, 21, 23, 55, 0, TimeSpan.Zero);
+        using (var privacy = new DashboardCalendarPrivacy(Open(), new ScheduledClock(now),
+            NullLogger<DashboardCalendarPrivacy>.Instance))
+            privacy.Start("3", "2026-12-21T23:57");
+
+        using (var active = new DashboardCalendarPrivacy(Open(), new ScheduledClock(now.AddMinutes(2)),
+            NullLogger<DashboardCalendarPrivacy>.Instance))
+            Assert.IsTrue(active.Status.Hidden);
+
+        using var pending = new DashboardCalendarPrivacy(Open(), new ScheduledClock(now),
+            NullLogger<DashboardCalendarPrivacy>.Instance);
+        Assert.IsFalse(pending.Status.Hidden);
+        Assert.IsNotNull(pending.Status.Window);
+        pending.Cancel(pending.Status.Window);
+        using var reopened = new DashboardCalendarPrivacy(Open(), new ScheduledClock(now.AddMinutes(2)),
+            NullLogger<DashboardCalendarPrivacy>.Instance);
+        Assert.IsNull(reopened.Status.Window);
+        Assert.IsFalse(reopened.Status.Hidden);
+    }
+
+    [TestMethod]
+    public void PrivacyScheduleUsesServerTimeZoneAndRejectsSkippedOrRepeatedLocalTimes()
+    {
+        var clock = new ScheduledClock(new(2026, 3, 7, 0, 0, 0, TimeSpan.Zero),
+            TimeZoneInfo.FindSystemTimeZoneById("America/Chicago"));
+        var store = Open();
+        using var privacy = new DashboardCalendarPrivacy(store, clock, NullLogger<DashboardCalendarPrivacy>.Instance);
+        Assert.ThrowsExactly<InvalidDataException>(() => privacy.Start("30", "2026-03-08T02:30"));
+        Assert.ThrowsExactly<InvalidDataException>(() => privacy.Start("30", "2026-11-01T01:30"));
+        Assert.ThrowsExactly<InvalidDataException>(() => privacy.Start("0"));
+        Assert.ThrowsExactly<InvalidDataException>(() => privacy.Start("-1"));
+        Assert.IsNull(store.GetCalendarPrivacyWindow());
+
+        privacy.Start("30", "2026-03-08T03:30");
+        var window = store.GetCalendarPrivacyWindow();
+        Assert.AreEqual(new DateTimeOffset(2026, 3, 8, 8, 30, 0, TimeSpan.Zero), window?.Start);
+        Assert.AreEqual(new DateTimeOffset(2026, 3, 8, 9, 0, 0, TimeSpan.Zero), window?.End);
     }
 
     private DeviceStore Open()
@@ -276,9 +377,12 @@ public sealed class DashboardCalendarTests
         }
     }
 
-    private static async Task<string> RenderAgenda(DashboardCalendarFeed feed)
+    private static IServiceCollection RegisterPrivacy(DeviceStore store, TimeProvider clock) =>
+        new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock).AddSingleton<DashboardCalendarPrivacy>();
+
+    private async Task<string> RenderAgenda(DashboardCalendarFeed feed)
     {
-        await using var services = new ServiceCollection().AddLogging().AddSingleton(feed).BuildServiceProvider();
+        await using var services = RegisterPrivacy(Open(), TimeProvider.System).AddSingleton(feed).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
         return await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<DashboardCalendar>()).ToHtmlString());

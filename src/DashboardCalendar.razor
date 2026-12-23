@@ -1,7 +1,8 @@
 @inject DashboardCalendarFeed Feed
+@inject DashboardCalendarPrivacy Privacy
 @implements IDisposable
 
-@if (status.Visible)
+@if (status.Visible && !Privacy.Status.Hidden)
 {
     <section class="panel dashboard-calendar" aria-labelledby="dashboard-calendar-heading">
         <h2 id="dashboard-calendar-heading">Calendar</h2>
@@ -78,6 +79,7 @@
     protected override void OnInitialized()
     {
         Feed.Changed += Refresh;
+        Privacy.Changed += Refresh;
         status = Feed.Status;
     }
 
@@ -92,5 +94,6 @@
     {
         disposed = true;
         Feed.Changed -= Refresh;
+        Privacy.Changed -= Refresh;
     }
 }

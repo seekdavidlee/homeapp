@@ -130,6 +130,7 @@ public sealed class DashboardCameraTests
             .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
             .AddSingleton<RecordingActionUploads>()
             .AddSingleton(clock)
+            .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(provider => new DashboardCalendarFeed(store, client, clock,
                 provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))
             .AddSingleton(provider => new DashboardThermostatFeed(store,
