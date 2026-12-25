@@ -452,10 +452,10 @@ public sealed class DashboardWeatherTests
         private TaskCompletionSource? nextUpdate;
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
 
-        internal Task<int> StartAsync<T>() where T : IComponent => Dispatcher.InvokeAsync(async () =>
+        internal Task<int> StartAsync<T>(ParameterView? parameters = null) where T : IComponent => Dispatcher.InvokeAsync(async () =>
         {
             var id = AssignRootComponentId(InstantiateComponent(typeof(T)));
-            await RenderRootComponentAsync(id);
+            await RenderRootComponentAsync(id, parameters ?? ParameterView.Empty);
             return id;
         });
 
@@ -493,7 +493,9 @@ public sealed class DashboardWeatherTests
                 attributes => attributes.Any(frame => frame.AttributeName == "value" && frame.AttributeValue?.ToString() == oldValue) &&
                     (max is null || attributes.Any(frame => frame.AttributeName == "max" && frame.AttributeValue?.ToString() == max)));
 
-        internal Task SubmitAsync(int id) => DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, _ => true);
+        internal Task SubmitAsync(int id, string? name = null) =>
+            DispatchAsync(id, "form", "onsubmit", EventArgs.Empty, attributes =>
+                name == null || attributes.Any(frame => frame.AttributeName == "name" && Equals(frame.AttributeValue, name)));
 
         internal Task ClickAsync(int id, string name) =>
             DispatchAsync(id, "button", "onclick", EventArgs.Empty,

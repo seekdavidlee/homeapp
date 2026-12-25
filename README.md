@@ -59,11 +59,13 @@ the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
 HomeApp runs independently of Vision. To trigger RTSP camera actions when
 a person is detected, follow the [Vision setup guide](vision/README.md).
-Save and test the connection in **Actions > HomeApp Vision**, then check
-**Detect a person** on an action. Assign it to a saved RTSP camera to
-enable sampling every two seconds. Set the minimum confidence per camera
-(default 60%). Sampling pauses during fixed-duration recordings.
-Leave the checkbox off for regular ONVIF event actions.
+Save and test the connection in **Actions > HomeApp Vision**. In
+**Device integrations**, open a saved RTSP camera and choose **Person detected**
+under **Event actions**, then select any saved action and save the assignment.
+The same action can also be used with an ONVIF event on another camera.
+Each camera shows its minimum confidence (default 60%). Select **Edit** next to
+the percentage to change it, then select **Save confidence**. HomeApp samples
+every two seconds while actions are assigned and pauses during fixed-duration recordings.
 
 ## Schedule dashboard reminders
 

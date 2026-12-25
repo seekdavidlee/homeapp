@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,10 +23,14 @@ internal sealed class VisionClient(Uri endpoint, string token)
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
             uri.AbsolutePath != "/" || !(uri.Scheme == "https" ||
-                uri.Scheme == "http" && (uri.IsLoopback || uri.Host == "homeapp-vision")))
-            throw new InvalidDataException("Use an HTTPS origin, http://homeapp-vision:8000 or HTTP loopback.");
+                uri.Scheme == "http" && (uri.IsLoopback || uri.Host == "homeapp-vision" || IsPrivateIPv4(uri))))
+            throw new InvalidDataException("Use an HTTPS origin, http://homeapp-vision:8000, or HTTP with a loopback or private IPv4 address.");
         return uri;
     }
+
+    private static bool IsPrivateIPv4(Uri uri) =>
+        uri.HostNameType == UriHostNameType.IPv4 && IPAddress.TryParse(uri.Host, out var address) &&
+        address.GetAddressBytes() is [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
 
     private async Task<byte[]> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
     {

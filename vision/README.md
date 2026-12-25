@@ -55,8 +55,8 @@ option when updating, or the container returns to localhost-only binding.
 
 Exposing the port permits network clients to reach Vision; HTTP sends the
 bearer token and images unencrypted. Restrict access with a firewall and use
-a trusted TLS reverse proxy for remote HomeApp connections. Do not expose
-port 8000 publicly.
+HTTP only on a trusted private network. Use a trusted TLS reverse proxy for
+connections over untrusted networks. Do not expose port 8000 publicly.
 
 ## Manual Docker setup
 
@@ -129,7 +129,9 @@ from these diagnostics. Review logs for other private details before sharing.
    **Set up HomeApp Vision**. Use
    `http://homeapp-vision:8000` on the shared private Docker network or
    `http://127.0.0.1:8000` for HomeApp running directly on the Docker host.
-   For remote hosts use an HTTPS origin with a trusted certificate, e.g.
+   If Vision is bound to a private IPv4 address on a trusted LAN, use that
+   address directly, for example `http://192.168.0.110:8000`. Otherwise, use
+   an HTTPS origin with a trusted certificate, e.g.
    `https://vision.example.org`. Put a TLS reverse proxy in front of the
    loopback port, forward the Authorization header, disable request body
    and credential logging and restrict access to HomeApp. Don't expose
@@ -140,9 +142,10 @@ from these diagnostics. Review logs for other private details before sharing.
    its Data Protection keys. After saving, the setup icon is disabled because
    HomeApp supports one Vision connection. Use **Edit connection** to change
    the URL or token; re-enter the token when changing the URL.
-3. Check **Detect a person (RTSP only)** on a **Save to
-   Blob**, **Play Sound** or **Show Camera on Dashboard** action and assign
-   the action under **Device integrations > RTSP camera > Event actions**.
+3. Create a **Save to Blob**, **Play Sound** or **Show Camera on Dashboard**
+   action on the **Actions** page. Under **Device integrations > RTSP camera >
+   Event actions**, choose **Person detected** as the event trigger, pick any
+   saved action, and select **Save event action**.
    Choose a clip duration (1-3600 seconds) for recording actions. Remove
    the last assignment to disable background sampling. Only cameras saved
    as RTSP can use Vision. No camera event service is required.

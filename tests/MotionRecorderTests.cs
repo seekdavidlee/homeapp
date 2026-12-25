@@ -32,8 +32,8 @@ public sealed class MotionRecorderTests
         try
         {
             var device = new Device(1, "Front", "RTSP", new Uri("rtsp://192.168.1.20/live"), "", "", 1);
-            RecordingActionBinding[] bindings = [new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 3) { DetectPerson = true },
-                new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 5) { DetectPerson = true }];
+            RecordingActionBinding[] bindings = [new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 3),
+                new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 5)];
             var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
             var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
             var delayed = new TaskCompletionSource<VisionDetection[]?>();

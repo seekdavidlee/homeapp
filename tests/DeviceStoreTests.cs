@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
+using Microsoft.JSInterop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
@@ -713,6 +714,79 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    public async Task RtspCameraOffersPersonDetectedAndAnOrdinarySavedAction()
+    {
+        var store = Open();
+        var id = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        store.SaveRecordingAction(null, "Front chime", "", "", new("classic", 80));
+        var action = store.RecordingActions().Single();
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<IConfiguration>(new MonitoringConfiguration(root.FullName)).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<RecordingActionUploads>()
+            .AddSingleton<NavigationManager, UnusedNavigationManager>()
+            .AddSingleton<Microsoft.JSInterop.IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Integrations.DeviceId)] = id });
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Integrations>(parameters)).ToHtmlString());
+
+        StringAssert.Contains(html, $"<option value=\"{RecordingActionBinding.VisionMotion}\">Person detected</option>");
+        StringAssert.Contains(html, $"<option value=\"{action.Id}\">Front chime (Play Sound)</option>");
+        Assert.IsTrue(html.IndexOf("Event trigger", StringComparison.Ordinal) < html.IndexOf("Action to run", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task RtspCameraShowsConfidenceReadOnlyUntilEditingAndClosesEditorOnlyAfterSaving()
+    {
+        var store = Open();
+        var id = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        store.SavePersonConfidence(id, 75);
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<IConfiguration>(new MonitoringConfiguration(root.FullName)).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<RecordingActionUploads>()
+            .AddSingleton<NavigationManager, UnusedNavigationManager>()
+            .AddSingleton<IJSRuntime, CameraWithoutPlaybackJsRuntime>().BuildServiceProvider();
+        await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Integrations.DeviceId)] = id });
+        var component = await renderer.StartAsync<Integrations>(parameters);
+
+        Assert.IsTrue(await renderer.HasTextAsync(component, "75%"));
+        Assert.IsFalse(await renderer.HasTextAsync(component, "Save confidence"));
+        await renderer.ClickAsync(component, "edit-person-confidence");
+        Assert.IsTrue(await renderer.HasTextAsync(component, "Save confidence"));
+
+        await renderer.ChangeAsync(component, "input", "75", "9", max: "100");
+        await renderer.SubmitAsync(component, "person-confidence");
+        Assert.IsTrue(await renderer.HasTextAsync(component, "Enter a person confidence from 10 to 100%."));
+        Assert.IsTrue(await renderer.HasTextAsync(component, "Save confidence"));
+        Assert.AreEqual(75, store.List().Single().PersonConfidence);
+
+        await renderer.ChangeAsync(component, "input", "9", "85", max: "100");
+        await renderer.SubmitAsync(component, "person-confidence");
+        Assert.AreEqual(85, store.List().Single().PersonConfidence);
+        Assert.IsTrue(await renderer.HasTextAsync(component, "85%"));
+        Assert.IsFalse(await renderer.HasTextAsync(component, "Save confidence"));
+        await renderer.ClickAsync(component, "edit-person-confidence");
+        Assert.IsTrue(await renderer.HasAttributeAsync(component, "value", "85"));
+    }
+
+    private sealed class CameraWithoutPlaybackJsRuntime : IJSRuntime
+    {
+        public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) =>
+            InvokeAsync<T>(identifier, CancellationToken.None, args);
+
+        public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
+            identifier is "initializeDeviceSound" or "doorVideo.reset"
+                ? ValueTask.FromResult<T>(default!)
+                : throw new AssertFailedException($"Unexpected JS call: {identifier}");
+    }
+
+    private sealed class UnusedNavigationManager : NavigationManager
+    {
+        public UnusedNavigationManager() => Initialize("http://localhost/", "http://localhost/integrations/1");
+    }
+
+    [TestMethod]
     public void VisionMigrationLeavesExistingActionsUnfilteredAndRollbackPreservesThem()
     {
         const string version = "20261223202442";
@@ -736,29 +810,46 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    [DataRow("http://192.168.0.110:8000")]
+    [DataRow("http://10.0.0.10:8000")]
+    [DataRow("http://172.16.0.10:8000")]
+    [DataRow("http://172.31.0.10:8000")]
+    public void VisionConnectionCanBeSavedAndLoadedWithAPrivateIPv4Origin(string url)
+    {
+        Assert.AreEqual(url + "/", Open().SaveVision(url, new string('a', 32)));
+        var reopened = Open();
+        Assert.AreEqual(url + "/", reopened.VisionUrl());
+        Assert.IsNotNull(reopened.Vision());
+    }
+
+    [TestMethod]
+    [DataRow("http://172.15.0.10:8000")]
+    [DataRow("http://172.32.0.10:8000")]
+    [DataRow("http://169.254.169.254:8000")]
+    [DataRow("http://192.168.0.110:8000/detect")]
+    public void VisionRejectsHttpOutsideAllowedOrigins(string url)
+    {
+        Assert.ThrowsExactly<InvalidDataException>(() => VisionClient.Endpoint(url));
+    }
+
+    [TestMethod]
     public async Task PersonDetectionSharesTheCameraThresholdAndDistinguishesMatchesFromFailures()
     {
         var store = Open();
         const string topic = RecordingActionBinding.VisionMotion;
         var device = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
         var onvif = store.Save(null, "Other", "ONVIF", "192.168.1.21", "admin", "code");
-        store.Append(onvif, new("Event", DateTimeOffset.Now, "Alarm", Topic: "Camera/Alarm"));
         store.SaveVision("http://homeapp-vision:8000", new string('a', 32));
         Assert.ThrowsExactly<InvalidDataException>(() => store.SaveVision("http://remote.example", new string('b', 32)));
         var side = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.22/live", "", "");
         Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(onvif, 60));
         Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(device, 9));
         Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(device, 101));
-        store.SaveRecordingAction(null, "Bell", "", "", new("classic", 80), detectPerson: true);
-        store.SaveRecordingAction(null, "Show", "", "", dashboardSeconds: 10, detectPerson: true);
-        store.SaveRecordingAction(null, "Always", "", "", new("doorbell", 80));
-        var actions = store.RecordingActions();
-        var filtered = actions.Where(a => a.DetectPerson).Select(a => new RecordingActionBinding(a.Id, topic)).ToArray();
-        Assert.ThrowsExactly<InvalidDataException>(() => store.AssignRecordingActions(onvif, [new(filtered[0].ActionId, "Camera/Alarm")]));
-        Assert.ThrowsExactly<InvalidDataException>(() => store.AssignRecordingActions(device, [new(actions.Single(a => !a.DetectPerson).Id, topic)]));
-        store.AssignRecordingActions(device, filtered);
-        store.AssignRecordingActions(side, filtered);
-        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveRecordingAction(filtered[0].ActionId, "Bell", "", "", new("classic", 80)));
+        store.SaveRecordingAction(null, "Bell", "", "", new("classic", 80));
+        store.SaveRecordingAction(null, "Show", "", "", dashboardSeconds: 10);
+        var bindings = store.RecordingActions().Select(a => new RecordingActionBinding(a.Id, topic)).ToArray();
+        store.AssignRecordingActions(device, bindings);
+        store.AssignRecordingActions(side, bindings);
         store.SavePersonConfidence(device, 75);
         var reopened = Open();
         Assert.AreEqual("http://homeapp-vision:8000/", reopened.VisionUrl());
@@ -907,7 +998,9 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
-    public void GivenSharedAction_WhenAssigned_UsesEachDevicesObservedTopicAfterReopen()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SharedActionUsesEachCamerasTriggerAfterReopen(bool previouslyMarkedForVision)
     {
         const string sas = "https://example.blob.core.windows.net/clips?sr=c&sig=fake";
         var store = Open();
@@ -919,10 +1012,21 @@ public sealed class DeviceStoreTests
         store.Append(back, new("Event", DateTimeOffset.Now, $"{motion} Changed", Topic: motion));
         store.SaveRecordingAction(null, "Archive", sas, "");
         var id = store.RecordingActions().Single().Id;
+        if (previouslyMarkedForVision)
+        {
+            using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")}");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE RecordingActions SET DetectPerson=1";
+            command.ExecuteNonQuery();
+        }
         store.AssignRecordingActions(front, [new(id, alarm, 75)]);
         store.AssignRecordingActions(back, [new(id, motion)]);
         Assert.ThrowsExactly<InvalidDataException>(() =>
             store.AssignRecordingActions(rtsp, [new(id, alarm)]));
+        store.AssignRecordingActions(rtsp, [new(id, RecordingActionBinding.VisionMotion, 45)]);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.AssignRecordingActions(front, [new(id, RecordingActionBinding.VisionMotion)]));
         Assert.ThrowsExactly<InvalidDataException>(() =>
             store.AssignRecordingActions(front, [new(id, motion)]));
         Assert.ThrowsExactly<InvalidDataException>(() =>
@@ -936,6 +1040,7 @@ public sealed class DeviceStoreTests
         var reopened = Open();
         Assert.AreEqual(new RecordingActionBinding(id, alarm, 75), reopened.RecordingActionBindings(front).Single());
         Assert.AreEqual(new RecordingActionBinding(id, motion, 30), reopened.RecordingActionBindings(back).Single());
+        Assert.AreEqual(new RecordingActionBinding(id, RecordingActionBinding.VisionMotion, 45), reopened.RecordingActionBindings(rtsp).Single());
         var action = reopened.RecordingActions().Single();
         Assert.AreEqual("front/archive/", action.Prefix);
         Assert.AreEqual(sas, reopened.ActionSas(action).AbsoluteUri);
@@ -943,6 +1048,7 @@ public sealed class DeviceStoreTests
         reopened.AssignRecordingActions(front, []);
         Assert.AreEqual(0, reopened.RecordingActionBindings(front).Count);
         Assert.AreEqual(motion, reopened.RecordingActionBindings(back).Single().Topic);
+        Assert.AreEqual(RecordingActionBinding.VisionMotion, reopened.RecordingActionBindings(rtsp).Single().Topic);
     }
 
     [TestMethod]

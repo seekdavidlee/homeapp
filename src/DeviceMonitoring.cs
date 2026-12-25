@@ -119,8 +119,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                     // Dashboard stream changes don't affect event monitoring or recording.
                     devices = store.List()
                         .ToDictionary(d => d.Id, d => d with { DefaultStreamToken = null });
-                    actions = devices.Values.ToDictionary(d => d.Id, d => store.RecordingActionBindings(d.Id)
-                        .Where(binding => binding.DetectPerson == (d.Protocol == "RTSP")).ToList());
+                    actions = devices.Values.ToDictionary(d => d.Id, d => store.RecordingActionBindings(d.Id));
                 }
                 catch (SqliteException ex) when (ex.SqliteErrorCode is SQLITE_BUSY or SQLITE_LOCKED)
                 {

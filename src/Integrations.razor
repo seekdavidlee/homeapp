@@ -125,18 +125,28 @@
                     <p><a href="/actions">Manage event actions</a></p>
                     @if (IsRtsp)
                     {
-                        <p>Assign a person detection action to enable motion detection. HomeApp samples the RTSP stream
-                            every two seconds, pauses during recording and resumes after all clips finish.
-                            Remove all actions to disable detection.</p>
-                        <form @onsubmit="SavePersonConfidence" @onsubmit:preventDefault>
-                            <label>Minimum person confidence for this camera (%)
-                                <input type="number" required min="10" max="100" step="1" @bind="personConfidence" />
-                            </label>
-                            <div><button type="submit">Save confidence</button></div>
-                        </form>
+                        <p>Choose Person detected and assign an action to start detection through HomeApp Vision.
+                            HomeApp samples the RTSP stream every two seconds and pauses while recording.
+                            Remove all event actions to stop detection.</p>
+                        @if (editingPersonConfidence)
+                        {
+                            <form name="person-confidence" @onsubmit="SavePersonConfidence" @onsubmit:preventDefault>
+                                <label>Minimum person confidence for this camera (%)
+                                    <input type="number" required min="10" max="100" step="1" @bind="personConfidence" />
+                                </label>
+                                <div><button type="submit">Save confidence</button></div>
+                            </form>
+                        }
+                        else
+                        {
+                            <p>Minimum person confidence for this camera: @($"{personConfidence}%")
+                                <button type="button" name="edit-person-confidence" aria-label="Edit minimum person confidence"
+                                        @onclick="EditPersonConfidence">Edit</button>
+                            </p>
+                        }
                     }
-                    @if (actions.Count == 0) { <p>No compatible actions to select.</p> }
-                    else
+                    @if (actions.Count == 0) { <p>No saved actions yet. Create one under Manage event actions.</p> }
+                    @if (IsRtsp || actions.Count != 0)
                     {
                         @if (eventTopics.Count == 0)
                         {
@@ -149,22 +159,19 @@
                                 <p>Save each action separately. The same event can record video and play sound. Initialization and deletion notifications don't trigger actions.</p>
                             }
                             <form @onsubmit="SaveAction" @onsubmit:preventDefault>
-                                @if (!IsRtsp)
-                                {
                                 <label>
                                     Event trigger
                                     <select @bind="selectedTopic" @bind:after="ResetActionSelection">
                                         <option value="">Choose an event</option>
                                         @foreach (var topic in eventTopics)
                                         {
-                                            <option @key="topic" value="@topic">@topic</option>
+                                            <option @key="topic" value="@topic">@(IsRtsp ? "Person detected" : topic)</option>
                                         }
                                     </select>
                                 </label>
-                                }
                                 <label>
                                     Action to run
-                                    <select @bind="selectedActionId" @bind:after="LoadTiming" disabled="@(selectedTopic.Length == 0)">
+                                    <select @bind="selectedActionId" @bind:after="LoadTiming" disabled="@(selectedTopic.Length == 0 || actions.Count == 0)">
                                         <option value="">Choose a saved action</option>
                                         @foreach (var action in actions)
                                         {
@@ -211,7 +218,7 @@
                                                 RecordingActionKind.ShowDashboardCamera => $"{action.DashboardSeconds} s on dashboard",
                                                 _ => $"{binding.QuietSeconds} s {(IsRtsp ? "clip" : "quiet time")}"
                                             }))
-                                            <button type="button" aria-label="Remove @action.Name from @(binding.Topic ?? "Motion detection")"
+                                            <button type="button" aria-label="Remove @action.Name from @(IsRtsp ? "Person detected" : binding.Topic ?? "Motion detection")"
                                                     @onclick="() => RemoveAction(action.Id)">Remove</button>
                                         </li>
                                     }
@@ -270,6 +277,7 @@
     private bool IsSound => SelectedAction?.Kind == RecordingActionKind.PlaySound;
     private bool IsRtsp => device?.Protocol == "RTSP";
     private int personConfidence;
+    private bool editingPersonConfidence;
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
     private Device? pendingDeletion;
@@ -307,14 +315,19 @@
             logs = Store.Logs(id);
             savedTriggers = Store.RecordingActionBindings(id).ToDictionary(binding => binding.ActionId);
             eventTopics = IsRtsp ? [RecordingActionBinding.VisionMotion] : Store.ObservedEventTopics(id);
-            if (IsRtsp) selectedTopic = RecordingActionBinding.VisionMotion;
             personConfidence = device.PersonConfidence;
-            actions = Store.RecordingActions().Where(action => action.DetectPerson == IsRtsp).ToList();
+            actions = Store.RecordingActions();
         }
         catch (SqliteException) { error = "Could not load device data. Check database storage."; }
     }
 
     private void ClearActionFeedback() => actionError = actionNotice = null;
+
+    private void EditPersonConfidence()
+    {
+        ClearActionFeedback();
+        editingPersonConfidence = true;
+    }
 
     private void SavePersonConfidence()
     {
@@ -322,6 +335,7 @@
         try
         {
             Store.SavePersonConfidence(device!.Id, personConfidence);
+            editingPersonConfidence = false;
             actionNotice = "Person confidence saved for this camera.";
         }
         catch (InvalidDataException ex) { actionError = ex.Message; }

@@ -45,8 +45,8 @@
             }
         </header>
         <SoundControls />
-        <p>Assign actions in <a href="/integrations">Device integrations</a>.
-            Enable person detection for RTSP cameras or leave it off for ONVIF events.</p>
+        <p>Assign actions to an ONVIF event or to Person detected on an RTSP camera in
+            <a href="/integrations">Device integrations</a>.</p>
         @if (!editing && (showVisionSetup || visionUrl is { Length: > 0 }))
         {
             <VisionPreferences SavedUrl="@visionUrl" ConnectionSaved="OnVisionSaved" SetupCanceled="ToggleVisionSetup" />
@@ -101,8 +101,6 @@
                             <p>Pending clips use the saved destination when retried.</p>
                         }
                     }
-                    <label class="dashboard-switch"><input type="checkbox" role="switch" @bind="detectPerson" /> Detect a person (RTSP only)</label>
-                    @if (detectPerson) { <p>Set the minimum confidence on each camera in Device integrations.</p> }
                     <div><button type="submit">Save action</button> <button type="button" @onclick="Cancel">Cancel</button></div>
                 </form>
             </section>
@@ -115,7 +113,6 @@
                     <div><small>@RecordingAction.Label(action.Kind).ToUpperInvariant()</small><h2>@action.Name</h2></div>
                     <button @onclick="() => Edit(action)">Edit action</button>
                 </header>
-                @if (action.DetectPerson) { <p>Vision: person detected (RTSP)</p> }
                 @if (action.Sound is { } sound)
                 {
                     <p>Browser: @sounds[sound.Key] at @sound.Volume%</p>
@@ -136,7 +133,6 @@
 
 @code {
     private List<RecordingAction> actions = [];
-    private bool detectPerson;
     private static readonly Dictionary<string, string> sounds = new()
     {
         ["classic"] = "Classic ding-dong",
@@ -207,7 +203,6 @@
             volume = sound.Volume;
         }
         selected = action.Id;
-        detectPerson = action.DetectPerson;
         name = action.Name;
         prefix = action.Prefix.TrimEnd('/');
     }
@@ -215,7 +210,6 @@
     private void Cancel()
     {
         selected = null;
-        detectPerson = false;
         editing = false;
         name = sas = prefix = "";
         error = notice = null;
@@ -230,8 +224,7 @@
                 throw new InvalidDataException("Enter a whole number for the dashboard duration.");
             Store.SaveRecordingAction(selected, name, sas, prefix,
                 kind == RecordingActionKind.PlaySound ? new BrowserSound(soundKey, volume) : null,
-                kind == RecordingActionKind.ShowDashboardCamera ? dashboardSeconds : null,
-                detectPerson);
+                kind == RecordingActionKind.ShowDashboardCamera ? dashboardSeconds : null);
             Cancel();
             notice = "Action saved.";
             Load();
