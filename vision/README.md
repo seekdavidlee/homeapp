@@ -11,21 +11,43 @@ is Apache-2.0; review the upstream license and [COCO terms](https://cocodataset.
 before redistribution. The model loads once per process on CPU. No model
 or Python dependencies are added to the HomeApp image.
 
-Use an Ubuntu host with Docker Engine, permission to run Docker, `curl` and
-port 8000 available. Run commands from the **repository root**. Choose one
-setup method; both use the container name `homeapp-vision`.
+Use an Ubuntu host with Docker Engine, permission to run Docker, `curl`,
+`openssl` and port 8000 available. Run commands from the **repository root**.
 
-Before either setup, generate a random 32-256 character ASCII token without
-spaces (for example `openssl rand -hex 32`), save it in a password manager
-and supply it in the current Bash session. Reuse it when recreating Vision,
-or update HomeApp too when rotating it. Don't commit it or put it in a URL.
+## Install or update with one command
+
+```bash
+bash vision/setup.sh
+```
+
+The script creates or reuses `homeapp-network`, builds the new image, then
+stops and removes the existing `homeapp-vision` container if present. It
+starts the replacement, checks `/health` for up to a minute and displays
+the token in your terminal. Copy it into HomeApp. The token isn't printed
+when output is redirected. Don't share terminal output containing the token.
+
+On first use the script generates a random 64-character hex token and saves
+it to `~/.config/homeapp-vision/token` (or under `$XDG_CONFIG_HOME`) with
+owner-only permissions. Run updates as the same Ubuntu user to reuse it.
+An exported `VISION_TOKEN` overrides the file for that run without saving
+the override. Unset it to use automatic token management. If replacing a
+container that used a manually supplied token, update HomeApp with the new
+token on the first automatic run.
+
+Use `bash vision/setup.sh homeapp` to also connect a running HomeApp
+container. For a different existing network, use
+`bash vision/setup.sh --network my-network`. Repeat the same options on
+updates; the script recreates the container with the specified settings.
+
+## Manual Docker setup
+
+If not using the script, supply a random 32-256 character printable ASCII
+token without spaces (for example `openssl rand -hex 32`):
 
 ```bash
 read -rs -p 'Vision token: ' VISION_TOKEN; echo
 export VISION_TOKEN
 ```
-
-## Manual Docker setup
 
 Build the image locally. Create the shared network only if it doesn't already
 exist (check with `docker network ls`):
@@ -45,10 +67,6 @@ docker run --detach --name homeapp-vision \
   homeapp-vision
 ```
 
-To use the setup script instead of the build and run commands with an
-existing network, run `bash vision/setup.sh --network homeapp-network`.
-This mode starts Vision without waiting for health.
-
 If HomeApp is running on another Docker network, optionally attach it
 without changing its published ports. Replace `homeapp` with its container
 name and repeat after recreating HomeApp:
@@ -57,23 +75,10 @@ name and repeat after recreating HomeApp:
 docker network connect homeapp-network homeapp
 ```
 
-## Docker setup script
-
-The script creates or reuses `homeapp-network`, builds and starts Vision
-with Docker Engine, then waits for the health endpoint:
-
-```bash
-bash vision/setup.sh
-```
-
-Use `bash vision/setup.sh homeapp` instead to also connect a running HomeApp
-container.
-
-## Update or remove Vision
+## Remove Vision
 
 For either setup method, run `docker stop homeapp-vision` followed by
-`docker rm homeapp-vision`. This keeps the network. To update, repeat
-your setup method with the token exported.
+`docker rm homeapp-vision`. This keeps the network and any saved token file.
 
 ## Verify connectivity
 
