@@ -7,6 +7,14 @@ namespace HomeApp;
 
 internal readonly record struct VideoFrame(bool Key, byte[] Data)
 {
+    internal static ConnectionParameters Connection(Uri uri, System.Net.NetworkCredential? credential)
+    {
+        var connection = credential == null ? new ConnectionParameters(uri) : new ConnectionParameters(uri, credential);
+        connection.RequiredTracks = RequiredTracks.Video;
+        connection.ConnectTimeout = TimeSpan.FromSeconds(10);
+        return connection;
+    }
+
     public static async IAsyncEnumerable<VideoFrame> ReadAsync(ConnectionParameters connection,
         [EnumeratorCancellation] CancellationToken cancellation)
     {
