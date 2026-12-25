@@ -1,12 +1,12 @@
 ---
 title: HomeApp
-description: Monitor ONVIF and RTSP cameras on a local dashboard and configure ONVIF event recordings and browser alerts.
+description: Monitor ONVIF and RTSP cameras on a local dashboard and configure event recordings and browser alerts.
 ---
 
 HomeApp shows live video from saved ONVIF and RTSP cameras on your local
-network. Open a camera's details to save snapshots. For ONVIF cameras, you
-can also assign events to record video to Azure Blob Storage or play a
-sound in your browser.
+network. Open a camera's details to save snapshots. Camera events on ONVIF
+devices or optional Vision detections on RTSP streams can record video to
+Azure Blob Storage or play a sound in your browser.
 
 ## Run locally with .NET
 
@@ -54,6 +54,18 @@ Open a camera's details from **Device integrations** for camera controls.
 
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
+
+## Start the optional HomeApp Vision service on Ubuntu
+
+HomeApp runs independently of Vision. To trigger RTSP camera actions when
+a person is detected, follow the [Vision setup guide](vision/README.md).
+Save and test the connection in **Actions > HomeApp Vision**. In
+**Device integrations**, open a saved RTSP camera and choose **Person detected**
+under **Event actions**, then select any saved action and save the assignment.
+The same action can also be used with an ONVIF event on another camera.
+Each camera shows its minimum confidence (default 60%). Select **Edit** next to
+the percentage to change it, then select **Save confidence**. HomeApp samples
+every two seconds while actions are assigned and pauses during fixed-duration recordings.
 
 ## Schedule dashboard reminders
 
@@ -267,7 +279,8 @@ Choose **Device integrations** on the dashboard or open
    enter credentials only if the stream requires them. To remove saved RTSP
    credentials, edit the device and clear both fields.
 4. Select **Save device**. Use the left navigation to reopen a device for
-   H.264 live video, snapshots, logs or **Edit device**.
+   H.264 live video, snapshots, logs or **Edit device**. The integration type
+   cannot be changed after saving; add a new device to use a different type.
 5. On a saved ONVIF device, choose **Default stream** below the live video.
    The choice saves immediately and applies to live video in both dashboard
    views and device details. **Automatic**
@@ -280,7 +293,8 @@ Choose **Device integrations** on the dashboard or open
    stream changed in another session, reload the page before confirming again.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
-connections run only while viewing video. Recent logs survive restarts.
+connections run while viewing video or while Vision actions are assigned.
+Recent logs survive restarts.
 Clearing a log removes that category for the selected device for all viewers.
 If SQLite is temporarily locked, existing monitors keep running and HomeApp
 retries the configuration refresh automatically.
@@ -520,7 +534,11 @@ stay local.
 Run `/create-pull-request` to preview and open a PR from the published branch,
 or reuse its existing PR. Feature work targets the active release branch;
 if the base is ambiguous, the skill asks you to choose. Release branches
-target `main`. PR creation requires separate approval and does not merge.
+target `main`. Approval for a new non-draft PR also covers requesting and
+waiting for a Balanced GitHub Copilot review. If Copilot leaves comments or
+raises findings, the skill assesses them and leaves the PR open. If the
+review comes back clean, the skill squash-merges if GitHub's merge
+requirements are met. Draft and reused PRs do not enter this workflow.
 
 ## Publish a release
 

@@ -1,0 +1,15 @@
+[project]
+name = "homeapp-vision"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "av==15.1.0",
+    "fastapi==0.120.4",
+    "numpy==2.2.6",
+    "onnxruntime==1.22.1",
+    "opencv-python-headless==4.12.0.88",
+    "uvicorn==0.38.0",
+]
+
+[dependency-groups]
+dev = ["httpx==0.29.0"]

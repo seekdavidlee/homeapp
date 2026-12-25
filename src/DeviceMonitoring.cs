@@ -53,17 +53,53 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
     internal void RunBrowserActions(long deviceId, BrowserActionTrigger[] triggers, DateTimeOffset received, XElement message)
     {
         foreach (var trigger in triggers)
+            if (trigger.ShouldRun(received, message)) RunBrowserAction(deviceId, trigger.Binding);
+    }
+
+    private void RunBrowserAction(long deviceId, RecordingActionBinding binding)
+    {
+        if (binding.DashboardSeconds is int seconds)
+            DashboardCameraRequested?.Invoke(deviceId, seconds);
+        else if (binding.Sound != null)
+            SoundRequested?.Invoke(deviceId, binding);
+    }
+
+    internal async Task<VisionDetection[]?> DetectAsync(long deviceId, Func<CancellationToken, Task<byte[]>> snapshot,
+        CancellationToken cancellation)
+    {
+        // Keep consuming RTSP frames while decoding and detecting the sample.
+        await Task.Yield();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        var stage = "configuration";
+        try
         {
-            if (!trigger.ShouldRun(received, message)) continue;
-            if (trigger.Binding.DashboardSeconds is int seconds)
-                DashboardCameraRequested?.Invoke(deviceId, seconds);
-            else if (trigger.Binding.Sound != null)
-                SoundRequested?.Invoke(deviceId, trigger.Binding);
+            var client = store.Vision();
+            stage = "camera snapshot";
+            var image = await snapshot(timeout.Token);
+            stage = "detection";
+            return await client.DetectAsync(image, timeout.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
+            System.Text.Json.JsonException or OperationCanceledException or
+            CryptographicException or SqliteException)
+        {
+            if (cancellation.IsCancellationRequested) return null;
+            var reason = ex switch
+            {
+                HttpRequestException { StatusCode: { } code } => code.ToString(),
+                OperationCanceledException => "timeout",
+                _ => ex.GetType().Name
+            };
+            logger.LogWarning("Vision {Stage} failed for device {DeviceId}: {Reason}", stage, deviceId, reason);
+            Record(deviceId, $"Vision {stage} failed ({reason}). Skipping this sample.", null);
+            return null;
         }
     }
 
     private readonly Channel<bool> changes = Channel.CreateBounded<bool>(1);
     private readonly Dictionary<long, RunningDevice> running = [];
+    private readonly Dictionary<long, RtspVisionMonitor> visionMonitors = [];
 
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -81,9 +117,9 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                 {
                     // Finish the database reads before changing any running monitors.
                     // Dashboard stream changes don't affect event monitoring or recording.
-                    devices = store.List().Where(d => d.Protocol == "ONVIF")
+                    devices = store.List()
                         .ToDictionary(d => d.Id, d => d with { DefaultStreamToken = null });
-                    actions = devices.Keys.ToDictionary(id => id, store.RecordingActionBindings);
+                    actions = devices.Values.ToDictionary(d => d.Id, d => store.RecordingActionBindings(d.Id));
                 }
                 catch (SqliteException ex) when (ex.SqliteErrorCode is SQLITE_BUSY or SQLITE_LOCKED)
                 {
@@ -95,6 +131,34 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                 }
 
                 retryDelayMs = 250;
+                foreach (var (id, monitor) in visionMonitors.ToArray())
+                    if (!devices.TryGetValue(id, out var currentDevice) || !monitor.Refresh(currentDevice, actions[id]))
+                        await StopVisionAsync(id);
+                foreach (var device in devices.Values.Where(d => d.Protocol == "RTSP" &&
+                    actions[d.Id].Count != 0 && !visionMonitors.ContainsKey(d.Id)))
+                {
+                    try
+                    {
+                        var connection = VideoFrame.Connection(device.Endpoint, store.RtspCredentials(device));
+                        var monitor = new RtspVisionMonitor(device, actions[device.Id], connection, recorderLogger,
+                            binding => CreateClip(device, binding),
+                            (frames, token) => DetectAsync(device.Id,
+                                ct => RecordingThumbnail.SampleAsync(frames, recorderLogger, ct), token),
+                            binding => RunBrowserAction(device.Id, binding),
+                            label =>
+                            {
+                                logger.LogWarning("Device {DeviceId}: {Reason}", device.Id, label);
+                                Record(device.Id, label, null);
+                            },
+                            (time, label) => AppendMotion(device.Id, time, label));
+                        visionMonitors.Add(device.Id, monitor);
+                        await monitor.StartAsync(stoppingToken);
+                    }
+                    catch (CryptographicException)
+                    {
+                        Record(device.Id, "RTSP credentials unavailable. Enter the camera password again.", null);
+                    }
+                }
                 foreach (var pair in running.ToArray())
                     if (devices.GetValueOrDefault(pair.Key) != pair.Value.Device)
                         await StopDeviceAsync(pair.Key);
@@ -102,7 +166,7 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
                 foreach (var device in running.Values)
                     await RefreshRecordersAsync(device, actions[device.Device.Id], stoppingToken);
 
-                foreach (var device in devices.Values.Where(d => !running.ContainsKey(d.Id)))
+                foreach (var device in devices.Values.Where(d => d.Protocol == "ONVIF" && !running.ContainsKey(d.Id)))
                 {
                     try
                     {
@@ -142,11 +206,24 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
         finally
         {
             store.DevicesChanged -= Refresh;
-            await Task.WhenAll(running.Keys.ToArray().Select(StopDeviceAsync));
+            await Task.WhenAll(running.Keys.ToArray().Select(StopDeviceAsync)
+                .Concat(visionMonitors.Keys.ToArray().Select(StopVisionAsync)));
         }
     }
 
     private void Refresh() => changes.Writer.TryWrite(true);
+
+    private async Task StopVisionAsync(long id)
+    {
+        using var monitor = visionMonitors[id];
+        visionMonitors.Remove(id);
+        await monitor.StopAsync(CancellationToken.None);
+    }
+
+    private RecordingTarget CreateClip(Device device, RecordingActionBinding binding) =>
+        new(RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), true,
+            binding.Topic, binding.QuietSeconds,
+            new RecordingHistoryTarget(binding.ActionId, device.Name, uploads.ThumbnailReady));
 
     private async Task StopDeviceAsync(long id)
     {
@@ -174,12 +251,8 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
         device.Bindings = bindings;
         if (bindings.Length != 0)
         {
-            var targets = bindings.Select(binding => new RecordingTarget(
-                RecordingAction.VideosRoot(configuration.DataRoot, binding.ActionId), UploadEnabled: true,
-                binding.Topic, binding.QuietSeconds,
-                new RecordingHistoryTarget(binding.ActionId, device.Device.Name, uploads.ThumbnailReady))).ToArray();
-            var recorder = new MotionRecorder(device.Camera, device.Monitor, recorderLogger,
-                targets);
+            var targets = bindings.Select(binding => CreateClip(device.Device, binding)).ToArray();
+            var recorder = new MotionRecorder(device.Camera, device.Monitor, recorderLogger, targets);
             device.Recorder = recorder;
             await recorder.StartAsync(token);
         }
@@ -189,6 +262,12 @@ internal sealed class DeviceMonitoring(DeviceStore store, IConfiguration configu
     {
         using (recorder)
             await recorder.StopAsync(CancellationToken.None);
+    }
+
+    private void AppendMotion(long id, DateTimeOffset time, string label)
+    {
+        try { store.Append(id, new("Motion", time, label)); }
+        catch (SqliteException ex) { logger.LogError(ex, "Failed to save motion for device {DeviceId}", id); }
     }
 
     private void Record(long id, string? label, XElement? result)

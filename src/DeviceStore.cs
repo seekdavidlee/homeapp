@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace HomeApp;
 
 internal sealed record Device(long Id, string Name, string Protocol, Uri Endpoint, string Username,
-    string ProtectedPassword, long Revision, string? DefaultStreamToken = null);
+    string ProtectedPassword, long Revision, string? DefaultStreamToken = null, int PersonConfidence = 60);
 
 internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "", string? Topic = null);
 
@@ -68,6 +68,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         if (ReadCalendarPreferences(source).ProtectedFeed is { } protectedFeed)
             UnprotectCalendarFeed(protectedFeed);
         ReadTccAccount(source);
+        ReadVision(source);
 
         // Keep allocations out of the gap between reading the live counter and replacing the database.
         lock (deviceIdAllocation)
@@ -95,7 +96,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision, DefaultStreamToken
+            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision, DefaultStreamToken, PersonConfidence
             FROM Devices ORDER BY DisplayName COLLATE NOCASE, Id
             """;
         using var reader = command.ExecuteReader();
@@ -103,7 +104,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         while (reader.Read())
             devices.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
                 new Uri(reader.GetString(3)), reader.GetString(4), reader.GetString(5), reader.GetInt64(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7)));
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8)));
         return devices;
     }
 
@@ -114,6 +115,8 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
 
     internal long Save(Device? previous, string name, string protocol, string address, string username, string password)
     {
+        if (previous != null && previous.Protocol != protocol)
+            throw new InvalidDataException("The integration type cannot be changed after the device is saved.");
         name = name.Trim();
         username = username.Trim();
         address = address.Trim();
@@ -135,8 +138,8 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         var retain = previous != null && password.Length == 0 && username.Length != 0;
         if (username.Length == 0 && password.Length != 0)
             throw new InvalidDataException("Enter a username when providing a password.");
-        if (retain && (previous!.Endpoint.AbsoluteUri != endpoint.AbsoluteUri || previous.Username != username || previous.Protocol != protocol))
-            throw new InvalidDataException("Re-enter the password when changing the address, protocol or username.");
+        if (retain && (previous!.Endpoint.AbsoluteUri != endpoint.AbsoluteUri || previous.Username != username))
+            throw new InvalidDataException("Re-enter the password when changing the address or username.");
         if (!retain && protocol == "ONVIF" && string.IsNullOrWhiteSpace(password))
             throw new InvalidDataException("Enter the ONVIF password or verification code.");
 
@@ -165,14 +168,15 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             if (command.ExecuteScalar() is not long nextId)
                 throw new InvalidDataException("Could not allocate a device ID. Check database storage.");
             command.Parameters.AddWithValue("$id", nextId);
+            command.Parameters.AddWithValue("$protocol", protocol);
         }
         command.CommandText = previous == null ? """
             INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
             VALUES ($id, $name, $protocol, $endpoint, $username, $password) RETURNING Id
             """ : """
-            UPDATE Devices SET DisplayName=$name, Protocol=$protocol, Endpoint=$endpoint,
+            UPDATE Devices SET DisplayName=$name, Endpoint=$endpoint,
                 Username=$username, ProtectedPassword=$password, Revision=Revision+1,
-                DefaultStreamToken=CASE WHEN Endpoint=$endpoint AND Protocol=$protocol THEN DefaultStreamToken END
+                DefaultStreamToken=CASE WHEN Endpoint=$endpoint THEN DefaultStreamToken END
             WHERE Id=$id AND Revision=$revision RETURNING Id
             """;
         if (previous != null)
@@ -181,7 +185,6 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             command.Parameters.AddWithValue("$revision", previous.Revision);
         }
         command.Parameters.AddWithValue("$name", name);
-        command.Parameters.AddWithValue("$protocol", protocol);
         command.Parameters.AddWithValue("$endpoint", endpoint.AbsoluteUri);
         command.Parameters.AddWithValue("$username", username);
         command.Parameters.AddWithValue("$password", protectedPassword);
