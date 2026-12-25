@@ -1,0 +1,65 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Data.Sqlite
+@inject DeviceStore Store
+
+<details class="panel">
+    <summary>HomeApp Vision (optional)</summary>
+    <p>Assign a person detection action to an RTSP camera to send a JPEG every two seconds.
+        Sampling pauses while recording. Errors are reported without triggering actions.</p>
+    <form @onsubmit="SaveConnection" @onsubmit:preventDefault>
+        <label>Vision URL<input type="url" required placeholder="http://homeapp-vision:8000" @bind="url" /></label>
+        <label>Bearer token<input type="password" required autocomplete="new-password" minlength="32" maxlength="256" @bind="token" /></label>
+        <div>
+            <button type="submit">Save connection</button>
+            <button type="button" disabled="@testing" @onclick="Test">Test saved connection</button>
+        </div>
+    </form>
+    @if (error != null) { <p role="alert" class="warning">@error</p> }
+    @if (notice != null) { <p role="status">@notice</p> }
+</details>
+
+@code {
+    private string url = "", token = "";
+    private bool testing;
+    private string? error, notice;
+
+    protected override void OnInitialized()
+    {
+        try { url = Store.VisionUrl(); }
+        catch (SqliteException) { error = "Could not load Vision settings."; }
+    }
+
+    private void SaveConnection()
+    {
+        error = notice = null;
+        try
+        {
+            Store.SaveVision(url, token);
+            token = "";
+            notice = "Vision connection saved.";
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (System.Security.Cryptography.CryptographicException) { error = "Could not protect the Vision token."; }
+        catch (SqliteException) { error = "Could not save Vision settings."; }
+    }
+
+    private async Task Test()
+    {
+        error = notice = null;
+        testing = true;
+        try
+        {
+            await Store.Vision().TestAsync();
+            notice = "Vision authenticated and model ready.";
+        }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (OperationCanceledException) { error = "Vision connection timed out."; }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        { error = "Vision rejected the token."; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or
+            System.Security.Cryptography.CryptographicException or SqliteException)
+        { error = "Vision connection failed. Check the saved URL, token and service."; }
+        finally { testing = false; }
+    }
+
+}

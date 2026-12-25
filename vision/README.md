@@ -1,12 +1,29 @@
 # HomeApp Vision
 
-Vision is an optional Python container. It checks library availability and
-network connectivity only. It does not analyze cameras or trigger HomeApp
-actions. No camera credentials or model downloads are needed.
+Vision is an optional Python container. HomeApp samples a saved RTSP
+camera's H.264 stream locally with FFmpeg. Only the JPEG and a separate
+Vision bearer token go to Vision, never a camera address or credentials.
+Vision does not save images, monitor RTSP streams or run actions.
+
+The Docker build downloads the checksum-pinned [YOLOX-Tiny ONNX model](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0)
+trained on COCO. The [YOLOX project](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE)
+is Apache-2.0; review the upstream license and [COCO terms](https://cocodataset.org/#termsofuse)
+before redistribution. The model loads once per process on CPU. No model
+or Python dependencies are added to the HomeApp image.
 
 Use an Ubuntu host with Docker Engine, permission to run Docker, `curl` and
 port 8000 available. Run commands from the **repository root**. Choose one
 setup method; both use the container name `homeapp-vision`.
+
+Before either setup, generate a random 32-256 character ASCII token without
+spaces (for example `openssl rand -hex 32`), save it in a password manager
+and supply it in the current Bash session. Reuse it when recreating Vision,
+or update HomeApp too when rotating it. Don't commit it or put it in a URL.
+
+```bash
+read -rs -p 'Vision token: ' VISION_TOKEN; echo
+export VISION_TOKEN
+```
 
 ## Manual Docker setup
 
@@ -22,7 +39,7 @@ Start the container:
 
 ```bash
 docker run --detach --name homeapp-vision \
-  --network homeapp-network --restart unless-stopped \
+  --network homeapp-network --restart unless-stopped --env VISION_TOKEN \
   --cpus 2 --memory 1g \
   --publish 127.0.0.1:8000:8000 \
   homeapp-vision
@@ -40,22 +57,23 @@ name and repeat after recreating HomeApp:
 docker network connect homeapp-network homeapp
 ```
 
-To update a manually started container, run `docker stop homeapp-vision`
-and `docker rm homeapp-vision`, then repeat the build and run commands.
-Keep the existing network.
+## Docker setup script
 
-## Docker Compose alternative
-
-With Docker Compose v2.20 or newer, the script creates or reuses the network,
-builds Vision and waits for health:
+The script creates or reuses `homeapp-network`, builds and starts Vision
+with Docker Engine, then waits for the health endpoint:
 
 ```bash
 bash vision/setup.sh
 ```
 
 Use `bash vision/setup.sh homeapp` instead to also connect a running HomeApp
-container. Rerun after updates or after recreating HomeApp. To remove the
-Compose service but keep the network, run `docker compose -f vision/compose.yaml down`.
+container.
+
+## Update or remove Vision
+
+For either setup method, run `docker stop homeapp-vision` followed by
+`docker rm homeapp-vision`. This keeps the network. To update, repeat
+your setup method with the token exported.
 
 ## Verify connectivity
 
@@ -75,14 +93,59 @@ Expect `status` to be `healthy`, with versions for PyAV, OpenCV, NumPy and
 ONNX Runtime plus the available inference providers. If startup fails,
 check `docker logs homeapp-vision`.
 
-Vision has no authentication. Keep the default loopback binding for local
-use, including SSH sessions. For testing from another machine on a trusted
-LAN, start the standalone container with the host's LAN IPv4 address instead:
+## Configure HomeApp
 
-```bash
-bash vision/setup.sh --network homeapp-network --bind 192.168.1.50
+1. Open **Actions > HomeApp Vision** over localhost or HTTPS. Use
+   `http://homeapp-vision:8000` on the shared private Docker network or
+   `http://127.0.0.1:8000` for HomeApp running directly on the Docker host.
+   For remote hosts use an HTTPS origin with a trusted certificate, e.g.
+   `https://vision.example.org`. Put a TLS reverse proxy in front of the
+   loopback port, forward the Authorization header, disable request body
+   and credential logging and restrict access to HomeApp. Don't expose
+   port 8000 publicly. HTTP sends the token and images in clear text.
+2. Enter the token, **Save connection**, then **Test saved connection**.
+   This calls authenticated `GET /ready` without taking a picture. `/health`
+   only checks runtime availability. HomeApp protects the saved token with
+   its Data Protection keys; re-enter it to change the URL.
+3. Check **Detect a person (RTSP only)** on a **Save to
+   Blob**, **Play Sound** or **Show Camera on Dashboard** action and assign
+   the action under **Device integrations > RTSP camera > Event actions**.
+   Choose a clip duration (1-3600 seconds) for recording actions. Remove
+   the last assignment to disable background sampling. Only cameras saved
+   as RTSP can use Vision. No camera event service is required.
+4. Set **Minimum person confidence** on the RTSP camera (10-100%, default
+   60%). Select **Save confidence**. All person detection actions on that
+   camera share this threshold, even if reused on other cameras.
+
+HomeApp samples every two seconds with at most one request in flight per
+camera. All assigned actions share the same result. A match acts as motion:
+sound and dashboard actions fire once until a valid nonmatch rearms them.
+Recording includes pre-roll from a keyframe and runs for the configured
+duration from the sample time. HomeApp pauses sampling for that camera
+until **all** matching recordings end. There are no extensions. If an
+object is still present when sampling resumes, a new clip may start.
+
+A decoding failure, missing configuration, timeout (five seconds for
+sampling and detection), busy service or invalid response is reported in
+device diagnostics and the console. That sample triggers no actions and
+does not rearm alerts. Existing recordings do not rely on Vision.
+Detection is probabilistic and brief events between samples may be missed.
+
+## API and troubleshooting
+
+`POST /detect` expects `Authorization: Bearer <token>` and raw `image/jpeg`
+(maximum 2,000,000 bytes and 12 million decoded pixels). It returns up to
+100 person detections with pixel boxes `[left, top, right, bottom]` and CPU model
+time in milliseconds. Example:
+
+```json
+{"detections":[{"label":"person","confidence":0.84,"box":[20,15,180,390]}],"inferenceMs":58.2}
 ```
 
-Replace the example address and check `http://192.168.1.50:8000/health`
-from the other machine. Restrict access to trusted clients and never forward
-the port to the internet.
+For 401, check the token on both sides. For connection failures check Docker
+network membership, DNS and TLS trust. For sampling failures check that the
+saved RTSP URL plays H.264 video and FFmpeg is on HomeApp's PATH. For 503
+(busy), check concurrent samples and CPU capacity. For missed objects,
+check the camera stream, lighting and
+confidence threshold. Run `uv run python -m unittest` in `vision/` for API
+tests without downloading the model.

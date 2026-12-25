@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Xml.Linq;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -683,6 +684,141 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(topic, binding.Topic);
         Assert.AreEqual(60, binding.DashboardSeconds);
         Assert.IsFalse(binding.RecordsVideo);
+    }
+
+    [TestMethod]
+    public void VisionMigrationLeavesExistingActionsUnfilteredAndRollbackPreservesThem()
+    {
+        const string version = "20261223202442";
+        var migrations = CopyMigrationsBefore(version);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound) VALUES ('bell','Bell','','','classic')";
+        command.ExecuteNonQuery();
+        var scripts = CopyMigration(migrations, version);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT DetectPerson FROM RecordingActions";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "UPDATE RecordingActions SET DetectPerson=1";
+        command.ExecuteNonQuery();
+        command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT Sound FROM RecordingActions";
+        Assert.AreEqual("classic", command.ExecuteScalar());
+    }
+
+    [TestMethod]
+    public async Task PersonDetectionSharesTheCameraThresholdAndDistinguishesMatchesFromFailures()
+    {
+        var store = Open();
+        const string topic = RecordingActionBinding.VisionMotion;
+        var device = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var onvif = store.Save(null, "Other", "ONVIF", "192.168.1.21", "admin", "code");
+        store.Append(onvif, new("Event", DateTimeOffset.Now, "Alarm", Topic: "Camera/Alarm"));
+        store.SaveVision("http://homeapp-vision:8000", new string('a', 32));
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveVision("http://remote.example", new string('b', 32)));
+        var side = store.Save(null, "Side", "RTSP", "rtsp://192.168.1.22/live", "", "");
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(onvif, 60));
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(device, 9));
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SavePersonConfidence(device, 101));
+        store.SaveRecordingAction(null, "Bell", "", "", new("classic", 80), detectPerson: true);
+        store.SaveRecordingAction(null, "Show", "", "", dashboardSeconds: 10, detectPerson: true);
+        store.SaveRecordingAction(null, "Always", "", "", new("doorbell", 80));
+        var actions = store.RecordingActions();
+        var filtered = actions.Where(a => a.DetectPerson).Select(a => new RecordingActionBinding(a.Id, topic)).ToArray();
+        Assert.ThrowsExactly<InvalidDataException>(() => store.AssignRecordingActions(onvif, [new(filtered[0].ActionId, "Camera/Alarm")]));
+        Assert.ThrowsExactly<InvalidDataException>(() => store.AssignRecordingActions(device, [new(actions.Single(a => !a.DetectPerson).Id, topic)]));
+        store.AssignRecordingActions(device, filtered);
+        store.AssignRecordingActions(side, filtered);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveRecordingAction(filtered[0].ActionId, "Bell", "", "", new("classic", 80)));
+        store.SavePersonConfidence(device, 75);
+        var reopened = Open();
+        Assert.AreEqual("http://homeapp-vision:8000/", reopened.VisionUrl());
+        Assert.IsNotNull(reopened.Vision());
+        Assert.ThrowsExactly<CryptographicException>(() => Open("Other").Vision());
+        var camera = reopened.List().Single(d => d.Id == device);
+        Assert.AreEqual(60, reopened.List().Single(d => d.Id == side).PersonConfidence);
+        Assert.AreEqual(75, camera.PersonConfidence);
+        List<string> events = [];
+        VisionDetection[]? result = null;
+        var calls = 0;
+        using var monitor = new RtspVisionMonitor(camera, reopened.RecordingActionBindings(device),
+            VideoFrame.Connection(camera.Endpoint, null), NullLogger<MotionRecorder>.Instance,
+            _ => throw new InvalidOperationException(), (_, _) => { calls++; return Task.FromResult(result); },
+            binding => events.Add(binding.Sound?.Key ?? "dashboard"), Assert.Fail, (_, _) => { });
+        var start = DateTimeOffset.UtcNow;
+        foreach (var (label, score, match) in new[] { ("dog", .99, false), ("person", .74, false),
+            ("person", .75, true), ("", 0, false), ("person", .80, false), ("cat", .95, false), ("person", .95, true) })
+        {
+            events.Clear();
+            calls = 0;
+            result = label == "" ? null : [new(label, score, [1, 2, 3, 4])];
+            await monitor.AcceptAsync(new(true, [1]), start, CancellationToken.None);
+            await monitor.AcceptAsync(new(false, [2]), start.AddMilliseconds(1999), CancellationToken.None);
+            Assert.AreEqual(1, calls);
+            CollectionAssert.AreEquivalent(match ? new[] { "classic", "dashboard" } : Array.Empty<string>(), events);
+            start = start.AddSeconds(2);
+        }
+    }
+
+    [TestMethod]
+    public async Task VisionServiceFailuresKeepDiagnosticsFreeOfTokensAndResponseBodies()
+    {
+        var store = Open();
+        var device = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        var token = Guid.NewGuid().ToString("N");
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        await using var app = builder.Build();
+        app.Urls.Add("http://127.0.0.1:0");
+        var status = 503;
+        app.MapPost("/detect", async context =>
+        {
+            if (context.Request.Headers.Authorization != $"Bearer {token}" || context.Request.ContentType != "image/jpeg")
+            {
+                context.Response.StatusCode = 401;
+                return;
+            }
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "application/json";
+            await context.Response.Body.WriteAsync("private response"u8.ToArray());
+        });
+        await app.StartAsync();
+        store.SaveVision(app.Urls.Single(), token);
+        var configuration = new MonitoringConfiguration(root.FullName);
+        using var uploads = new RecordingActionUploads(store, configuration, NullLogger<RecordingActionUploads>.Instance,
+            NullLogger<BlobRecordingUploader>.Instance);
+        using var monitoring = new DeviceMonitoring(store, configuration, NullLogger<DoorbellMonitor>.Instance,
+            NullLogger<MotionRecorder>.Instance, uploads);
+        Task<VisionDetection[]?> Detect() => monitoring.DetectAsync(device,
+            _ => Task.FromResult<byte[]>([0xff, 0xd8, 0xff, 0xff, 0xd9]), CancellationToken.None);
+        Assert.IsNull(await Detect());
+        StringAssert.Contains(store.Logs(device).First().Label, "ServiceUnavailable");
+        status = 200;
+        Assert.IsNull(await Detect());
+        StringAssert.Contains(store.Logs(device).First().Label, "JsonException");
+        await app.StopAsync();
+        Assert.IsNull(await Detect());
+        StringAssert.Contains(store.Logs(device).First().Label, "HttpRequestException");
+        foreach (var log in store.Logs(device))
+        {
+            Assert.IsFalse(log.Label.Contains(token));
+            Assert.IsFalse(log.Label.Contains("private response"));
+        }
+    }
+
+    [TestMethod]
+    public void MalformedVisionResultsAreNotNegativeDetections()
+    {
+        Assert.IsEmpty(VisionClient.Parse("""{"detections":[],"inferenceMs":0}"""u8.ToArray()));
+        Assert.ThrowsExactly<InvalidDataException>(() => VisionClient.Parse("""{"inferenceMs":4}"""u8.ToArray()));
+        Assert.ThrowsExactly<System.Text.Json.JsonException>(() => VisionClient.Parse("""{"detections":[]}"""u8.ToArray()));
+        Assert.ThrowsExactly<InvalidDataException>(() => VisionClient.Parse(
+            """{"detections":[{"label":"car","confidence":1.2,"box":[1,2,3,4]}],"inferenceMs":5}"""u8.ToArray()));
+        Assert.ThrowsExactly<InvalidDataException>(() => VisionClient.Parse(
+            """{"detections":[{"label":"dog","confidence":0.9,"box":[5,1,3,4]}],"inferenceMs":5}"""u8.ToArray()));
     }
 
     /// <summary>Motion end rearms the alert immediately, with a fallback for active-only cameras.</summary>

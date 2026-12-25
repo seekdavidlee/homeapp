@@ -73,17 +73,7 @@ internal sealed class OnvifClient : IDisposable
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
             uri.Scheme != "rtsp" || uri.Host != endpoint.Host)
             throw new InvalidDataException("Unexpected video service address.");
-        return VideoConnection(uri, credential);
-    }
-
-    internal static RtspClientSharp.ConnectionParameters VideoConnection(Uri uri, NetworkCredential? credential)
-    {
-        var connection = credential == null
-            ? new RtspClientSharp.ConnectionParameters(uri)
-            : new RtspClientSharp.ConnectionParameters(uri, credential);
-        connection.RequiredTracks = RtspClientSharp.RequiredTracks.Video;
-        connection.ConnectTimeout = TimeSpan.FromSeconds(10);
-        return connection;
+        return HomeApp.VideoFrame.Connection(uri, credential);
     }
 
     public async IAsyncEnumerable<XElement> WatchEventsAsync(XElement capabilities,

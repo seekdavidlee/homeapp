@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace HomeApp;
 
 internal sealed record Device(long Id, string Name, string Protocol, Uri Endpoint, string Username,
-    string ProtectedPassword, long Revision, string? DefaultStreamToken = null);
+    string ProtectedPassword, long Revision, string? DefaultStreamToken = null, int PersonConfidence = 60);
 
 internal sealed record DeviceLog(string Kind, DateTimeOffset Received, string Label, string Details = "", string? Topic = null);
 
@@ -68,6 +68,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         if (ReadCalendarPreferences(source).ProtectedFeed is { } protectedFeed)
             UnprotectCalendarFeed(protectedFeed);
         ReadTccAccount(source);
+        ReadVision(source);
 
         // Keep allocations out of the gap between reading the live counter and replacing the database.
         lock (deviceIdAllocation)
@@ -95,7 +96,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision, DefaultStreamToken
+            SELECT Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword, Revision, DefaultStreamToken, PersonConfidence
             FROM Devices ORDER BY DisplayName COLLATE NOCASE, Id
             """;
         using var reader = command.ExecuteReader();
@@ -103,7 +104,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
         while (reader.Read())
             devices.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
                 new Uri(reader.GetString(3)), reader.GetString(4), reader.GetString(5), reader.GetInt64(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7)));
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8)));
         return devices;
     }
 

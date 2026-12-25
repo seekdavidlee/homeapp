@@ -32,7 +32,11 @@ If a development database ran the calendar-only version of `20261223150345`
 or the separate HVAC migration `20261223152640`, restore a backup from before
 `20261223150345` before upgrading to the combined version.
 
-ASP.NET Core Data Protection protects passwords, recording SAS URLs, the private
+Rolling back `20261223202442` removes the Vision URL, protected token and
+per-camera confidence settings, and deletes RTSP Vision assignments. Saved actions and
+existing ONVIF assignments remain.
+
+ASP.NET Core Data Protection protects passwords, the Vision token, recording SAS URLs, the private
 calendar address, and both TCC credentials using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,
 camera usernames, endpoints and diagnostics are readable. Never put secrets in

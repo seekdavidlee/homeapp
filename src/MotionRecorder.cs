@@ -170,12 +170,18 @@ internal sealed class MotionRecorder(OnvifClient camera, DoorbellMonitor monitor
             quietUntil = motion.AddSeconds(target.QuietSeconds);
         }
 
+        internal bool Recording => visit != null;
+
+        internal void FinishIfExpired(DateTimeOffset now, int fps)
+        {
+            if (visit != null && now >= quietUntil) FinishVisit(fps);
+        }
+
         internal void Accept(VideoFrame frame, DateTimeOffset now, bool firstFrame, int fps)
         {
             ApplyTrigger(fps);
             if (firstFrame && visit != null) quietUntil = now.AddSeconds(target.QuietSeconds);
-            if (visit != null && now >= quietUntil)
-                FinishVisit(fps);
+            FinishIfExpired(now, fps);
 
             // Keep a decodable pre-roll from the last keyframe. Split long visits only at keyframes.
             if (frame.Key && (visit == null || now - segmentStart >= TimeSpan.FromMinutes(5)))

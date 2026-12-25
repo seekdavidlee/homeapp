@@ -15,7 +15,7 @@ start_standalone() {
   docker network inspect -- "${network}" >/dev/null
   docker build --tag homeapp-vision .
   docker run --detach --name homeapp-vision --network "${network}" \
-    --restart unless-stopped --cpus 2 --memory 1g \
+    --restart unless-stopped --cpus 2 --memory 1g --env VISION_TOKEN \
     --publish "${bind_address}:8000:8000" homeapp-vision
 }
 
@@ -24,6 +24,7 @@ main() {
   case "${homeapp}" in
     -h|--help) usage; return ;;
     --network)
+      : "${VISION_TOKEN:?Set VISION_TOKEN before starting Vision}"
       if [[ -z "${2:-}" || "${2:-}" == -* ]] ||
          [[ $# -ne 2 && ( $# -ne 4 || "${3:-}" != --bind ) ]]; then
         usage >&2
@@ -50,7 +51,7 @@ main() {
   fi
 
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-  docker compose version
+  : "${VISION_TOKEN:?Set VISION_TOKEN before starting Vision}"
   if [[ -n "${homeapp}" ]]; then
     if [[ "$(docker inspect --type container -f '{{.State.Running}}' "${homeapp}")" != true ]]; then
       echo "Expected a running HomeApp container: ${homeapp}" >&2
@@ -61,7 +62,9 @@ main() {
   if ! docker network ls --format '{{.Name}}' | grep -Fx homeapp-network >/dev/null; then
     docker network create homeapp-network
   fi
-  docker compose up --build --wait --wait-timeout 60
+  start_standalone homeapp-network "${bind_address}"
+  curl -fsS --retry 60 --retry-delay 1 --retry-connrefused --retry-max-time 60 --max-time 5 \
+    http://127.0.0.1:8000/health >/dev/null
 
   if [[ -n "${homeapp}" ]]; then
     connected=$(docker inspect --type container \

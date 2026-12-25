@@ -1,12 +1,12 @@
 ---
 title: HomeApp
-description: Monitor ONVIF and RTSP cameras on a local dashboard and configure ONVIF event recordings and browser alerts.
+description: Monitor ONVIF and RTSP cameras on a local dashboard and configure event recordings and browser alerts.
 ---
 
 HomeApp shows live video from saved ONVIF and RTSP cameras on your local
-network. Open a camera's details to save snapshots. For ONVIF cameras, you
-can also assign events to record video to Azure Blob Storage or play a
-sound in your browser.
+network. Open a camera's details to save snapshots. Camera events on ONVIF
+devices or optional Vision detections on RTSP streams can record video to
+Azure Blob Storage or play a sound in your browser.
 
 ## Run locally with .NET
 
@@ -57,8 +57,13 @@ the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
 ## Start the optional HomeApp Vision service on Ubuntu
 
-HomeApp runs independently of Vision. See the [Vision setup guide](vision/README.md)
-to build the separate Docker image, start it and verify runtime connectivity.
+HomeApp runs independently of Vision. To trigger RTSP camera actions when
+a person is detected, follow the [Vision setup guide](vision/README.md).
+Save and test the connection in **Actions > HomeApp Vision**, then check
+**Detect a person** on an action. Assign it to a saved RTSP camera to
+enable sampling every two seconds. Set the minimum confidence per camera
+(default 60%). Sampling pauses during fixed-duration recordings.
+Leave the checkbox off for regular ONVIF event actions.
 
 ## Schedule dashboard reminders
 
@@ -285,7 +290,8 @@ Choose **Device integrations** on the dashboard or open
    stream changed in another session, reload the page before confirming again.
 
 HomeApp monitors saved ONVIF cameras even when no browser is open. Direct RTSP
-connections run only while viewing video. Recent logs survive restarts.
+connections run while viewing video or while Vision actions are assigned.
+Recent logs survive restarts.
 Clearing a log removes that category for the selected device for all viewers.
 If SQLite is temporarily locked, existing monitors keep running and HomeApp
 retries the configuration refresh automatically.

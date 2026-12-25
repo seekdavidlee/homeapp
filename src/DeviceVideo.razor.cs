@@ -140,7 +140,7 @@ public partial class DeviceVideo
         {
             if (Device.Protocol == "RTSP")
             {
-                rtspConnection ??= OnvifClient.VideoConnection(Device.Endpoint, Store.RtspCredentials(Device));
+                rtspConnection ??= VideoFrame.Connection(Device.Endpoint, Store.RtspCredentials(Device));
                 StartVideo("RTSP");
                 return;
             }

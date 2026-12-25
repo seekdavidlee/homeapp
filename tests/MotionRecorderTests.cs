@@ -10,6 +10,69 @@ namespace HomeApp.Tests;
 public sealed class MotionRecorderTests
 {
     [TestMethod]
+    public async Task RtspSampleDecodesTheRequestedDeltaFrameAsJpeg()
+    {
+        var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+        var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+        try
+        {
+            var jpeg = await RecordingThumbnail.SampleAsync([key, delta], NullLogger<MotionRecorder>.Instance, CancellationToken.None);
+            Assert.IsTrue(jpeg is [0xff, 0xd8, 0xff, .., 0xff, 0xd9]);
+        }
+        catch (IOException ex) when (ex.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 2 })
+        {
+            Assert.Inconclusive("FFmpeg is not installed.");
+        }
+    }
+
+    [TestMethod]
+    public async Task RtspVisionRetainsPreRollAndPausesUntilAllMatchingClipsFinish()
+    {
+        var root = Directory.CreateTempSubdirectory("HomeAppRecorderTests-");
+        try
+        {
+            var device = new Device(1, "Front", "RTSP", new Uri("rtsp://192.168.1.20/live"), "", "", 1);
+            RecordingActionBinding[] bindings = [new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 3) { DetectPerson = true },
+                new(Guid.NewGuid(), RecordingActionBinding.VisionMotion, 5) { DetectPerson = true }];
+            var key = new VideoFrame(true, Convert.FromHexString(LiveMp4Tests.Keyframe));
+            var delta = new VideoFrame(false, Convert.FromHexString(LiveMp4Tests.DeltaFrame));
+            var delayed = new TaskCompletionSource<VisionDetection[]?>();
+            var calls = 0;
+            using var monitor = new RtspVisionMonitor(device, bindings, VideoFrame.Connection(device.Endpoint, null),
+                NullLogger<MotionRecorder>.Instance,
+                b => new(root.FullName, true, b.Topic, b.QuietSeconds, new(b.ActionId, device.Name)),
+                (frames, _) =>
+                {
+                    if (++calls != 2) return Task.FromResult<VisionDetection[]?>([]);
+                    CollectionAssert.AreEqual(new[] { key, delta }, frames);
+                    return delayed.Task;
+                }, _ => Assert.Fail(), Assert.Fail, (_, _) => { });
+            var start = DateTimeOffset.UtcNow;
+            ValueTask Feed(int ms, VideoFrame frame) => monitor.AcceptAsync(frame, start.AddMilliseconds(ms), CancellationToken.None);
+            await Feed(0, key);
+            await Feed(2000, delta);
+            await Feed(2500, new VideoFrame(true, [.. key.Data, 0, 0]));
+            Assert.IsFalse(Directory.Exists(MotionRecorder.RecordingFolder(root.FullName)));
+            delayed.SetResult([new("person", .60, [0, 0, 1, 1])]);
+            await Feed(4000, delta);
+            Assert.IsTrue(monitor.Refresh(device with { PersonConfidence = 85 }, bindings));
+            var folder = MotionRecorder.RecordingFolder(root.FullName);
+            var thumbnails = MotionRecorder.EnumerateRecordings(folder, false, thumbnails: true).ToList();
+            Assert.HasCount(2, thumbnails);
+            foreach (var thumbnail in thumbnails)
+                CollectionAssert.AreEqual(key.Data, File.ReadAllBytes(thumbnail.FullName));
+            await Feed(5000, key);
+            Assert.HasCount(1, MotionRecorder.EnumerateRecordings(folder, false).ToList());
+            await Feed(6999, delta);
+            Assert.AreEqual(2, calls);
+            await Feed(7000, key);
+            Assert.HasCount(2, MotionRecorder.EnumerateRecordings(folder, false).ToList());
+            Assert.AreEqual(3, calls);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     [DataRow(300)]
     [DataRow(301)]
     public void GivenContinuousRecording_WhenFiveMinutesPass_StartsNextVideoAtKeyframe(int rolloverSecond)

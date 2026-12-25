@@ -7,7 +7,7 @@ internal sealed record BrowserSound(string Key, int Volume);
 internal enum RecordingActionKind { SaveToBlob, PlaySound, ShowDashboardCamera }
 
 internal sealed record RecordingAction(Guid Id, string Name, string ProtectedSas, string Prefix, BrowserSound? Sound = null,
-    int? DashboardSeconds = null)
+    int? DashboardSeconds = null, bool DetectPerson = false)
 {
     internal const int MinDashboardSeconds = 5;
     internal const int MaxDashboardSeconds = 60;
@@ -29,6 +29,7 @@ internal sealed record RecordingAction(Guid Id, string Name, string ProtectedSas
 
 internal sealed record RecordingActionBinding(Guid ActionId, string? Topic, int QuietSeconds = RecordingActionBinding.DefaultQuietSeconds)
 {
+    internal const string VisionMotion = "Vision motion";
     internal const int DefaultQuietSeconds = 30;
     internal const int MaxQuietSeconds = 3600;
     internal const int DefaultDurationSeconds = 2;
@@ -36,6 +37,7 @@ internal sealed record RecordingActionBinding(Guid ActionId, string? Topic, int 
     internal int DurationSeconds { get; init; } = DefaultDurationSeconds;
     internal BrowserSound? Sound { get; init; }
     internal int? DashboardSeconds { get; init; }
+    internal bool DetectPerson { get; init; }
     internal bool RecordsVideo => Sound == null && DashboardSeconds == null;
 }
 
@@ -48,14 +50,15 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds FROM RecordingActions ORDER BY Name COLLATE NOCASE, Id
+            SELECT Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds, DetectPerson
+            FROM RecordingActions ORDER BY Name COLLATE NOCASE, Id
             """;
         using var reader = command.ExecuteReader();
         List<RecordingAction> actions = [];
         while (reader.Read())
             actions.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3),
                 reader.IsDBNull(4) ? null : new BrowserSound(reader.GetString(4), reader.GetInt32(5)),
-                reader.IsDBNull(6) ? null : reader.GetInt32(6)));
+                reader.IsDBNull(6) ? null : reader.GetInt32(6), reader.GetBoolean(7)));
         return actions;
     }
 
@@ -64,8 +67,12 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ActionId, Topic, QuietSeconds, Sound, Volume, DurationSeconds, DashboardSeconds FROM DeviceRecordingActions
-            JOIN RecordingActions ON Id=ActionId WHERE DeviceId=$device ORDER BY ActionId
+            SELECT ActionId, Topic, QuietSeconds, Sound, Volume, DurationSeconds, DashboardSeconds,
+                DetectPerson FROM DeviceRecordingActions
+            JOIN RecordingActions ON Id=ActionId
+            WHERE DeviceId=$device AND DetectPerson =
+                (SELECT Protocol='RTSP' FROM Devices WHERE Id=$device)
+            ORDER BY ActionId
             """;
         command.Parameters.AddWithValue("$device", deviceId);
         using var reader = command.ExecuteReader();
@@ -75,7 +82,8 @@ internal sealed partial class DeviceStore
             {
                 Sound = reader.IsDBNull(3) ? null : new BrowserSound(reader.GetString(3), reader.GetInt32(4)),
                 DurationSeconds = reader.GetInt32(5),
-                DashboardSeconds = reader.IsDBNull(6) ? null : reader.GetInt32(6)
+                DashboardSeconds = reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                DetectPerson = reader.GetBoolean(7)
             });
         return bindings;
     }
@@ -96,7 +104,7 @@ internal sealed partial class DeviceStore
         BlobDestination.ContainerSas(actionCredentials.Unprotect(action.ProtectedSas), requireContainerScope: true);
 
     internal void SaveRecordingAction(Guid? previous, string name, string sas, string prefix, BrowserSound? sound = null,
-        int? dashboardSeconds = null)
+        int? dashboardSeconds = null, bool detectPerson = false)
     {
         name = name.Trim();
         if (name.Length is 0 or > 100) throw new InvalidDataException("Enter an action name of up to 100 characters.");
@@ -114,12 +122,14 @@ internal sealed partial class DeviceStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = previous == null ? """
-            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds)
-                VALUES ($id, $name, $sas, $prefix, $sound, $volume, $dashboard)
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound, Volume, DashboardSeconds, DetectPerson)
+                VALUES ($id, $name, $sas, $prefix, $sound, $volume, $dashboard, $condition)
             """ : """
             UPDATE RecordingActions SET Name=$name, ProtectedSas=COALESCE($sas, ProtectedSas),
-                Prefix=$prefix, Sound=$sound, Volume=$volume, DashboardSeconds=$dashboard
+                Prefix=$prefix, Sound=$sound, Volume=$volume, DashboardSeconds=$dashboard, DetectPerson=$condition
                 WHERE Id=$id AND (Sound IS NULL)=($sound IS NULL) AND (DashboardSeconds IS NULL)=($dashboard IS NULL)
+                    AND (DetectPerson=$condition
+                        OR NOT EXISTS (SELECT 1 FROM DeviceRecordingActions WHERE ActionId=$id))
             """;
         command.Parameters.AddWithValue("$id", (previous ?? Guid.NewGuid()).ToString("N"));
         command.Parameters.AddWithValue("$name", name);
@@ -128,8 +138,9 @@ internal sealed partial class DeviceStore
         command.Parameters.AddWithValue("$sound", (object?)sound?.Key ?? DBNull.Value);
         command.Parameters.AddWithValue("$volume", sound?.Volume ?? 80);
         command.Parameters.AddWithValue("$dashboard", (object?)dashboardSeconds ?? DBNull.Value);
+        command.Parameters.AddWithValue("$condition", detectPerson);
         if (command.ExecuteNonQuery() != 1)
-            throw new InvalidDataException("This action no longer exists. Reload before editing.");
+            throw new InvalidDataException("Reload if the action changed. Remove device assignments before switching between ONVIF and RTSP Vision.");
         DevicesChanged?.Invoke();
     }
 
@@ -141,8 +152,10 @@ internal sealed partial class DeviceStore
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$device", deviceId);
         command.CommandText = "SELECT Protocol FROM Devices WHERE Id=$device";
-        if (command.ExecuteScalar() is not "ONVIF")
-            throw new InvalidDataException("Event actions can only be assigned to a saved ONVIF device.");
+        var protocol = command.ExecuteScalar() as string;
+        if (protocol is not ("ONVIF" or "RTSP"))
+            throw new InvalidDataException("Choose a saved camera.");
+        var rtsp = protocol == "RTSP";
         var actionParameter = command.Parameters.AddWithValue("$action", "");
         var topicParameter = command.Parameters.AddWithValue("$topic", DBNull.Value);
         command.CommandText = """
@@ -160,16 +173,23 @@ internal sealed partial class DeviceStore
                 throw new InvalidDataException($"Enter a quiet time from 1 to {RecordingActionBinding.MaxQuietSeconds} seconds.");
             actionParameter.Value = binding.ActionId.ToString("N");
             topicParameter.Value = (object?)binding.Topic ?? DBNull.Value;
-            if (command.ExecuteScalar() is not 1L)
+            if (rtsp && binding.Topic != RecordingActionBinding.VisionMotion)
+                throw new InvalidDataException("Choose Vision motion for an RTSP camera.");
+            if (!rtsp && command.ExecuteScalar() is not 1L)
                 throw new InvalidDataException("Choose an ONVIF event this device has reported.");
         }
-        command.CommandText = "DELETE FROM DeviceRecordingActions WHERE DeviceId=$device";
+        command.Parameters.AddWithValue("$rtsp", rtsp);
+        command.CommandText = """
+            DELETE FROM DeviceRecordingActions WHERE DeviceId=$device AND ActionId IN
+                (SELECT Id FROM RecordingActions WHERE DetectPerson=$rtsp)
+            """;
         command.ExecuteNonQuery();
         var quietParameter = command.Parameters.AddWithValue("$quiet", 0);
         var durationParameter = command.Parameters.AddWithValue("$duration", 0);
         command.CommandText = """
             INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic, QuietSeconds, DurationSeconds)
                 SELECT $device, Id, $topic, $quiet, $duration FROM RecordingActions WHERE Id=$action
+                    AND DetectPerson=$rtsp
             """;
         foreach (var binding in bindings)
         {
@@ -178,7 +198,7 @@ internal sealed partial class DeviceStore
             quietParameter.Value = binding.QuietSeconds;
             durationParameter.Value = binding.DurationSeconds;
             if (command.ExecuteNonQuery() != 1)
-                throw new InvalidDataException("A selected action no longer exists. Reload the device and try again.");
+                throw new InvalidDataException("Choose a person detection action for RTSP or a regular event action for ONVIF.");
         }
         transaction.Commit();
         DevicesChanged?.Invoke();
