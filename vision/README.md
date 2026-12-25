@@ -11,7 +11,7 @@ is Apache-2.0; review the upstream license and [COCO terms](https://cocodataset.
 before redistribution. The model loads once per process on CPU. No model
 or Python dependencies are added to the HomeApp image.
 
-Use an Ubuntu host with Docker Engine, permission to run Docker, `curl`,
+Use an Ubuntu host with Docker Engine, permission to run Docker, `curl` 7.71 or newer,
 `openssl` and port 8000 available. Run commands from the **repository root**.
 
 ## Install or update with one command
@@ -85,7 +85,7 @@ For either setup method, run `docker stop homeapp-vision` followed by
 On the Docker host:
 
 ```bash
-curl -fsS --retry 12 --retry-connrefused http://127.0.0.1:8000/health
+curl -fsS --retry 12 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/health
 ```
 
 From a temporary container on the shared network:
@@ -95,8 +95,11 @@ docker run --rm --network homeapp-network curlimages/curl -fsS http://homeapp-vi
 ```
 
 Expect `status` to be `healthy`, with versions for PyAV, OpenCV, NumPy and
-ONNX Runtime plus the available inference providers. If startup fails,
-check `docker logs homeapp-vision`.
+ONNX Runtime plus the available inference providers. Setup retries connection
+resets while Vision starts. If startup or the health check fails, it prints
+the container state, exit code, out-of-memory flag, restart count, Docker
+error and last 50 log lines to standard error. The Vision token is redacted
+from these diagnostics. Review logs for other private details before sharing.
 
 ## Configure HomeApp
 

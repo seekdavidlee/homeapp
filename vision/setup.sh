@@ -34,6 +34,20 @@ prepare_token() {
   fi
 }
 
+show_vision_error() {
+  local line
+  {
+    echo "Vision $1 failed."
+    docker inspect --type container --format \
+      'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}} Error={{.State.Error}}' \
+      homeapp-vision || echo "Could not inspect homeapp-vision."
+    echo "Recent homeapp-vision logs:"
+    docker logs --tail 50 homeapp-vision || echo "Could not read homeapp-vision logs."
+  } 2>&1 | while IFS= read -r line || [[ -n "${line}" ]]; do
+    printf '%s\n' "${line//"${VISION_TOKEN}"/[redacted]}" >&2
+  done
+}
+
 start_vision() {
   local network="$1" bind_address="$2" existing running
   docker network inspect -- "${network}" >/dev/null
@@ -46,12 +60,15 @@ start_vision() {
     fi
     docker rm "${existing}"
   fi
-  VISION_TOKEN="${VISION_TOKEN}" docker run --detach --name homeapp-vision --network "${network}" \
+  if ! VISION_TOKEN="${VISION_TOKEN}" docker run --detach --name homeapp-vision --network "${network}" \
     --restart unless-stopped --cpus 2 --memory 1g --env VISION_TOKEN \
-    --publish "${bind_address}:8000:8000" homeapp-vision
-  if ! curl --noproxy '*' -fsS --retry 60 --retry-delay 1 --retry-connrefused --retry-max-time 60 --max-time 5 \
+    --publish "${bind_address}:8000:8000" homeapp-vision; then
+    show_vision_error "container startup"
+    return 1
+  fi
+  if ! curl --noproxy '*' -fsS --retry 60 --retry-delay 1 --retry-all-errors --retry-max-time 60 --max-time 5 \
     "http://${bind_address}:8000/health" >/dev/null; then
-    echo "Vision health check failed. Check docker logs homeapp-vision." >&2
+    show_vision_error "health check"
     return 1
   fi
   echo "Vision healthy: http://${bind_address}:8000/health"
