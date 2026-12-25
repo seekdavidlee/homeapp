@@ -2,7 +2,7 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [ValidateSet('Resolve', 'Preview', 'Create')][string]$Action = 'Resolve',
+    [ValidateSet('Resolve', 'Preview', 'Create', 'SquashMerge')][string]$Action = 'Resolve',
     [string]$Base,
     [string]$Title,
     [string]$Body,
@@ -10,11 +10,16 @@ param(
     [ValidateRange(0, [int]::MaxValue)][int]$IssueNumber,
     [string]$ApprovedFingerprint,
     [switch]$CreateAuthorized,
+    [int]$PullRequestNumber,
+    [long]$ReviewId,
+    [string]$CleanReviewFingerprint,
     [string]$RepoRoot = (Join-Path $PSScriptRoot '..' '..' '..' '..')
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..' '..' '_shared' 'GitWorkflow.ps1')
+
+$reviewApiHeader = 'X-GitHub-Api-Version: 2026-03-10'
 
 function Get-MatchingPullRequests {
     param([string]$Source, [string]$Target)
@@ -107,8 +112,121 @@ function Assert-PullRequest {
     }
 }
 
+function Get-SubmittedCopilotReviews {
+    param([string]$Endpoint)
+
+    $pages = Invoke-WorkflowGitHub @('--paginate', '--slurp', '-H', $reviewApiHeader, "$Endpoint/reviews?per_page=100")
+    foreach ($page in $pages) {
+        foreach ($review in $page) {
+            if ($review.is_copilot_code_review -eq $true -and $review.submitted_at) { $review }
+        }
+    }
+}
+
+function Get-CopilotReviewComments {
+    param([string]$Endpoint, [long]$Id)
+
+    $pages = Invoke-WorkflowGitHub @('--paginate', '--slurp', '-H', $reviewApiHeader,
+        "$Endpoint/reviews/$Id/comments?per_page=100")
+    foreach ($page in $pages) {
+        foreach ($comment in $page) { $comment }
+    }
+}
+
+function Get-CleanReviewFingerprint {
+    param($PullRequest, $Review)
+
+    Get-WorkflowFingerprint -Snapshot @($PullRequest.html_url, $PullRequest.base.ref, $Review.commit_id,
+        $Review.id, $Review.state, $Review.body, $Review.copilot_code_review_effort)
+}
+
+function Wait-CopilotPullRequestReview {
+    param($PullRequest, $Snapshot)
+
+    $endpoint = "repos/$HomeAppRepository/pulls/$($PullRequest.number)"
+    $previous = @(Get-SubmittedCopilotReviews $endpoint | ForEach-Object { $_.id })
+    try {
+        $request = Invoke-WorkflowGitHub @('--method', 'POST', '-H', $reviewApiHeader, "$endpoint/copilot-code-review",
+            '-f', 'review_effort=balanced')
+        if ($request.state -cne 'PENDING' -or -not $request.node_id) { throw 'Review request was not verified.' }
+    }
+    catch {
+        # GitHub rejects duplicate requests with 409; the existing review still has to prove its effort.
+        if ($_.Exception.Message -notmatch '\(HTTP 409\)') { throw }
+    }
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalMinutes -lt 15) {
+        $current = Invoke-WorkflowGitHub @($endpoint)
+        Assert-PullRequest $current $Snapshot
+        if ($current.draft -ne $false) { throw 'The PR is no longer ready for review.' }
+
+        $review = Get-SubmittedCopilotReviews $endpoint |
+            Where-Object { $_.id -notin $previous -and $_.commit_id -ceq $Snapshot.Head } |
+            Select-Object -Last 1
+        if ($review) {
+            if ($review.copilot_code_review_effort -cne 'balanced' -or
+                $review.state -cnotin @('COMMENTED', 'APPROVED', 'CHANGES_REQUESTED')) {
+                throw 'The new Copilot review is not a verifiable, completed Balanced review.'
+            }
+            $comments = @(Get-CopilotReviewComments $endpoint $review.id)
+            $fingerprint = $null
+            if (-not $comments.Count -and $review.state -cne 'CHANGES_REQUESTED') {
+                $fingerprint = Get-CleanReviewFingerprint $current $review
+            }
+            return [pscustomobject]@{
+                Status = 'Completed'; Id = $review.id; Url = $review.html_url; State = $review.state
+                Overview = $review.body; Comments = $comments; CleanReviewFingerprint = $fingerprint
+            }
+        }
+        Start-Sleep -Seconds 10
+    }
+    throw 'Timed out after 15 minutes waiting for a submitted Balanced Copilot review.'
+}
+
+function Get-VerifiedSquashMergeInput {
+    param([string]$Endpoint, [long]$Id, [string]$Fingerprint)
+
+    $current = Invoke-WorkflowGitHub @($Endpoint)
+    $review = Get-SubmittedCopilotReviews $Endpoint |
+        Where-Object { $_.commit_id -ceq $current.head.sha } |
+        Select-Object -Last 1
+    if (-not $review -or $review.id -ne $Id -or $review.copilot_code_review_effort -cne 'balanced' -or
+        $review.state -cnotin @('COMMENTED', 'APPROVED') -or
+        (Get-CleanReviewFingerprint $current $review) -cne $Fingerprint -or
+        @(Get-CopilotReviewComments $Endpoint $Id).Count) {
+        throw 'The assessed review is no longer the latest clean Balanced review of the current PR head.'
+    }
+    if ($current.state -cne 'open' -or $current.draft -ne $false -or
+        $current.mergeable -ne $true -or $current.mergeable_state -cne 'clean') {
+        throw "The PR is not ready for a direct squash merge (GitHub merge state: $($current.mergeable_state))."
+    }
+    $current
+}
+
 Push-Location -LiteralPath $RepoRoot
 try {
+    if ($Action -eq 'SquashMerge') {
+        if ($PullRequestNumber -lt 1 -or $ReviewId -lt 1 -or -not $CleanReviewFingerprint) {
+            throw 'SquashMerge requires the PR number, review ID, and an assessed clean review fingerprint.'
+        }
+        $endpoint = "repos/$HomeAppRepository/pulls/$PullRequestNumber"
+        $url = "https://github.com/$HomeAppRepository/pull/$PullRequestNumber"
+        try {
+            $current = Get-VerifiedSquashMergeInput $endpoint $ReviewId $CleanReviewFingerprint
+            if (-not $PSCmdlet.ShouldProcess($url, 'Squash-merge reviewed PR')) {
+                return [pscustomobject]@{ Status = 'MergePreview'; Url = $url; Head = $current.head.sha }
+            }
+            $merge = Invoke-WorkflowGitHub @('--method', 'PUT', "$endpoint/merge",
+                '-f', 'merge_method=squash', '-f', "sha=$($current.head.sha)")
+            if ($merge.merged -ne $true -or -not $merge.sha) { throw "GitHub did not confirm the merge: $($merge.message)" }
+            return [pscustomobject]@{ Status = 'Merged'; Url = $url; MergeCommit = $merge.sha }
+        }
+        catch {
+            return [pscustomobject]@{ Status = 'MergeNotVerified'; Url = $url; Message = $_.Exception.Message }
+        }
+    }
+
     $context = Get-WorkflowContext
     $source = $context.Branch
     $remote = Get-WorkflowRemoteBranches
@@ -188,19 +306,27 @@ try {
         if ($closingLines.Count) { $Body += "`n`n" + ($closingLines -join "`n") }
     }
     $snapshot.Status = 'Preview'
+    $approvalSummary = if ($Draft) {
+        'Create this draft pull request.'
+    } else {
+        'Create this pull request, request a Balanced Copilot review, and squash-merge only if it reports no findings and GitHub permits the merge.'
+    }
+    if ($snapshot.PromotesRelease) {
+        $approvalSummary += ' Merging closes the issues listed in the PR body and triggers container image and GitHub Release publication.'
+    }
     $snapshot | Add-Member -NotePropertyMembers @{
-        Title = $Title; Body = $Body; Draft = [bool]$Draft; Files = $files
+        Title = $Title; Body = $Body; Draft = [bool]$Draft; Files = $files; ApprovalSummary = $approvalSummary
         Commits = @(Invoke-WorkflowGit @('log', '--format=%h %s', $commitRange, '--'))
     }
     # Hash a fixed field order, independent of how PowerShell enumerates the note properties.
     $fingerprint = Get-WorkflowFingerprint -Snapshot @($snapshot.Repository, $source, $Base, $snapshot.Head,
-        $snapshot.BaseHead, $Title, $Body, [bool]$Draft)
+        $snapshot.BaseHead, $Title, $Body, [bool]$Draft, $approvalSummary)
     $snapshot | Add-Member -NotePropertyName Fingerprint -NotePropertyValue $fingerprint
     if ($Action -eq 'Preview') { return $snapshot }
     if (-not $CreateAuthorized -or $ApprovedFingerprint -cne $fingerprint) {
         throw 'Creating a pull request requires its current preview fingerprint and explicit authorization.'
     }
-    if (-not $PSCmdlet.ShouldProcess("$HomeAppRepository $source -> $Base", 'Create approved pull request')) {
+    if (-not $PSCmdlet.ShouldProcess("$HomeAppRepository $source -> $Base", $approvalSummary)) {
         return $snapshot
     }
 
@@ -221,7 +347,11 @@ try {
     finally { Remove-Item -LiteralPath $payload }
 
     $snapshot.Status = 'Created'
-    $snapshot | Add-Member -NotePropertyName Url -NotePropertyValue $live.html_url
+    $review = if (-not $Draft) {
+        try { Wait-CopilotPullRequestReview $live $snapshot }
+        catch { [pscustomobject]@{ Status = 'NotVerified'; Message = $_.Exception.Message } }
+    }
+    $snapshot | Add-Member -NotePropertyMembers @{ Url = $live.html_url; Number = $live.number; Review = $review }
     $snapshot
 }
 finally { Pop-Location }

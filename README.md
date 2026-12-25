@@ -533,7 +533,11 @@ stay local.
 Run `/create-pull-request` to preview and open a PR from the published branch,
 or reuse its existing PR. Feature work targets the active release branch;
 if the base is ambiguous, the skill asks you to choose. Release branches
-target `main`. PR creation requires separate approval and does not merge.
+target `main`. Approval for a new non-draft PR also covers requesting and
+waiting for a Balanced GitHub Copilot review. If Copilot leaves comments or
+raises findings, the skill assesses them and leaves the PR open. If the
+review comes back clean, the skill squash-merges if GitHub's merge
+requirements are met. Draft and reused PRs do not enter this workflow.
 
 ## Publish a release
 
