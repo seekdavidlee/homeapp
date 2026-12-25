@@ -31,7 +31,7 @@ internal sealed partial class DeviceStore
         return ReadVision(connection) ?? throw new InvalidDataException("Configure Vision first.");
     }
 
-    internal void SaveVision(string url, string token)
+    internal string SaveVision(string url, string token)
     {
         var endpoint = VisionClient.Endpoint(url);
         if (token.Length is < 32 or > 256 || token.Any(c => c is < '!' or > '~'))
@@ -42,6 +42,7 @@ internal sealed partial class DeviceStore
         command.Parameters.AddWithValue("$url", endpoint.AbsoluteUri);
         command.Parameters.AddWithValue("$token", visionTokens.CreateProtector(endpoint.AbsoluteUri).Protect(token));
         command.ExecuteNonQuery();
+        return endpoint.AbsoluteUri;
     }
 
     internal void SavePersonConfidence(long deviceId, int confidence)

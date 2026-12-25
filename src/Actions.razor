@@ -9,7 +9,7 @@
             <div><small>HOMEAPP / ACTIONS</small><h1>Actions</h1></div>
             @if (!editing)
             {
-                <div class="action-buttons" role="group" aria-label="Add an action">
+                <div class="action-buttons" role="group" aria-label="Action setup">
                     @foreach (var actionKind in Enum.GetValues<RecordingActionKind>())
                     {
                         var label = $"Add {RecordingAction.Label(actionKind)} action";
@@ -32,16 +32,26 @@
                             </svg>
                         </button>
                     }
+                    <button type="button" aria-label="@VisionSetupLabel" title="@VisionSetupLabel"
+                            disabled="@(visionUrl != "")" aria-expanded="@showVisionSetup.ToString().ToLowerInvariant()"
+                            @onclick="ToggleVisionSetup">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                    </button>
                 </div>
             }
         </header>
         <SoundControls />
         <p>Assign actions in <a href="/integrations">Device integrations</a>.
             Enable person detection for RTSP cameras or leave it off for ONVIF events.</p>
-        @if (!editing)
+        @if (!editing && (showVisionSetup || visionUrl is { Length: > 0 }))
         {
-            <VisionPreferences />
+            <VisionPreferences SavedUrl="@visionUrl" ConnectionSaved="OnVisionSaved" SetupCanceled="ToggleVisionSetup" />
         }
+        @if (visionLoadError != null) { <p class="warning" role="alert">@visionLoadError</p> }
         @if (error != null) { <p class="warning" role="alert">@error</p> }
         @if (notice != null) { <p role="status">@notice</p> }
         @if (editing)
@@ -144,10 +154,31 @@
     private int volume = 80;
     private Guid? selected;
     private bool editing;
+    private bool showVisionSetup;
+    private string? visionUrl, visionLoadError;
+    private string VisionSetupLabel => visionUrl switch
+    {
+        null => "Vision setup unavailable",
+        "" => "Set up HomeApp Vision",
+        _ => "HomeApp Vision already configured"
+    };
     private string name = "", sas = "", prefix = "";
     private string? error, notice;
 
-    protected override void OnInitialized() => Load();
+    protected override void OnInitialized()
+    {
+        Load();
+        try { visionUrl = Store.VisionUrl(); }
+        catch (SqliteException) { visionLoadError = "Could not load Vision settings."; }
+    }
+
+    private void ToggleVisionSetup() => showVisionSetup = !showVisionSetup;
+
+    private void OnVisionSaved(string savedUrl)
+    {
+        visionUrl = savedUrl;
+        showVisionSetup = false;
+    }
 
     private void Load()
     {
@@ -158,6 +189,7 @@
     private void Add(RecordingActionKind actionKind)
     {
         Cancel();
+        showVisionSetup = false;
         kind = actionKind;
         soundKey = "classic";
         volume = 80;

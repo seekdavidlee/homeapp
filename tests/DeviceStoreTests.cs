@@ -687,6 +687,32 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task VisionSetupIconIsDisabledOnlyWhenConnectionIsSaved(bool configured)
+    {
+        var store = Open();
+        if (configured)
+            store.SaveVision("http://homeapp-vision:8000", new string('a', 32));
+
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<IConfiguration>(new MonitoringConfiguration(root.FullName)).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<RecordingActionUploads>()
+            .AddSingleton<Microsoft.JSInterop.IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Actions>()).ToHtmlString());
+
+        var label = configured ? "HomeApp Vision already configured" : "Set up HomeApp Vision";
+        var button = System.Text.RegularExpressions.Regex.Match(html, $"""<button[^>]*aria-label="{label}"[^>]*>""");
+        Assert.IsTrue(button.Success);
+        Assert.AreEqual(configured, button.Value.Contains(" disabled", StringComparison.Ordinal));
+        Assert.AreEqual(configured, html.Contains(">Edit connection</button>", StringComparison.Ordinal));
+        Assert.AreEqual(configured, html.Contains(">Test saved connection</button>", StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains(">Save connection</button>", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void VisionMigrationLeavesExistingActionsUnfilteredAndRollbackPreservesThem()
     {
         const string version = "20261223202442";

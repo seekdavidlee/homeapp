@@ -7,8 +7,28 @@ set -euo pipefail
 set +x
 
 usage() {
-  echo "Usage: bash vision/setup.sh [homeapp-container-name]"
-  echo "       bash vision/setup.sh --network <existing-docker-network> [--bind <host-ipv4>]"
+  echo "Usage: bash vision/setup.sh [homeapp-container-name | --network <existing-docker-network>] [--expose | --bind <host-ipv4>]"
+}
+
+detect_host_ipv4() {
+  local route address i
+  local -a fields
+  if ! command -v ip >/dev/null || ! route=$(ip -4 route get 1.1.1.1); then
+    echo "Could not detect the host IPv4 address. Install iproute2 and check the default route, or use --bind <host-ipv4>." >&2
+    return 1
+  fi
+  read -r -a fields <<< "${route}"
+  for ((i = 0; i + 1 < ${#fields[@]}; i++)); do
+    if [[ "${fields[i]}" == src ]]; then
+      address="${fields[i+1]}"
+      if [[ "${address}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ && "${address}" != 127.* && "${address}" != 0.0.0.0 ]]; then
+        printf '%s\n' "${address}"
+        return
+      fi
+    fi
+  done
+  echo "Could not detect a non-loopback host IPv4 address. Use --bind <host-ipv4>." >&2
+  return 1
 }
 
 prepare_token() {
@@ -79,33 +99,49 @@ start_vision() {
 }
 
 main() {
-  local homeapp="${1:-}" connected bind_address=127.0.0.1 network=homeapp-network
-  case "${homeapp}" in
-    -h|--help) usage; return ;;
-    --network)
-      if [[ -z "${2:-}" || "${2:-}" == -* ]] ||
-         [[ $# -ne 2 && ( $# -ne 4 || "${3:-}" != --bind ) ]]; then
-        usage >&2
-        return 1
-      fi
-      if [[ $# -eq 4 ]]; then
-        if [[ ! "$4" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-          echo "Expected an IPv4 address for --bind: $4" >&2
+  local homeapp="" connected bind_address=127.0.0.1 network=homeapp-network
+  local custom_network=false binding="" expose=false
+  while (( $# )); do
+    case "$1" in
+      -h|--help) usage; return ;;
+      --network)
+        if [[ "${custom_network}" == true || -z "${2:-}" || "${2:-}" == -* ]]; then
+          usage >&2; return 1
+        fi
+        network="$2"
+        custom_network=true
+        shift 2
+        ;;
+      --expose)
+        if [[ -n "${binding}" ]]; then usage >&2; return 1; fi
+        binding=expose
+        expose=true
+        shift
+        ;;
+      --bind)
+        if [[ -n "${binding}" || -z "${2:-}" || ! "$2" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+          echo "Expected --bind <host-ipv4>, without another bind option." >&2
           return 1
         fi
-        bind_address="$4"
-      fi
-      network="$2"
-      homeapp=""
-      ;;
-    -*) usage >&2; return 1 ;;
-    *)
-      if (( $# > 1 )) || [[ "${homeapp}" == homeapp-vision ]]; then
-        usage >&2
-        return 1
-      fi
-      ;;
-  esac
+        binding=bind
+        bind_address="$2"
+        shift 2
+        ;;
+      -*)
+        usage >&2; return 1
+        ;;
+      *)
+        if [[ -n "${homeapp}" || "$1" == homeapp-vision ]]; then usage >&2; return 1; fi
+        homeapp="$1"
+        shift
+        ;;
+    esac
+  done
+  if [[ "${custom_network}" == true && -n "${homeapp}" ]]; then usage >&2; return 1; fi
+  if [[ "${expose}" == true ]]; then
+    bind_address=$(detect_host_ipv4)
+    echo "Exposing Vision on host IPv4 address: ${bind_address}:8000"
+  fi
 
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
   command -v curl >/dev/null || { echo "Install curl to check Vision health." >&2; return 1; }
@@ -117,7 +153,7 @@ main() {
     fi
   fi
 
-  if [[ "${1:-}" != --network ]] && ! docker network ls --format '{{.Name}}' | grep -Fx homeapp-network >/dev/null; then
+  if [[ "${custom_network}" != true ]] && ! docker network ls --format '{{.Name}}' | grep -Fx homeapp-network >/dev/null; then
     docker network create homeapp-network
   fi
   start_vision "${network}" "${bind_address}"

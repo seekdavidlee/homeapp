@@ -39,6 +39,25 @@ container. For a different existing network, use
 `bash vision/setup.sh --network my-network`. Repeat the same options on
 updates; the script recreates the container with the specified settings.
 
+By default, the published port is available only on the Docker host. To bind
+it to the host IPv4 address selected by the route to `1.1.1.1`, use:
+
+```bash
+bash vision/setup.sh --expose
+```
+
+This needs `ip` from iproute2 and a working IPv4 route; it does not contact
+that address. The script prints the selected address. `--expose` can also be
+combined with a HomeApp container name or `--network my-network`. On hosts
+with multiple interfaces, use `--bind <host-ipv4>` instead to choose the
+address explicitly. The options cannot be combined. Repeat the selected
+option when updating, or the container returns to localhost-only binding.
+
+Exposing the port permits network clients to reach Vision; HTTP sends the
+bearer token and images unencrypted. Restrict access with a firewall and use
+a trusted TLS reverse proxy for remote HomeApp connections. Do not expose
+port 8000 publicly.
+
 ## Manual Docker setup
 
 If not using the script, supply a random 32-256 character printable ASCII
@@ -88,6 +107,9 @@ On the Docker host:
 curl -fsS --retry 12 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/health
 ```
 
+If using `--expose` or `--bind`, replace `127.0.0.1` with the selected host
+address.
+
 From a temporary container on the shared network:
 
 ```bash
@@ -103,7 +125,8 @@ from these diagnostics. Review logs for other private details before sharing.
 
 ## Configure HomeApp
 
-1. Open **Actions > HomeApp Vision** over localhost or HTTPS. Use
+1. Open **Actions** over localhost or HTTPS and select the eye icon labeled
+   **Set up HomeApp Vision**. Use
    `http://homeapp-vision:8000` on the shared private Docker network or
    `http://127.0.0.1:8000` for HomeApp running directly on the Docker host.
    For remote hosts use an HTTPS origin with a trusted certificate, e.g.
@@ -114,7 +137,9 @@ from these diagnostics. Review logs for other private details before sharing.
 2. Enter the token, **Save connection**, then **Test saved connection**.
    This calls authenticated `GET /ready` without taking a picture. `/health`
    only checks runtime availability. HomeApp protects the saved token with
-   its Data Protection keys; re-enter it to change the URL.
+   its Data Protection keys. After saving, the setup icon is disabled because
+   HomeApp supports one Vision connection. Use **Edit connection** to change
+   the URL or token; re-enter the token when changing the URL.
 3. Check **Detect a person (RTSP only)** on a **Save to
    Blob**, **Play Sound** or **Show Camera on Dashboard** action and assign
    the action under **Device integrations > RTSP camera > Event actions**.

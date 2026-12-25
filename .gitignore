@@ -4,4 +4,7 @@
 [Bb]in/
 [Oo]bj/
 
+# Python bytecode
+__pycache__/
+
 custom/
