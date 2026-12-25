@@ -787,7 +787,9 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
-    public void VisionMigrationLeavesExistingActionsUnfilteredAndRollbackPreservesThem()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void VisionRollbackRemovesRtspAssignmentsButKeepsSharedActionsAndOnvifAssignments(bool previouslyMarkedForVision)
     {
         const string version = "20261223202442";
         var migrations = CopyMigrationsBefore(version);
@@ -795,18 +797,34 @@ public sealed class DeviceStoreTests
         connection.Open();
         SchemaInitializer.Initialize(connection, migrations);
         using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound) VALUES ('bell','Bell','','','classic')";
+        command.CommandText = """
+            INSERT INTO Devices (Id, DisplayName, Protocol, Endpoint, Username, ProtectedPassword)
+            VALUES (1, 'Front', 'ONVIF', '192.168.1.20', 'admin', ''),
+                   (2, 'Side', 'RTSP', 'rtsp://192.168.1.21/live', '', '');
+            INSERT INTO RecordingActions (Id, Name, ProtectedSas, Prefix, Sound) VALUES ('bell','Bell','','','classic');
+            INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic) VALUES (1, 'bell', 'Camera/Motion');
+            """;
         command.ExecuteNonQuery();
         var scripts = CopyMigration(migrations, version);
         SchemaInitializer.Initialize(connection, migrations);
         command.CommandText = "SELECT DetectPerson FROM RecordingActions";
         Assert.AreEqual(0L, command.ExecuteScalar());
-        command.CommandText = "UPDATE RecordingActions SET DetectPerson=1";
+        if (previouslyMarkedForVision)
+        {
+            command.CommandText = "UPDATE RecordingActions SET DetectPerson=1";
+            command.ExecuteNonQuery();
+        }
+        command.CommandText = "INSERT INTO DeviceRecordingActions (DeviceId, ActionId, Topic) VALUES (2, 'bell', $topic)";
+        command.Parameters.AddWithValue("$topic", RecordingActionBinding.VisionMotion);
         command.ExecuteNonQuery();
         command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
         command.ExecuteNonQuery();
         command.CommandText = "SELECT Sound FROM RecordingActions";
         Assert.AreEqual("classic", command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM DeviceRecordingActions WHERE DeviceId=2";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT Topic FROM DeviceRecordingActions WHERE DeviceId=1 AND ActionId='bell'";
+        Assert.AreEqual("Camera/Motion", command.ExecuteScalar());
     }
 
     [TestMethod]

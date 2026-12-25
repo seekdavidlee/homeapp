@@ -1,4 +1,6 @@
-DELETE FROM DeviceRecordingActions WHERE ActionId IN (SELECT Id FROM RecordingActions WHERE DetectPerson=1);
+DELETE FROM DeviceRecordingActions
+WHERE Topic = 'Vision motion'
+  AND DeviceId IN (SELECT Id FROM Devices WHERE Protocol = 'RTSP');
 ALTER TABLE RecordingActions DROP COLUMN DetectPerson;
 ALTER TABLE Devices DROP COLUMN PersonConfidence;
 DROP TABLE VisionSettings;
