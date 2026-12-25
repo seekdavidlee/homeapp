@@ -770,6 +770,27 @@ public sealed class DeviceStoreTests
         Assert.IsTrue(await renderer.HasAttributeAsync(component, "value", "85"));
     }
 
+    [TestMethod]
+    public async Task EditingSavedCameraShowsProtocolWithoutOfferingProtocolChoices()
+    {
+        var store = Open();
+        var id = store.Save(null, "Front", "RTSP", "rtsp://192.168.1.20/live", "", "");
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
+            .AddSingleton<IConfiguration>(new MonitoringConfiguration(root.FullName)).AddSingleton<DeviceMonitoring>()
+            .AddSingleton<RecordingActionUploads>()
+            .AddSingleton<NavigationManager, UnusedNavigationManager>()
+            .AddSingleton<IJSRuntime, CameraWithoutPlaybackJsRuntime>().BuildServiceProvider();
+        await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Integrations.DeviceId)] = id });
+        var component = await renderer.StartAsync<Integrations>(parameters);
+
+        await renderer.ClickAsync(component, "edit-device");
+
+        Assert.IsTrue(await renderer.HasTextAsync(component, "Integration:"));
+        Assert.IsTrue(await renderer.HasTextAsync(component, "RTSP"));
+        Assert.IsFalse(await renderer.HasAttributeAsync(component, "value", "TCC"));
+    }
+
     private sealed class CameraWithoutPlaybackJsRuntime : IJSRuntime
     {
         public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) =>
@@ -1450,6 +1471,21 @@ public sealed class DeviceStoreTests
         Assert.AreEqual(id, edited.Id);
         Assert.AreEqual("Porch", edited.Name);
         Assert.AreEqual("test-code", reopened.Password(edited));
+    }
+
+    [TestMethod]
+    [DataRow("ONVIF", "192.168.1.20", "RTSP", "rtsp://192.168.1.20/live")]
+    [DataRow("RTSP", "rtsp://192.168.1.20/live", "ONVIF", "192.168.1.20")]
+    public void GivenSavedCamera_WhenChangingProtocol_RejectsEdit(
+        string originalProtocol, string originalAddress, string newProtocol, string newAddress)
+    {
+        var store = Open();
+        store.Save(null, "Front", originalProtocol, originalAddress, "admin", "code");
+        var device = store.List().Single();
+
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            store.Save(device, "Front", newProtocol, newAddress, "admin", "new-code"));
+        Assert.AreEqual(device, store.List().Single());
     }
 
     /// <summary>Verifies dashboard stream preferences survive restarts and unrelated device edits.</summary>

@@ -279,7 +279,8 @@ Choose **Device integrations** on the dashboard or open
    enter credentials only if the stream requires them. To remove saved RTSP
    credentials, edit the device and clear both fields.
 4. Select **Save device**. Use the left navigation to reopen a device for
-   H.264 live video, snapshots, logs or **Edit device**.
+   H.264 live video, snapshots, logs or **Edit device**. The integration type
+   cannot be changed after saving; add a new device to use a different type.
 5. On a saved ONVIF device, choose **Default stream** below the live video.
    The choice saves immediately and applies to live video in both dashboard
    views and device details. **Automatic**

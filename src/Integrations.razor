@@ -30,7 +30,7 @@
             </div>
             @if (device != null && !editing && pendingDeletion == null)
             {
-                <button @onclick="Edit">Edit device</button>
+                <button name="edit-device" @onclick="Edit">Edit device</button>
                 <button @onclick="BeginDelete">Delete device</button>
             }
         </header>
@@ -55,13 +55,21 @@
             <section class="panel">
                 <h2>@(device == null ? "Add a device" : "Edit device")</h2>
                 <form @onsubmit="Save" @onsubmit:preventDefault>
-                    <label>Integration
-                        <select @bind="protocol" @bind:after="ChangeProtocol" disabled="@(device != null)">
-                            <option>ONVIF</option>
-                            <option>RTSP</option>
-                            <option value="TCC">Honeywell TCC (US)</option>
-                        </select>
-                    </label>
+                    @if (device == null)
+                    {
+                        <label>Integration
+                            <select @bind="protocol" @bind:after="ChangeProtocol">
+                                <option>ONVIF</option>
+                                <option>RTSP</option>
+                                <option value="TCC">Honeywell TCC (US)</option>
+                            </select>
+                        </label>
+                    }
+                    else
+                    {
+                        <p>Integration: <strong>@device.Protocol</strong></p>
+                        <p>The integration type cannot be changed after the device is saved.</p>
+                    }
                     <label>Display name
                         <input required maxlength="100" @bind="name" placeholder="Front door" />
                     </label>
@@ -448,7 +456,7 @@
     {
         try
         {
-            var id = Store.Save(device, name, protocol, address, username, password);
+            var id = Store.Save(device, name, device?.Protocol ?? protocol, address, username, password);
             password = "";
             Navigation.NavigateTo($"/integrations/{id}", forceLoad: true);
         }
