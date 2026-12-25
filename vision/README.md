@@ -50,7 +50,9 @@ This needs `ip` from iproute2 and a working IPv4 route; it does not contact
 that address. The script prints the selected address. `--expose` can also be
 combined with a HomeApp container name or `--network my-network`. On hosts
 with multiple interfaces, use `--bind <host-ipv4>` instead to choose the
-address explicitly. The options cannot be combined. Repeat the selected
+address explicitly. Use four decimal octets from 0 to 255 without leading
+zeroes. An invalid address is rejected before Docker is called.
+The options cannot be combined. Repeat the selected
 option when updating, or the container returns to localhost-only binding.
 
 Exposing the port permits network clients to reach Vision; HTTP sends the

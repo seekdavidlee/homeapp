@@ -70,9 +70,9 @@ esac
                     self.assertIn("docker network connect homeapp-network homeapp", calls)
 
     def test_explicit_bind_and_conflicting_options(self):
-        result = self.run_setup("--network", "custom", "--bind", "192.168.1.10")
+        result = self.run_setup("--network", "custom", "--bind", "10.0.255.8")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--publish 192.168.1.10:8000:8000", self.recorded_calls())
+        self.assertIn("--publish 10.0.255.8:8000:8000", self.recorded_calls())
         self.calls.unlink()
         for args in [("--bind", "192.168.1.10", "--expose"), ("--expose", "--bind", "192.168.1.10")]:
             with self.subTest(args=args):
@@ -80,9 +80,24 @@ esac
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.recorded_calls(), "")
 
+    def test_invalid_explicit_bind_does_not_touch_docker(self):
+        for address in ["256.1.2.3", "192.168.999.10", "192.168.1.256", "192.168.1.010"]:
+            with self.subTest(address=address):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_setup("--bind", address)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected --bind <host-ipv4>", result.stderr)
+                self.assertEqual(self.recorded_calls(), "")
+
     def test_detection_failure_does_not_touch_docker(self):
-        for body in ['exit 1\n', 'echo "local 1.1.1.1 dev lo src 127.0.0.1"\n', 'echo "no source"\n']:
+        for body in [
+            'exit 1\n',
+            'echo "local 1.1.1.1 dev lo src 127.0.0.1"\n',
+            'echo "1.1.1.1 dev eth0 src 192.168.1.256"\n',
+            'echo "no source"\n',
+        ]:
             with self.subTest(body=body):
+                self.calls.unlink(missing_ok=True)
                 self.command("ip", body)
                 result = self.run_setup("--expose")
                 self.assertNotEqual(result.returncode, 0)

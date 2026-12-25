@@ -10,6 +10,11 @@ usage() {
   echo "Usage: bash vision/setup.sh [homeapp-container-name | --network <existing-docker-network>] [--expose | --bind <host-ipv4>]"
 }
 
+is_ipv4() {
+  local LC_ALL=C octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+  [[ "$1" =~ ^(${octet}\.){3}${octet}$ ]]
+}
+
 detect_host_ipv4() {
   local route address i
   local -a fields
@@ -21,7 +26,7 @@ detect_host_ipv4() {
   for ((i = 0; i + 1 < ${#fields[@]}; i++)); do
     if [[ "${fields[i]}" == src ]]; then
       address="${fields[i+1]}"
-      if [[ "${address}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ && "${address}" != 127.* && "${address}" != 0.0.0.0 ]]; then
+      if is_ipv4 "${address}" && [[ "${address}" != 127.* && "${address}" != 0.0.0.0 ]]; then
         printf '%s\n' "${address}"
         return
       fi
@@ -119,8 +124,8 @@ main() {
         shift
         ;;
       --bind)
-        if [[ -n "${binding}" || -z "${2:-}" || ! "$2" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-          echo "Expected --bind <host-ipv4>, without another bind option." >&2
+        if [[ -n "${binding}" ]] || ! is_ipv4 "${2:-}"; then
+          echo "Expected --bind <host-ipv4> (octets 0-255, no leading zeroes), without another bind option." >&2
           return 1
         fi
         binding=bind
