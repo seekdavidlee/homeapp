@@ -104,6 +104,8 @@
     else if (TilesOnlyPage)
     {
         <main class="camera-wall" aria-label="Full-width dashboard">
+            <p id="components-reconnect-modal" class="dashboard-connection-warning warning components-reconnect-hide"
+               role="alert">Dashboard connection lost.</p>
             <Dashboard TilesOnly="true" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
         </main>
     }
@@ -124,6 +126,14 @@
     @if (RecordingsPage)
     {
         <script type="module" src="@Assets["recordings.js"]"></script>
+    }
+    @if (TilesOnlyPage)
+    {
+        <script>
+            document.getElementById("components-reconnect-modal").addEventListener("components-reconnect-state-changed", event => {
+                if (event.detail.state === "rejected") location.reload();
+            });
+        </script>
     }
     @if (Configuration.AuthPin is not null && PinAuthentication.IsWallPage(Context.Request))
     {

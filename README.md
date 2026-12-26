@@ -49,6 +49,8 @@ Both settings are shared across dashboard sessions. Narrow screens stack the til
 
 For a full-width, read-only view without buttons, the sidebar, or the heading, open
 <http://localhost:5180/dashboard>, or select **Camera wall** in the home sidebar.
+If the wall loses its connection to HomeApp, it shows an inline notice at
+the top and tries to reconnect automatically, without a Retry button.
 Tab to the rotating camera tile to pause it, and move focus away to resume.
 Open a camera's details from **Device integrations** for camera controls.
 
