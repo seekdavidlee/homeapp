@@ -58,11 +58,13 @@ public sealed class PinAuthenticationTests
         StringAssert.Contains(home, "Partial data");
         StringAssert.Contains(home, "Outdoor temperature");
         foreach (var marker in new[] { "camera-grid", "<canvas", "rotation-timer", "dashboard-camera-popout", "No cameras yet",
-                     "Configure energy estimates", "kWh", "Estimated cost" })
+                     "Configure energy estimates", "kWh", "Estimated cost", "components-reconnect-modal" })
             Assert.IsFalse(home.Contains(marker, StringComparison.Ordinal), marker);
 
         var wall = await host.Client.GetStringAsync("/dashboard", limit.Token);
         StringAssert.Contains(wall, "Full-width dashboard");
+        StringAssert.Contains(wall, "<p id=\"components-reconnect-modal\"");
+        StringAssert.Contains(wall, "Dashboard connection lost.");
         Assert.IsFalse(wall.Contains("HVAC runtime chart", StringComparison.Ordinal));
         using var circuit = await host.OpenCircuitAsync("/_blazor", limit.Token);
         await circuit.StartAsync(host.Client.BaseAddress!, "/dashboard", wall, limit.Token);
