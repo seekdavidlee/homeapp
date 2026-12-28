@@ -1,0 +1,63 @@
+@inject DashboardThermostatFeed Feed
+@implements IDisposable
+
+@{
+    RenderFragment Icon(string path) => @<svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="@path" />
+    </svg>;
+}
+
+@if (snapshot.Visible)
+{
+    <section class="panel dashboard-thermostats" aria-labelledby="dashboard-thermostats-heading">
+        <h2 id="dashboard-thermostats-heading">Thermostats</h2>
+        @if (snapshot.Error is { } error)
+        {
+            <p role="status" class="warning">@error</p>
+        }
+        else if (snapshot.Devices.Count == 0)
+        {
+            <p role="status">Loading indoor temperatures...</p>
+        }
+        @if (snapshot.Devices.Count > 0)
+        {
+            <ul>
+                @foreach (var device in snapshot.Devices)
+                {
+                    <li @key="device.Id">
+                        <strong>@device.Name</strong>
+                        @if (device.Reading is { } reading)
+                        {
+                            <span class="thermostat-reading">@($"{reading.Temperature}°{reading.Unit}")</span>
+                            @if (device.Stale)
+                            {
+                                <span class="warning">Stale</span>
+                            }
+                            var humidity = reading.Humidity is { } percent ? $"{percent}%" : null;
+                            var humidityLabel = $"Indoor humidity: {humidity ?? "Unavailable"}";
+                            var (modeIcon, modeLabel) = ModeIcon(reading.Mode);
+                            var (activityIcon, activityLabel) = ActivityIcon(reading.Activity);
+                            <div class="thermostat-details">
+                                <span class="thermostat-humidity" role="img" aria-label="@humidityLabel" title="@humidityLabel">
+                                    @Icon("M12 3c-3 4-6 7-6 11a6 6 0 0 0 12 0c0-4-3-7-6-11Z")
+                                    @(humidity ?? "—")
+                                </span>
+                                <span class="thermostat-mode" role="img" aria-label="@modeLabel" title="@modeLabel">
+                                    @Icon(modeIcon)
+                                </span>
+                                <span class="thermostat-activity" role="img" aria-label="@activityLabel" title="@activityLabel">
+                                    @Icon(activityIcon)
+                                </span>
+                            </div>
+                        }
+                        else
+                        {
+                            <span class="warning">Indoor temperature unavailable</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}

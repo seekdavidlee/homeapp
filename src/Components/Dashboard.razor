@@ -1,0 +1,97 @@
+@inject DeviceStore Store
+@inject DeviceMonitoring Monitoring
+@inject TimeProvider Clock
+@implements IDisposable
+
+@{
+    RenderFragment PopoutCountdown = @<footer>
+        <label>
+            Dashboard returns in @popoutRemaining s
+            <progress aria-label="Time remaining before the dashboard returns" max="@popoutSeconds" value="@popoutRemaining"></progress>
+        </label>
+    </footer>;
+
+    RenderFragment CameraGrid(RenderFragment? weatherSummary) => @<div class="camera-grid">
+        @if (!loadFailed && main != null)
+        {
+            var promoted = poppedOutCamera?.Id == main.Id;
+            <div class="main-dashboard-camera">
+                <CascadingValue Value="main" IsFixed="true" @key="main">
+                    <DeviceVideo DashboardRole="@(promoted ? "Event camera" : "Main camera")" ReadOnly="TilesOnly"
+                                 Obscured="@(poppedOutCamera != null && !promoted)"
+                                 PopoutFooter="@(promoted ? PopoutCountdown : null)" PopoutDismissed="ClosePopout" />
+                </CascadingValue>
+            </div>
+        }
+        @if (!loadFailed && secondary != null)
+        {
+            <div class="rotating-camera">
+                <div role="status" class="rotation-announcement">
+                    @if (rotationNotice != null) { <span @key="rotationId">@rotationNotice</span> }
+                </div>
+                @foreach (var camera in new[] { secondary, standby })
+                {
+                    if (camera is null) continue;
+                    var active = camera == secondary;
+                    var promoted = poppedOutCamera?.Id == camera.Id;
+                    <CascadingValue Value="camera" IsFixed="true" @key="camera">
+                        <DeviceVideo @ref="rotationVideos[camera.Id]" DashboardRole="@(promoted ? "Event camera" : "Rotating camera")" ReadOnly="TilesOnly"
+                                     RotationStandby="@(!active && !promoted)" Obscured="@(poppedOutCamera != null && !promoted)"
+                                     PopoutFooter="@(promoted ? PopoutCountdown : null)" PopoutDismissed="ClosePopout"
+                                     NextCameraName="@(active && !promoted ? NextCamera?.Name : null)"
+                                     RotationNotice="@(active ? rotationNotice : null)"
+                                     RotationTimer="@(active && poppedOutCamera == null && NextCamera != null ? (rotationId, rotationSeconds) : null)"
+                                     RotationWarming="WarmNextCamera" RotationElapsed="AdvanceRotation" />
+                    </CascadingValue>
+                }
+            </div>
+        }
+        @weatherSummary
+        @if (TilesOnly)
+        {
+            <DashboardReminders />
+        }
+    </div>;
+}
+
+@if (!TilesOnly)
+{
+    <header><h1>Dashboard</h1></header>
+}
+<SoundControls />
+@if (loadFailed)
+{
+    <p role="alert" class="warning">Could not load dashboard cameras or settings. Check database storage.</p>
+}
+else if (main == null && !TilesOnly)
+{
+    <p>No cameras yet. <a href="/integrations">Add a device</a> to see live video here.</p>
+}
+@if (poppedOutCamera is { } camera)
+{
+    <div class="dashboard-camera-backdrop"></div>
+    @if (!UsesDashboardPlayer(camera.Id))
+    {
+        <CascadingValue Value="camera" IsFixed="true" @key="camera">
+            <DeviceVideo DashboardRole="Event camera" ReadOnly="true" PopoutFooter="PopoutCountdown"
+                         PopoutDismissed="ClosePopout" />
+        </CascadingValue>
+    }
+}
+@if (TilesOnly)
+{
+    <div inert="@(poppedOutCamera is { } activeCamera && !UsesDashboardPlayer(activeCamera.Id))">
+        <DashboardWeather Context="weather">
+            @CameraGrid(weather.Summary)
+            <div class="dashboard-bottom">
+                @weather.Chart
+                <DashboardThermostats />
+                <DashboardCalendar />
+            </div>
+        </DashboardWeather>
+    </div>
+}
+else if (!loadFailed && main != null)
+{
+    @CameraGrid(null)
+}

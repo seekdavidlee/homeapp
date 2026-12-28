@@ -496,6 +496,13 @@ while the browser buffers video. Snapshots download as JPEGs to the viewing
 device. `/dashboard` has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
 
+## Work on Blazor components
+
+Keep component markup, bindings, and rendering templates in `src/Components`.
+Put parameters, state, event handlers, and lifecycle methods in the matching
+`.razor.cs` partial class in the `HomeApp` namespace instead of using `@code`
+or `@functions` blocks.
+
 ## Run automated tests
 
 Put new external services behind interfaces and inject them into the
