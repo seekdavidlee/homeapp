@@ -496,7 +496,20 @@ while the browser buffers video. Snapshots download as JPEGs to the viewing
 device. `/dashboard` has no login and HTTP is unencrypted. Only expose
 the port to trusted clients, and do not forward it from the internet.
 
-## Work on Blazor components
+## Find your way around the C# source
+
+The [app entry point](./src/Program.cs) stays at the root of `src`. The other
+C# files are grouped by feature:
+
+- [Settings](./src/Settings) loads app configuration; [Authentication](./src/Authentication) handles PIN sign-in.
+- [Cameras](./src/Cameras) monitors devices and provides live video.
+- [Actions](./src/Actions) contains work triggered by camera events, such as playing a chime or uploading a recording.
+- [Recordings](./src/Recordings) handles capture, playback, and recording-specific blob access.
+- [Storage](./src/Storage) contains blob helpers shared by recordings and database backups.
+- [Calendar](./src/Calendar), [Reminders](./src/Reminders), [Thermostats](./src/Thermostats), and [Weather](./src/Weather) contain dashboard feature logic outside the UI.
+- [Data](./src/Data) owns persistence, including saved action settings and bindings.
+
+### Work on Blazor components
 
 Keep component markup, bindings, and rendering templates in `src/Components`.
 Put parameters, state, event handlers, and lifecycle methods in the matching
