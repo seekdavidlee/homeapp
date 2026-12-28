@@ -1,0 +1,74 @@
+@using Microsoft.AspNetCore.Components.Web
+@implements IDisposable
+@inject DeviceStore Store
+@inject WeatherGeocoding Geocoding
+
+<section class="panel">
+    <h2>Dashboard weather setup</h2>
+    <p>Save a location and preferences for dashboard weather.</p>
+    @if (loaded)
+    {
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <fieldset disabled="@lookingUp">
+                <legend>Weather preferences</legend>
+                <label class="dashboard-switch"><input type="checkbox" role="switch" @bind="enabled" /> Show weather on the dashboard</label>
+                <div class="weather-zip-lookup">
+                    <label>
+                        US ZIP code
+                        <input type="text" inputmode="numeric" maxlength="5"
+                               aria-describedby="@(zipError is not null ? "weather-zip-error" : null)"
+                               @bind="zip" @bind:event="oninput" @bind:after="ZipChanged" />
+                    </label>
+                    @if (zipError is not null)
+                    {
+                        <p id="weather-zip-error" role="alert" class="warning">@zipError</p>
+                    }
+                    @if (lookingUp) { <p role="status">Looking up ZIP code…</p> }
+                    <div><button type="button" @onclick="LookupAsync">Look up ZIP code</button></div>
+                </div>
+                @if (locations.Length > 0)
+                {
+                    <label>
+                        Confirm city and state
+                        <select @bind="selectedLocation">
+                            <option value="-1" disabled>Choose a location</option>
+                            @for (var index = 0; index < locations.Length; index++)
+                            {
+                                var location = locations[index];
+                                <option value="@index">@LocationLabel(location)</option>
+                            }
+                        </select>
+                    </label>
+                }
+                <label>
+                    Temperature
+                    <select @bind="temperature"><option value="Fahrenheit">°F</option><option value="Celsius">°C</option></select>
+                </label>
+                <label>
+                    Wind speed
+                    <select @bind="windSpeed"><option value="Mph">mph</option><option value="Kmh">km/h</option></select>
+                </label>
+                <label>
+                    Default forecast range
+                    <select @bind="forecastDays">
+                        <option value="1">24 hours</option>
+                        <option value="2">48 hours</option>
+                        <option value="7">7 days</option>
+                    </select>
+                </label>
+                <label><input type="checkbox" @bind="showAlerts" /> Show official NWS alerts (not yet available)</label>
+                <details open="@(overrideLatitude is not null || overrideLongitude is not null)">
+                    <summary>Advanced: override coordinates</summary>
+                    <p>A ZIP code's representative point may be outside a warning area that includes your home.
+                        Forecasts always use the ZIP code location. Overrides are reserved for future alerts.</p>
+                    <label>Latitude <input type="number" step="any" min="-90" max="90" @bind="overrideLatitude" /></label>
+                    <label>Longitude <input type="number" step="any" min="-180" max="180" @bind="overrideLongitude" /></label>
+                </details>
+                <div><button type="submit">Save weather preferences</button></div>
+            </fieldset>
+        </form>
+    }
+    @if (error != null) { <p role="alert" class="warning">@error</p> }
+    @if (notice != null) { <p role="status">@notice</p> }
+    <p>ZIP lookup provided by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>.</p>
+</section>

@@ -1,0 +1,41 @@
+@using Microsoft.AspNetCore.Components.Web
+@inject DeviceStore Store
+@implements IDisposable
+
+<section class="panel">
+    <h2>Total Connect Comfort (US)</h2>
+    <p>Save one Honeywell account to show indoor temperatures from its thermostats on the dashboard.
+        HomeApp does not change thermostat settings.</p>
+    @if (loaded)
+    {
+        @if (hasAccount)
+        {
+            <p>Credentials are saved and are not displayed. Enter both fields to replace them.</p>
+        }
+        <form @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                TCC username
+                <input @key="usernameVersion" required maxlength="@DeviceStore.MaxTccCredentialLength"
+                       autocomplete="off" spellcheck="false" @oninput="CaptureUsername" />
+            </label>
+            <label>
+                TCC password
+                <input @key="passwordVersion" type="password" required maxlength="@DeviceStore.MaxTccCredentialLength"
+                       autocomplete="new-password" @oninput="CapturePassword" />
+            </label>
+            <button type="submit">@(hasAccount ? "Replace saved credentials" : "Save TCC account")</button>
+        </form>
+        @if (confirmRemoval)
+        {
+            <p>Remove the saved account and stop showing its thermostats on the dashboard?</p>
+            <button type="button" @onclick="Remove">Confirm removal</button>
+            <button type="button" @onclick="() => ConfirmRemoval(false)">Cancel</button>
+        }
+        else if (hasAccount)
+        {
+            <p><button type="button" @onclick="() => ConfirmRemoval(true)">Remove saved account</button></p>
+        }
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
