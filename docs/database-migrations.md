@@ -46,7 +46,7 @@ anyone with the database and keys may recover credentials.
 
 ## Migration contract
 
-1. [SchemaInitializer](../src/SchemaInitializer.cs) enumerates the packaged
+1. [SchemaInitializer](../src/Data/SchemaInitializer.cs) enumerates the packaged
    [Migrations](../src/Migrations) directories in ordinal order. Each name
    must be a valid `yyyyMMddHHmmss` timestamp. Missing scripts or an empty
    migration set stop startup.
