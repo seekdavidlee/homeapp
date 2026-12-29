@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomeApp;
@@ -46,7 +47,7 @@ internal sealed class Configuration : IConfiguration
 
             var localValue = ReadEnvValue(envLines.Value, key);
             if (localValue is not null)
-                return key is "HOMEAPP_AUTH_PIN" or "HOMEAPP_AUTH_SESSION_HOURS" ||
+                return key is "HOMEAPP_AUTH_PIN" or "HOMEAPP_AUTH_SESSION_HOURS" or "HOMEAPP_TRUSTED_PROXY_IP" ||
                     !string.IsNullOrWhiteSpace(localValue) ? localValue : null;
 
             return remote?.GetValueOrDefault(key);
@@ -56,6 +57,13 @@ internal sealed class Configuration : IConfiguration
         if (!string.IsNullOrEmpty(DashboardHost) &&
             Uri.CheckHostName(DashboardHost) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
             throw new InvalidDataException("Set HOMEAPP_DASHBOARD_HOST to a single hostname or IPv4 address without a scheme, port, or path.");
+
+        if (ReadSetting("HOMEAPP_TRUSTED_PROXY_IP")?.Trim() is { Length: > 0 } proxy)
+        {
+            if (!IPAddress.TryParse(proxy, out var address))
+                throw new InvalidDataException("Set HOMEAPP_TRUSTED_PROXY_IP to a single IPv4 or IPv6 address, or leave it empty.");
+            TrustedProxyIp = address;
+        }
 
         DashboardBindAll = string.Equals(ReadSetting("HOMEAPP_DASHBOARD_BIND_ALL"),
             "true", StringComparison.OrdinalIgnoreCase);
@@ -86,6 +94,7 @@ internal sealed class Configuration : IConfiguration
 
     public bool DashboardBindAll { get; }
     public string? DashboardHost { get; }
+    internal IPAddress? TrustedProxyIp { get; }
     internal int DashboardPort { get; }
     internal string? AuthPin { get; }
     internal TimeSpan AuthSessionLifetime { get; } = TimeSpan.FromHours(24);
