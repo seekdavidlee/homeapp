@@ -1,5 +1,6 @@
 using HomeApp;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 Configuration configuration;
@@ -90,7 +91,22 @@ internal partial class Program
         builder.WebHost.UseStaticWebAssets();
         builder.Services.AddRazorComponents().AddInteractiveServerComponents(options =>
             options.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(10));
+        // The framework's forwarding environment switch must not widen HomeApp's proxy trust.
+        builder.Services.PostConfigure<ForwardedHeadersOptions>(options =>
+        {
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Clear();
+            options.ForwardedHeaders = ForwardedHeaders.None;
+            options.ForwardLimit = 1;
+            if (configuration.TrustedProxyIp is { } proxy)
+            {
+                options.KnownProxies.Add(proxy);
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+            }
+        });
         var app = builder.Build();
+        if (configuration.TrustedProxyIp is not null)
+            app.UseForwardedHeaders();
         app.UseRouting();
         app.Use(async (context, next) =>
         {

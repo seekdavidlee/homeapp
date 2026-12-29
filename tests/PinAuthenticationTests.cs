@@ -151,6 +151,28 @@ public sealed class PinAuthenticationTests
     }
 
     [TestMethod]
+    [DataRow("127.0.0.1", "https", "https://homeapp.test:8443", HttpStatusCode.Redirect)]
+    [DataRow("127.0.0.1", "https", "https://other.test:8443", HttpStatusCode.Forbidden)]
+    [DataRow("127.0.0.1", "https", "https://homeapp.test", HttpStatusCode.Forbidden)]
+    [DataRow("192.0.2.10", "https", "https://homeapp.test:8443", HttpStatusCode.Forbidden)]
+    [DataRow(null, "https", "https://homeapp.test:8443", HttpStatusCode.Forbidden)]
+    [DataRow(null, null, "http://homeapp.test:8443", HttpStatusCode.Redirect)]
+    public async Task PinSignInChecksTheOriginAgainstTheTrustedRequestScheme(
+        string? trustedProxy, string? forwardedProto, string origin, HttpStatusCode expected)
+    {
+        await using var host = await TestHost.StartAsync("0042", trustedProxy: trustedProxy);
+        host.Client.DefaultRequestHeaders.Host = "homeapp.test:8443";
+        if (forwardedProto is not null)
+            host.Client.DefaultRequestHeaders.Add("X-Forwarded-Proto", forwardedProto);
+
+        using var signIn = await host.SignInAsync("0042", origin: origin);
+
+        Assert.AreEqual(expected, signIn.StatusCode);
+        if (expected == HttpStatusCode.Redirect && forwardedProto is not null)
+            StringAssert.Contains(signIn.Headers.GetValues("Set-Cookie").Single(), "; secure");
+    }
+
+    [TestMethod]
     [DataRow(null, 24)]
     [DataRow("2", 2)]
     public async Task LeadingZeroPinGrantsFixedLifetimeAndRestoresLocalDestination(string? hours, int expected)
@@ -260,7 +282,7 @@ public sealed class PinAuthenticationTests
         internal IServiceProvider Services => app.Services;
         internal HttpClient Client { get; private set; } = null!;
 
-        internal static async Task<TestHost> StartAsync(string? pin, string? hours = null)
+        internal static async Task<TestHost> StartAsync(string? pin, string? hours = null, string? trustedProxy = null)
         {
             var directory = Directory.CreateTempSubdirectory("homeapp-test-");
             using var configClient = new HttpClient();
@@ -269,6 +291,8 @@ public sealed class PinAuthenticationTests
                 "HOMEAPP_AUTH_PIN" => pin,
                 "HOMEAPP_AUTH_SESSION_HOURS" => hours,
                 "HOMEAPP_DATA_ROOT" => directory.FullName,
+                "HOMEAPP_DASHBOARD_HOST" => "homeapp.test",
+                "HOMEAPP_TRUSTED_PROXY_IP" => trustedProxy,
                 _ => null
             }, configClient);
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -298,11 +322,14 @@ public sealed class PinAuthenticationTests
             }
         }
 
-        internal async Task<HttpResponseMessage> SignInAsync(string pin, string target = "/")
+        internal async Task<HttpResponseMessage> SignInAsync(string pin, string target = "/", string? origin = null)
         {
             var page = await Client.GetStringAsync("/sign-in");
             using var form = Form(page, ("pin", pin), ("returnUrl", target));
-            return await Client.PostAsync("/sign-in", form);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/sign-in") { Content = form };
+            if (origin is not null)
+                request.Headers.Add("Origin", origin);
+            return await Client.SendAsync(request);
         }
 
         internal async Task<LiveCircuit> OpenCircuitAsync(string hub, CancellationToken cancellation)

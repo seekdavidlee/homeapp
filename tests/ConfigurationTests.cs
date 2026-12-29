@@ -129,6 +129,7 @@ public sealed class ConfigurationTests
         File.WriteAllText(_envPath, """
             HOMEAPP_DASHBOARD_HOST=homeapp.test
             HOMEAPP_DASHBOARD_BIND_ALL=true
+            HOMEAPP_TRUSTED_PROXY_IP=::1
             PORT=8080
             HOMEAPP_WEATHER_CACHE_MINUTES=5
             """);
@@ -138,6 +139,7 @@ public sealed class ConfigurationTests
 
         Assert.AreEqual("homeapp.test", config.DashboardHost);
         Assert.IsTrue(config.DashboardBindAll);
+        Assert.AreEqual(IPAddress.IPv6Loopback, config.TrustedProxyIp);
         Assert.AreEqual(8080, config.DashboardPort);
         Assert.AreEqual(TimeSpan.FromMinutes(5), config.WeatherCacheDuration);
     }
@@ -178,6 +180,8 @@ public sealed class ConfigurationTests
     [TestMethod]
     [DataRow("HOMEAPP_DATA_ROOT", "relative")]
     [DataRow("HOMEAPP_DASHBOARD_HOST", "http://homeapp.test:5180")]
+    [DataRow("HOMEAPP_TRUSTED_PROXY_IP", "caddy.test")]
+    [DataRow("HOMEAPP_TRUSTED_PROXY_IP", "192.0.2.0/24")]
     [DataRow("PORT", "0")]
     [DataRow("PORT", "not-a-port")]
     [DataRow("HOMEAPP_WEATHER_CACHE_MINUTES", "0")]
