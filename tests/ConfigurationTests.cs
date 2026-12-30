@@ -12,6 +12,52 @@ public sealed class ConfigurationTests
     public void Cleanup() => File.Delete(_envPath);
 
     [TestMethod]
+    [DataRow("0")]
+    [DataRow("121")]
+    [DataRow("")]
+    [DataRow("1.5")]
+    public async Task InvalidMaintenanceIntervalIsRejectedEvenWhenIntegrationIsDisabled(string minutes)
+    {
+        using var client = new HttpClient();
+        File.WriteAllText(_envPath, $"HOMEAPP_MAINTENANCE_POLL_MINUTES={minutes}");
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            Configuration.LoadAsync(_envPath, _ => null, client));
+        StringAssert.Contains(error.Message, "HOMEAPP_MAINTENANCE_POLL_MINUTES");
+    }
+
+    [TestMethod]
+    [DataRow("1", 1)]
+    [DataRow("120", 120)]
+    [DataRow(null, 15)]
+    public async Task MaintenanceConfigurationPreservesHttpsPrefixAndAcceptsInclusiveInterval(
+        string? minutes, int expected)
+    {
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath, key => key switch
+        {
+            "HOMEAPP_MAINTENANCE_BASE_URL" => "https://maintenance.test:8443/prefix",
+            "HOMEAPP_MAINTENANCE_INTEGRATION_KEY" => "fixture-key",
+            "HOMEAPP_MAINTENANCE_POLL_MINUTES" => minutes,
+            _ => null
+        }, client);
+
+        Assert.AreEqual(new Uri("https://maintenance.test:8443/prefix/"), config.Maintenance.BaseUrl);
+        Assert.AreEqual(expected, config.Maintenance.PollMinutes);
+    }
+
+    [TestMethod]
+    public async Task MaintenanceRequiresBothUrlAndKeyAndRejectsPlainHttp()
+    {
+        using var client = new HttpClient();
+        var config = await Configuration.LoadAsync(_envPath,
+            key => key == "HOMEAPP_MAINTENANCE_BASE_URL" ? "https://maintenance.test" : null, client);
+        Assert.IsNull(config.Maintenance.IntegrationKey);
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => Configuration.LoadAsync(_envPath,
+            key => key == "HOMEAPP_MAINTENANCE_BASE_URL" ? "http://maintenance.test" : null, client));
+    }
+
+    [TestMethod]
     [DataRow("0001")]
     [DataRow("00001")]
     [DataRow("000001")]

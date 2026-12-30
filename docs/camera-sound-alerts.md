@@ -7,7 +7,7 @@ description: Configure browser chimes for ONVIF events, with or without video re
 
 1. Open [Actions](http://localhost:5180/actions), select **Add Play Sound action**,
    name it, choose a chime and volume, then **Test sound** and **Save action**.
-2. In **Device integrations**, open the saved ONVIF device. Under **Event actions**,
+2. In **Device**, open the saved ONVIF device. Under **Event actions**,
    select its motion topic and the sound action. Set **Playback duration (seconds)**
    from 1 to 300 (default 2) and select **Save event action**. Repeat with the
    same topic and a [Save to Blob action](./event-recordings.md) to record video too.

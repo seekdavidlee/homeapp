@@ -5,7 +5,7 @@ description: Connect a Honeywell TCC account to show thermostat readings on the 
 
 ## Set up dashboard thermostats
 
-Open **Device integrations → Add device**, choose **Honeywell TCC (US)**,
+Open **Device**, choose **Honeywell TCC (US)**,
 and save your TCC username and password. One account discovers all its
 thermostats. Enter credentials on the HomeApp host using localhost
 (for example, `http://localhost:5180`). HomeApp does not support HTTPS browser

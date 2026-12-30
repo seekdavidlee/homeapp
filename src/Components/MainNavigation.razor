@@ -2,12 +2,20 @@
     <a href="/" aria-current="@(Current == "Dashboard" ? "page" : null)">Dashboard</a>
     <a href="/reminders" aria-current="@(Current == "Reminders" ? "page" : null)">Reminders</a>
     <a href="/calendar" aria-current="@(Current == "Calendar" ? "page" : null)">Calendar</a>
-    <a href="/integrations" aria-current="@(Current == "Devices" ? "page" : null)">Device integrations</a>
+    <a id="main-integrations-heading" href="/integrations">Integrations</a>
+    <div role="group" aria-labelledby="main-integrations-heading" class="navigation-children">
+        <a href="/integrations/home-maint" aria-current="@(Current == "Home Maint" ? "page" : null)">Home Maint</a>
+    </div>
+    <a href="/integrations/device" aria-current="@(Current == "Device" && !ChildPageSelected ? "page" : null)">Device</a>
+    @if (Current == "Device" && ChildContent != null)
+    {
+        <div role="group" aria-label="Devices" class="navigation-children">@ChildContent</div>
+    }
     <a href="/database" aria-current="@(Current == "Database" ? "page" : null)">Database</a>
     <a href="/actions" aria-current="@(Current == "Actions" ? "page" : null)">Actions</a>
     <a href="/recordings" data-enhance-nav="false" aria-current="@(Current == "Recordings" ? "page" : null)">Recordings</a>
     <a href="/settings" aria-current="@(Current == "Settings" && !ChildPageSelected ? "page" : null)">Settings</a>
-    @if (ChildContent != null)
+    @if (ChildContent != null && Current != "Device")
     {
         <div role="group" aria-label="@Current">@ChildContent</div>
     }

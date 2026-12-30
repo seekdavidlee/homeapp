@@ -60,6 +60,20 @@ internal partial class Program
             client.Timeout = TimeSpan.FromSeconds(10);
         }).RemoveAllLoggers();
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddHttpClient(nameof(HomeMaintenanceFeed), client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ActivityHeadersPropagator = null
+        }).RemoveAllLoggers();
+        builder.Services.AddSingleton(provider => new HomeMaintenanceFeed(devices, configuration.Maintenance,
+            provider.GetRequiredService<IHttpClientFactory>(), provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<HomeMaintenanceFeed>>()));
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeMaintenanceFeed>());
         builder.Services.AddSingleton<DashboardCalendarPrivacy>();
         builder.Services.AddHttpClient(nameof(DashboardCalendarFeed), client =>
         {

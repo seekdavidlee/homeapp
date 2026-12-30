@@ -6,7 +6,7 @@ description: View live camera feeds and configure camera rotation on the dashboa
 ## Set up the camera wall
 
 Live video requires an H.264 RTSP stream reachable from the HomeApp host.
-[Save your cameras](./device-integrations.md) in **Device integrations**.
+[Save your cameras](./device-integrations.md) in **Device**.
 
 The camera wall keeps the main camera visible and cycles through the other
 cameras by display name in a second tile. Choose **Set as main camera** on
@@ -31,4 +31,4 @@ For a full-width, read-only view without buttons, the sidebar, or the heading, o
 If the wall loses its connection to HomeApp, it shows an inline notice at
 the top and tries to reconnect automatically, without a Retry button.
 Tab to the rotating camera tile to pause it, and move focus away to resume.
-Open a camera's details from **Device integrations** for camera controls.
+Open a camera's details from **Device** for camera controls.

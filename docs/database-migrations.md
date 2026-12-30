@@ -37,6 +37,9 @@ per-camera confidence settings, and deletes only assignments for the `Vision mot
 topic on RTSP cameras. Saved actions and ONVIF assignments remain, including when
 they share an action with an RTSP camera.
 
+Rolling back `20261230165000` removes the Home Maintenance preferences saved
+through **Integrations** > **Home Maint**, including the protected key.
+
 ASP.NET Core Data Protection protects passwords, the Vision token, recording SAS URLs, the private
 calendar address, and both TCC credentials using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,

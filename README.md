@@ -14,7 +14,7 @@ dotnet run --project src/HomeApp.csproj
 ```
 
 Open <http://localhost:5180> on the same computer. No `.env` file or camera
-is required to start. Open **Device integrations** to
+is required to start. Open **Device** to
 [save your first camera](./docs/device-integrations.md). Live video requires
 an H.264 RTSP stream reachable from the HomeApp host.
 
