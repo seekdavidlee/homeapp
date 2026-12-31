@@ -68,9 +68,8 @@ internal sealed class HomeMaintenanceFeed(DeviceStore store, HomeMaintenanceSett
                 }
                 catch (Exception ex) when (ex is SqliteException or CryptographicException or InvalidDataException)
                 {
-                    previous = null;
                     logger.LogWarning("Could not read Home Maintenance settings. Check database storage and protection keys.");
-                    Publish(new(Enabled: true, RefreshFailed: true), lifetime.Token);
+                    Publish(status with { Enabled = true, RefreshFailed = true }, lifetime.Token);
                     try { await Task.Delay(TimeSpan.FromMinutes(HomeMaintenanceSettings.DefaultPollMinutes), clock, lifetime.Token); }
                     catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
                 }

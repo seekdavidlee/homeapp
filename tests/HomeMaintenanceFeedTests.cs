@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -102,6 +103,68 @@ public sealed class HomeMaintenanceFeedTests
             var removed = await changes.Reader.ReadAsync(token);
             Assert.IsFalse(removed.Enabled);
             Assert.IsNull(removed.Events);
+        }
+        finally
+        {
+            await feed.StopAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>Verifies that a failed settings reload does not discard reminders for the same source.</summary>
+    [TestMethod]
+    public async Task SettingsReadFailureRetainsEventsUntilTheSameSourceRefreshesSuccessfully()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var clock = new ScheduledClock(new DateTimeOffset(2027, 1, 25, 12, 0, 0, TimeSpan.Zero));
+        var interval = TimeSpan.FromMinutes(2);
+        const string address = "https://maintenance.test";
+        var defaults = new HomeMaintenanceSettings();
+        using var handler = new ActivityHandler(
+            (1, () => Page(1, 1, new Activity("Filter", "2027-01-26"))),
+            (1, () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+            (1, () => Page(1, 1, new Activity("New", "2027-02-01"))));
+        var store = OpenStore();
+        store.SaveHomeMaintenancePreferences(defaults, address, "test-key", "2", false);
+        using var feed = new HomeMaintenanceFeed(store, defaults, handler, clock,
+            NullLogger<HomeMaintenanceFeed>.Instance);
+        var changes = Channel.CreateUnbounded<MaintenanceStatus>();
+        feed.Changed += () => changes.Writer.TryWrite(feed.Status);
+
+        await feed.StartAsync(token);
+        try
+        {
+            await changes.Reader.ReadAsync(token);
+            var initial = await changes.Reader.ReadAsync(token);
+            await clock.WaitForDelay(interval, token);
+
+            using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(root.FullName, "devices.db"),
+                    Pooling = false
+                }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE HomeMaintenancePreferences SET ProtectedKey = 'AAAA' WHERE Singleton = 1";
+                command.ExecuteNonQuery();
+            }
+            store.SaveHomeMaintenancePreferences(defaults, address, null, "2", false);
+            var stale = await changes.Reader.ReadAsync(token);
+            Assert.IsTrue(stale.RefreshFailed);
+            Assert.AreSame(initial.Events, stale.Events);
+            await clock.WaitForDelay(TimeSpan.FromMinutes(HomeMaintenanceSettings.DefaultPollMinutes), token);
+
+            store.SaveHomeMaintenancePreferences(defaults, address, "test-key", "2", false);
+            var failedRefresh = await changes.Reader.ReadAsync(token);
+            Assert.IsTrue(failedRefresh.RefreshFailed);
+            Assert.AreSame(initial.Events, failedRefresh.Events);
+
+            await clock.Tick(interval, token);
+            var recovered = await changes.Reader.ReadAsync(token);
+            Assert.IsFalse(recovered.RefreshFailed);
+            Assert.AreEqual("New", recovered.Events?.Single().Name);
         }
         finally
         {
