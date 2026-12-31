@@ -5,8 +5,8 @@ description: Add and manage cameras, choose default streams, and save snapshots.
 
 ## Manage device integrations
 
-Choose **Device integrations** on the dashboard or open
-<http://localhost:5180/integrations>.
+Choose **Device** in the sidebar or open
+<http://localhost:5180/integrations/device>.
 
 1. Choose ONVIF or RTSP and enter a display name.
 2. For ONVIF, enter a private LAN IP address or a full HTTP or HTTPS device

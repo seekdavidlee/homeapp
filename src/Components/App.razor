@@ -1,6 +1,8 @@
 @page "/"
 @page "/dashboard"
 @page "/integrations"
+@page "/integrations/home-maint"
+@page "/integrations/device"
 @page "/integrations/tcc"
 @page "/integrations/{DeviceId:long}"
 @page "/database"
@@ -22,7 +24,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : IntegrationsPage ? "Device integrations | HomeApp" :
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : HomeMaintenancePage ? "Home Maintenance | Integrations | HomeApp" : IntegrationsPage ? "Device | HomeApp" :
         TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
@@ -96,6 +98,17 @@
     {
         <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
                   @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+    }
+    else if (HomeMaintenancePage)
+    {
+        <main class="integrations">
+            <MainNavigation Current="Home Maint" />
+            <div>
+                <header><div><small>HOMEAPP / INTEGRATIONS</small><h1>Home Maintenance</h1></div></header>
+                <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                <HomeMaintenancePreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+            </div>
+        </main>
     }
     else if (IntegrationsPage)
     {

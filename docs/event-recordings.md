@@ -8,7 +8,7 @@ description: Save ONVIF event recordings to Azure Blob Storage and review sessio
 1. Open [Actions](http://localhost:5180/actions) and select **Add Save to Blob action**.
    Enter a name, a private Azure Blob container SAS URL with **Create** and
    **Write** permissions, and an optional folder prefix such as `cameras/front-door`.
-2. Open the saved ONVIF device under **Device integrations**. Under **Event
+2. Open the saved ONVIF device under **Device**. Under **Event
    actions**, choose an **Event trigger**, then pick an existing **Action to run**
    and set **Quiet time (seconds)** before selecting **Save event action**.
    If no events are listed, make the device generate an event first.

@@ -45,7 +45,7 @@
         </header>
         <SoundControls />
         <p>Assign actions to an ONVIF event or to Person detected on an RTSP camera in
-            <a href="/integrations">Device integrations</a>.</p>
+            <a href="/integrations/device">Device</a>.</p>
         @if (!editing && (showVisionSetup || visionUrl is { Length: > 0 }))
         {
             <VisionPreferences SavedUrl="@visionUrl" ConnectionSaved="OnVisionSaved" SetupCanceled="ToggleVisionSetup" />

@@ -4,8 +4,7 @@
 @implements IDisposable
 
 <main class="integrations" data-enhance-nav="false">
-    <MainNavigation Current="Devices">
-        <a href="/integrations" aria-current="@(DeviceId == null && !TccPage ? "page" : null)">Add device</a>
+    <MainNavigation Current="Device" ChildPageSelected="@(DeviceId is not null || TccPage)">
         <small>DEVICES</small>
         @foreach (var item in devices)
         {
@@ -24,8 +23,8 @@
     <div>
         <header>
             <div>
-                <small>HOMEAPP / DEVICE INTEGRATIONS</small>
-                <h1>@(TccPage ? "Honeywell TCC" : device?.Name ?? "Device integrations")</h1>
+                <small>HOMEAPP / DEVICE</small>
+                <h1>@(TccPage ? "Honeywell TCC" : device?.Name ?? "Device")</h1>
             </div>
             @if (device != null && !editing && pendingDeletion == null)
             {

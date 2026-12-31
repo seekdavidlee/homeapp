@@ -346,6 +346,8 @@ public sealed class DashboardWeatherTests
         store.Initialize();
         if (preferences is not null) store.SaveWeatherPreferences(preferences);
         var services = new ServiceCollection().AddLogging().AddSingleton(store).AddSingleton(clock)
+            .AddSingleton(provider => new HomeMaintenanceFeed(store, new(), provider.GetRequiredService<IHttpClientFactory>(),
+                clock, provider.GetRequiredService<ILogger<HomeMaintenanceFeed>>()))
             .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(_ => new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://api.open-meteo.com/") })
             .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),

@@ -6,6 +6,9 @@ public partial class App
 {
     [CascadingParameter] private HttpContext Context { get; set; } = default!;
     private bool IntegrationsPage => Context.Request.Path.StartsWithSegments("/integrations");
+    private bool HomeMaintenancePage =>
+        string.Equals(Context.Request.Path.Value?.TrimEnd('/'), "/integrations", StringComparison.OrdinalIgnoreCase) ||
+        Context.Request.Path.StartsWithSegments("/integrations/home-maint");
     private bool TccPage => Context.Request.Path.StartsWithSegments("/integrations/tcc");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");

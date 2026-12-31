@@ -18,6 +18,8 @@ With Docker, pass the file using `--env-file .env`. Keep it out of version contr
   already set `PORT`, so check its value if HomeApp listens on an unexpected port.
 * `HOMEAPP_WEATHER_CACHE_MINUTES` sets the weather cache and dashboard refresh
   interval in whole minutes (`1`–`71582`, default `30`).
+* See [Home Maintenance events](dashboard-reminders.md#home-maintenance-events)
+  for the optional Reminders integration settings.
 
 For direct LAN access with .NET, set both network options and use the
 configured hostname or IP address in your browser. Allow access only from
