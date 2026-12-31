@@ -48,6 +48,7 @@ internal sealed class Configuration : IConfiguration
             var localValue = ReadEnvValue(envLines.Value, key);
             if (localValue is not null)
                 return key is "HOMEAPP_AUTH_PIN" or "HOMEAPP_AUTH_SESSION_HOURS" or "HOMEAPP_TRUSTED_PROXY_IP" ||
+                    key.StartsWith("HOMEAPP_MAINTENANCE_", StringComparison.Ordinal) ||
                     !string.IsNullOrWhiteSpace(localValue) ? localValue : null;
 
             return remote?.GetValueOrDefault(key);
@@ -85,6 +86,13 @@ internal sealed class Configuration : IConfiguration
         WeatherCacheDuration = ReadSetting("HOMEAPP_WEATHER_CACHE_MINUTES") is { } weatherCacheMinutes
             ? ParseWeatherCacheDuration(weatherCacheMinutes)
             : DefaultWeatherCacheDuration;
+        Maintenance = new(
+            HomeMaintenanceSettings.ParseBaseUrl(ReadSetting("HOMEAPP_MAINTENANCE_BASE_URL"), "HOMEAPP_MAINTENANCE_BASE_URL"),
+            HomeMaintenanceSettings.ParseKey(ReadSetting("HOMEAPP_MAINTENANCE_INTEGRATION_KEY"), "HOMEAPP_MAINTENANCE_INTEGRATION_KEY"),
+            ReadSetting("HOMEAPP_MAINTENANCE_POLL_MINUTES") is { } pollMinutes
+                ? HomeMaintenanceSettings.ParsePollMinutes(pollMinutes, "HOMEAPP_MAINTENANCE_POLL_MINUTES")
+                : HomeMaintenanceSettings.DefaultPollMinutes);
+
         DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
                 Environment.SpecialFolderOption.DoNotVerify), "HomeApp");
@@ -99,6 +107,7 @@ internal sealed class Configuration : IConfiguration
     internal string? AuthPin { get; }
     internal TimeSpan AuthSessionLifetime { get; } = TimeSpan.FromHours(24);
     internal TimeSpan WeatherCacheDuration { get; }
+    internal HomeMaintenanceSettings Maintenance { get; }
     public string DataRoot { get; }
 
     private static TimeSpan ParseWeatherCacheDuration(string value)

@@ -103,6 +103,7 @@ a { color: #72ebc8; }
 .integrations nav a:hover, .integrations nav [aria-current] { background: #12352e; }
 .integrations nav small { margin: 20px 12px 0; }
 .integrations nav span { display: block; color: #a3b7c6; font-size: .8rem; }
+.integrations nav .navigation-children { padding-left: 12px; }
 .integrations form, .integrations label, .calendar-privacy-controls { display: grid; gap: 8px; min-width: 0; }
 .integrations form, .calendar-privacy-controls { margin-top: 16px; gap: 18px; max-width: 620px; }
 .integrations .pin-sign-out { justify-items: start; }

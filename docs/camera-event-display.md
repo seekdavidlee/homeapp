@@ -7,7 +7,7 @@ description: Show a camera temporarily on the full-width dashboard when an ONVIF
 
 1. Open [Actions](http://localhost:5180/actions), select **Add Show Camera on
    Dashboard action**, and set a **Display duration** from 5 to 60 seconds.
-2. In **Device integrations**, open a saved ONVIF device. Under **Event actions**,
+2. In **Device**, open a saved ONVIF device. Under **Event actions**,
    select one of its reported events and the saved action.
 3. Keep the full-width [`/dashboard`](http://localhost:5180/dashboard) open.
    The event's live camera appears in a centered dialog over the dashboard.

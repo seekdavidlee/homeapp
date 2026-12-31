@@ -14,8 +14,14 @@ public partial class DashboardReminders
     {
         Store.DashboardRemindersChanged += Refresh;
         Store.Restored += Refresh;
+        MaintenanceFeed.Changed += RefreshMaintenance;
         Load();
     }
+
+    private void RefreshMaintenance() => _ = InvokeAsync(() =>
+    {
+        if (!disposed) StateHasChanged();
+    });
 
     private void Refresh() => _ = InvokeAsync(() =>
     {
@@ -68,6 +74,7 @@ public partial class DashboardReminders
         disposed = true;
         Store.DashboardRemindersChanged -= Refresh;
         Store.Restored -= Refresh;
+        MaintenanceFeed.Changed -= RefreshMaintenance;
         lifetime.Cancel();
         lifetime.Dispose();
     }

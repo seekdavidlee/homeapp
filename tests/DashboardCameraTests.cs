@@ -44,6 +44,7 @@ public sealed class DashboardCameraTests
             if (expectedTabStops == 1) StringAssert.Contains(html, """<section aria-label="Camera 2" tabindex="0">""");
             Assert.AreEqual(readOnly, html.Contains("aria-labelledby=\"dashboard-reminders-heading\"", StringComparison.Ordinal));
             Assert.AreEqual(readOnly, html.Contains("Trash day", StringComparison.Ordinal));
+            Assert.IsFalse(html.Contains("Home Maintenance", StringComparison.Ordinal));
             Assert.IsFalse(html.Contains("dashboard-calendar-heading", StringComparison.Ordinal));
             Assert.IsFalse(html.Contains("dashboard-thermostats-heading", StringComparison.Ordinal));
         }
@@ -130,6 +131,8 @@ public sealed class DashboardCameraTests
             .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
             .AddSingleton<RecordingActionUploads>()
             .AddSingleton(clock)
+            .AddSingleton(provider => new HomeMaintenanceFeed(store, new(), provider.GetRequiredService<IHttpClientFactory>(),
+                clock, provider.GetRequiredService<ILogger<HomeMaintenanceFeed>>()))
             .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(provider => new DashboardCalendarFeed(store, client, clock,
                 provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))

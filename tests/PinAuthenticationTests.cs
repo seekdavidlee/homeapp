@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AngleSharp.Html.Parser;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -58,8 +59,9 @@ public sealed class PinAuthenticationTests
         StringAssert.Contains(home, "Partial data");
         StringAssert.Contains(home, "Outdoor temperature");
         foreach (var marker in new[] { "camera-grid", "<canvas", "rotation-timer", "dashboard-camera-popout", "No cameras yet",
-                     "Configure energy estimates", "kWh", "Estimated cost", "components-reconnect-modal" })
+                     "Configure energy estimates", "Estimated cost", "components-reconnect-modal" })
             Assert.IsFalse(home.Contains(marker, StringComparison.Ordinal), marker);
+        Assert.IsFalse(HvacTextContainsEnergyUnit(home), "The HVAC section displays kWh.");
 
         var wall = await host.Client.GetStringAsync("/dashboard", limit.Token);
         StringAssert.Contains(wall, "Full-width dashboard");
@@ -69,6 +71,23 @@ public sealed class PinAuthenticationTests
         using var circuit = await host.OpenCircuitAsync("/_blazor", limit.Token);
         await circuit.StartAsync(host.Client.BaseAddress!, "/dashboard", wall, limit.Token);
         Assert.IsTrue((await circuit.NextRenderAsync(limit.Token)).AsSpan().IndexOf("camera-grid"u8) >= 0);
+    }
+
+    [TestMethod]
+    [DataRow("Estimated heating: 2 h", false)]
+    [DataRow("Estimated energy: 2 <span>kWh</span>", true)]
+    public void HvacEnergyUnitCheckIgnoresBlazorCommentsAndReadsSectionText(string summary, bool expected)
+    {
+        var html = $$"""
+            <p>Energy units outside the HVAC section: kWh</p>
+            <section aria-labelledby="hvac-history-heading">
+                <h2 id="hvac-history-heading">HVAC runtime chart</h2>
+                <!--Blazor:{"descriptor":"abckWhdef"}-->
+                <section title="kWh"><p>{{summary}}</p></section>
+            </section>
+            """;
+
+        Assert.AreEqual(expected, HvacTextContainsEnergyUnit(html));
     }
 
     [TestMethod]
@@ -265,6 +284,14 @@ public sealed class PinAuthenticationTests
         Assert.IsTrue(token.Success, "Expected an antiforgery token in the form.");
         return new(values.Append(("__RequestVerificationToken", token.Groups[1].Value))
             .Select(pair => new KeyValuePair<string, string>(pair.Item1, pair.Item2)));
+    }
+
+    private static bool HvacTextContainsEnergyUnit(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+        var section = document.QuerySelector("""section[aria-labelledby="hvac-history-heading"]""");
+        Assert.IsNotNull(section, "The HVAC section was not rendered.");
+        return section.TextContent.Contains("kWh", StringComparison.Ordinal);
     }
 
     private static byte[] ReadBlazorDescriptor(string html)

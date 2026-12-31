@@ -243,7 +243,7 @@ public partial class Integrations
         try
         {
             Store.Delete(candidate);
-            Navigation.NavigateTo("/integrations", forceLoad: true);
+            Navigation.NavigateTo("/integrations/device", forceLoad: true);
         }
         catch (InvalidDataException ex) { error = ex.Message; }
         catch (SqliteException) { error = "Could not delete this device. Check database storage."; }
@@ -267,7 +267,7 @@ public partial class Integrations
         StateHasChanged();
     });
 
-    private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations", forceLoad: true));
+    private void Reload() => _ = InvokeAsync(() => Navigation.NavigateTo("/integrations/device", forceLoad: true));
 
     public void Dispose()
     {

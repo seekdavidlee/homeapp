@@ -1,5 +1,6 @@
 @inject DeviceStore Store
 @inject TimeProvider Clock
+@inject HomeMaintenanceFeed MaintenanceFeed
 @implements IDisposable
 
 <section class="panel dashboard-reminders" aria-labelledby="dashboard-reminders-heading">
@@ -34,5 +35,35 @@
                 </li>
             }
         </ol>
+    }
+    @if (MaintenanceFeed.Status is { Enabled: true } maintenance)
+    {
+        var upcoming = maintenance.Events?.Where(item => item.Date >= today).Take(3).ToArray();
+        <h3>Home Maintenance</h3>
+        @if (maintenance.RefreshFailed)
+        {
+            <p role="status" class="warning">@(maintenance.Events is null
+                ? "Could not load Home Maintenance events."
+                : "Home Maintenance events may be stale.")</p>
+        }
+        @if (upcoming is { Length: > 0 })
+        {
+            <ol>
+                @foreach (var item in upcoming)
+                {
+                    <li>
+                        <strong>@item.Name</strong>
+                        <time datetime="@item.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)">
+                            @(item.Date == today ? "Today" : item.Date.DayNumber - today.DayNumber == 1
+                                ? "Tomorrow" : item.Date.ToString("ddd, MMM d"))
+                        </time>
+                    </li>
+                }
+            </ol>
+        }
+        else if (!maintenance.RefreshFailed)
+        {
+            <p>@(maintenance.Events is null ? "Loading Home Maintenance events..." : "No upcoming Home Maintenance events.")</p>
+        }
     }
 </section>
