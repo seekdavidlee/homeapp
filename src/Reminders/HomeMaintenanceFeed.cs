@@ -61,6 +61,7 @@ internal sealed class HomeMaintenanceFeed(DeviceStore store, HomeMaintenanceSett
                         if (!string.Equals(baseUrl.AbsoluteUri, previous?.BaseUrl?.AbsoluteUri, StringComparison.Ordinal) ||
                             key != previous?.IntegrationKey)
                             Publish(new(Enabled: true), lifetime.Token);
+                        lifetime.Token.ThrowIfCancellationRequested();
                         previous = settings;
                         await PollAsync(new Uri(baseUrl, "api/activities"), key, settings.PollMinutes, lifetime.Token);
                     }
