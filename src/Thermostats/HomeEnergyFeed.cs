@@ -6,22 +6,17 @@ using Microsoft.Data.Sqlite;
 
 namespace HomeApp;
 
-internal sealed record HomeEnergyStatus(Uri? BaseUrl = null, bool Enabled = false,
-    EnergyDashboard? Dashboard = null, bool RefreshFailed = false);
+internal sealed record HomeEnergyStatus(bool Enabled = false, EnergyThermostats? Thermostats = null,
+    bool RefreshFailed = false);
 
 internal sealed record EnergyDashboard([property: JsonRequired] DateTimeOffset GeneratedAt,
-    EnergyThermostats Thermostats, EnergyRuntime Runtime);
+    EnergyThermostats Thermostats);
 internal sealed record EnergyThermostats([property: JsonRequired] bool Enabled, EnergyDevice[] Devices, string? Error);
 internal sealed record EnergyDevice([property: JsonRequired] long Id, string Name,
     [property: JsonRequired] EnergyObservation? Latest);
 internal sealed record EnergyObservation([property: JsonRequired] DateTimeOffset Observed,
     [property: JsonRequired] double Temperature, string Unit, double? Humidity, string? Mode, string? Activity,
     [property: JsonRequired] bool Stale);
-internal sealed record EnergyRuntime([property: JsonRequired] DateOnly Date, string TimeZone, EnergyRuntimeDevice[] Devices);
-internal sealed record EnergyRuntimeDevice([property: JsonRequired] long Id, string Name,
-    [property: JsonRequired] EnergyRuntimeTotal? Total);
-internal sealed record EnergyRuntimeTotal([property: JsonRequired] double Heating,
-    [property: JsonRequired] double Cooling, [property: JsonRequired] double Idle);
 
 internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clients, TimeProvider clock,
     ILogger<HomeEnergyFeed> logger) : BackgroundService
@@ -37,20 +32,19 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
     internal bool IsStale(EnergyObservation reading, HomeEnergyStatus snapshot)
     {
         var age = clock.GetUtcNow() - reading.Observed;
-        return snapshot.RefreshFailed || snapshot.Dashboard?.Thermostats.Enabled != true ||
+        return snapshot.RefreshFailed || snapshot.Thermostats?.Enabled != true ||
             reading.Stale || age < TimeSpan.Zero || age > ReadingFreshness;
     }
 
-    internal bool IsPastRuntimeDate(EnergyRuntime runtime) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(runtime.TimeZone, out var zone) &&
-        runtime.Date < DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), zone).DateTime);
-
-    internal async Task CheckConnectionAsync(string? address, string? integrationKey, CancellationToken token)
+    internal async Task TestAndEnableAsync(string? address, string? integrationKey, string interval, CancellationToken token)
     {
         var baseUrl = IntegrationSettings.ParseBaseUrl(address, "HTTPS base URL")
             ?? throw new InvalidDataException("Enter the HTTPS base URL.");
+        IntegrationSettings.ParsePollMinutes(interval, "Polling interval");
         var key = IntegrationSettings.ParseKey(integrationKey, "Integration key") ?? store.GetHomeEnergyKeyFor(baseUrl);
         await ReadAsync(baseUrl, key, token);
+        token.ThrowIfCancellationRequested();
+        store.SaveHomeEnergyPreferences(baseUrl.AbsoluteUri, key, interval, enabled: true, removeKey: false);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -74,14 +68,14 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
                     {
                         previousUrl = null;
                         previousKey = null;
-                        Publish(new(baseUrl), token);
+                        Publish(new(), token);
                         await Task.Delay(Timeout.InfiniteTimeSpan, token);
                         continue;
                     }
 
                     if (!string.Equals(baseUrl.AbsoluteUri, previousUrl?.AbsoluteUri, StringComparison.Ordinal) ||
                         key != previousKey)
-                        Publish(new(baseUrl, Enabled: true), token);
+                        Publish(new(Enabled: true), token);
                     token.ThrowIfCancellationRequested();
                     previousUrl = baseUrl;
                     previousKey = key;
@@ -128,8 +122,8 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
         {
             try
             {
-                var dashboard = await ReadAsync(baseUrl, key, token);
-                Publish(new(baseUrl, Enabled: true, Dashboard: dashboard), token);
+                var thermostats = await ReadAsync(baseUrl, key, token);
+                Publish(new(Enabled: true, Thermostats: thermostats), token);
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or
                 InvalidDataException or OperationCanceledException)
@@ -143,7 +137,7 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
         }
     }
 
-    private async Task<EnergyDashboard> ReadAsync(Uri baseUrl, string key, CancellationToken token)
+    private async Task<EnergyThermostats> ReadAsync(Uri baseUrl, string key, CancellationToken token)
     {
         using var client = clients.CreateClient(nameof(HomeEnergyFeed));
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl, "api/dashboard"));
@@ -152,15 +146,11 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
         response.EnsureSuccessStatusCode();
         using var body = await response.Content.ReadAsStreamAsync(token);
         var result = await JsonSerializer.DeserializeAsync<EnergyDashboard>(body, JsonSerializerOptions.Web, token);
-        if (result is not { Thermostats.Devices: { } thermostats, Runtime.Devices: { } runtime } ||
-            string.IsNullOrWhiteSpace(result.Runtime.TimeZone) ||
-            thermostats.Any(d => d is null || string.IsNullOrWhiteSpace(d.Name) ||
+        if (result is not { Thermostats.Devices: { } devices } ||
+            devices.Any(d => d is null || string.IsNullOrWhiteSpace(d.Name) ||
                 d.Latest is { Unit: not ("C" or "F") }) ||
-            runtime.Any(d => d is null || string.IsNullOrWhiteSpace(d.Name) ||
-                d.Total is { } total && (total.Heating < 0 || total.Cooling < 0 || total.Idle < 0)) ||
-            thermostats.Select(d => d.Id).Distinct().Count() != thermostats.Length ||
-            runtime.Select(d => d.Id).Distinct().Count() != runtime.Length)
-            throw new InvalidDataException("Home Energy did not return a valid dashboard response.");
-        return result;
+            devices.Select(d => d.Id).Distinct().Count() != devices.Length)
+            throw new InvalidDataException("Home Energy did not return a valid thermostat feed.");
+        return result.Thermostats;
     }
 }

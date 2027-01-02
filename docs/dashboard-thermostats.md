@@ -1,6 +1,6 @@
 ---
 title: Dashboard thermostats
-description: Connect Home Energy to show read-only thermostat readings and runtime.
+description: Connect Home Energy to show read-only thermostat readings on the camera wall.
 ---
 
 ## Set up dashboard thermostats
@@ -9,18 +9,19 @@ description: Connect Home Energy to show read-only thermostat readings and runti
    **Settings > Integrations** and create a named integration key for HomeApp.
 2. On the HomeApp host (for example, `http://localhost:5180`), open
    **Integrations > Home Energy**. Enter the Home Energy **HTTPS base URL** and
-   paste the integration key. Select **Test Connection** to check the read-only
-   dashboard endpoint without saving or enabling polling.
-3. Select **Enable Home Energy polling**, choose an interval from 1 to 120
-   minutes (default: 1), then select **Save settings**. The HomeApp server
-   polls `GET /api/dashboard` using `Authorization: IntegrationKey`. Its HTTPS
-   connection must trust the Home Energy certificate.
+   paste the integration key.
+3. Choose an interval from 1 to 120 minutes (default: 1), then select
+   **Test Connection**. If it succeeds, HomeApp saves the settings and starts
+   polling immediately. A failed test leaves saved settings unchanged.
+   The HomeApp server polls `GET /api/dashboard` using
+   `Authorization: IntegrationKey` and must trust the Home Energy certificate.
 
 The saved key is protected in the device database and never displayed. Leave
 the field blank to reuse the saved key at the same URL. Changing the URL
-requires a new key or explicit removal of the old one. Uncheck polling to
-pause it without deleting the key, or select **Remove saved key and disable
-polling**. Changes apply without a restart. Changing the URL or key, or
+requires a new key or explicit removal of the old one. Turn polling off and
+select **Save settings** to pause it without deleting the key, or select
+**Remove saved key and disable polling** and save. Changes apply without a
+restart. Changing the URL or key, or
 disabling polling, clears the cached dashboard response. **Open Home Energy**
 links to the configured service.
 
@@ -39,5 +40,5 @@ tiles do not depend on this feed.
 
 HomeApp no longer connects to Honeywell TCC, stores TCC credentials, or
 collects new samples. Home Energy owns provider credentials and collection.
-Upgrading removes the old TCC settings but preserves the
-[local HVAC archive](./hvac-runtime-history.md).
+View HVAC runtime and historical charts in Home Energy. HomeApp no longer
+shows them, but [preserves previously stored HVAC readings](./database-migrations.md).

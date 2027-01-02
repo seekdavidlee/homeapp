@@ -5,7 +5,7 @@
 
 <section class="panel" aria-labelledby="energy-settings-heading">
     <h2 id="energy-settings-heading">Settings</h2>
-    <p>Show read-only thermostat readings and HVAC runtime from Home Energy.</p>
+    <p>Show read-only thermostat readings from Home Energy on the camera wall.</p>
     @if (savedUrl is not null)
     {
         <p><a href="@savedUrl.AbsoluteUri">Open Home Energy</a></p>
@@ -33,15 +33,18 @@
                     Remove saved key and disable polling
                 </label>
             }
-            <label>
-                <input type="checkbox" name="enable-polling" @bind="enabled" disabled="@(removeKey || testing)" />
-                Enable Home Energy polling
+            <label class="dashboard-switch">
+                <input type="checkbox" role="switch" @bind="enabled" @bind:after="ClearFeedback"
+                       disabled="@(removeKey || testing)" />
+                Home Energy polling
             </label>
             <label>
                 Polling interval (minutes)
                 <input type="number" min="1" max="120" step="1" required @bind="interval" disabled="@testing" />
             </label>
-            <button type="button" name="test-connection" disabled="@(removeKey || testing)" @onclick="TestConnectionAsync">
+            <p id="energy-test-help">A successful test saves these settings and starts polling.</p>
+            <button type="button" name="test-connection" aria-describedby="energy-test-help"
+                    disabled="@(removeKey || testing)" @onclick="TestConnectionAsync">
                 Test Connection
             </button>
             <button type="submit" disabled="@testing">Save settings</button>

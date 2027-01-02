@@ -47,29 +47,15 @@ public sealed class PinAuthenticationTests
     }
 
     [TestMethod]
-    public async Task HomeShowsEstimatedRuntimeAndCameraWallStillRendersItsGrid()
+    public async Task HomeLinksToTheCameraWallWithoutShowingHvacRuntime()
     {
         await using var host = await TestHost.StartAsync(null);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var empty = await host.Client.GetStringAsync("/", limit.Token);
-        StringAssert.Contains(empty, "Home Energy polling is off.");
-        StringAssert.Contains(empty, "No thermostat history for this period.");
-
-        var local = host.Clock.GetLocalNow();
-        var now = new DateTimeOffset(local.Date.AddDays(1).AddHours(12), local.Offset);
-        host.Clock.SetUtcNow(now);
-        HvacEnergyTests.SeedArchive(Path.Combine(host.Services.GetRequiredService<Configuration>().DataRoot, "devices.db"),
-            now.AddMinutes(-11));
         var home = await host.Client.GetStringAsync("/", limit.Token);
-        StringAssert.Contains(home, "HVAC runtime chart");
-        Assert.IsFalse(home.Contains("<h1>HVAC runtime</h1>", StringComparison.Ordinal));
-        StringAssert.Contains(home, "Estimated heating:");
-        StringAssert.Contains(home, "Partial data");
-        StringAssert.Contains(home, "Outdoor temperature");
-        foreach (var marker in new[] { "camera-grid", "<canvas", "rotation-timer", "dashboard-camera-popout", "No cameras yet",
-                     "Configure energy estimates", "Estimated cost", "components-reconnect-modal" })
-            Assert.IsFalse(home.Contains(marker, StringComparison.Ordinal), marker);
-        Assert.IsFalse(HvacTextContainsEnergyUnit(home), "The HVAC section displays kWh.");
+        var document = new HtmlParser().ParseDocument(home);
+        Assert.AreEqual("Open camera wall", document.QuerySelector("""main section a[href="/dashboard"]""")?.TextContent);
+        Assert.IsFalse(home.Contains("HVAC runtime", StringComparison.OrdinalIgnoreCase));
+        Assert.IsNull(document.QuerySelector(".camera-grid"));
 
         var wall = await host.Client.GetStringAsync("/dashboard", limit.Token);
         StringAssert.Contains(wall, "Full-width dashboard");
@@ -79,23 +65,6 @@ public sealed class PinAuthenticationTests
         using var circuit = await host.OpenCircuitAsync("/_blazor", limit.Token);
         await circuit.StartAsync(host.Client.BaseAddress!, "/dashboard", wall, limit.Token);
         Assert.IsTrue((await circuit.NextRenderAsync(limit.Token)).AsSpan().IndexOf("camera-grid"u8) >= 0);
-    }
-
-    [TestMethod]
-    [DataRow("Estimated heating: 2 h", false)]
-    [DataRow("Estimated energy: 2 <span>kWh</span>", true)]
-    public void HvacEnergyUnitCheckIgnoresBlazorCommentsAndReadsSectionText(string summary, bool expected)
-    {
-        var html = $$"""
-            <p>Energy units outside the HVAC section: kWh</p>
-            <section aria-labelledby="hvac-history-heading">
-                <h2 id="hvac-history-heading">HVAC runtime chart</h2>
-                <!--Blazor:{"descriptor":"abckWhdef"}-->
-                <section title="kWh"><p>{{summary}}</p></section>
-            </section>
-            """;
-
-        Assert.AreEqual(expected, HvacTextContainsEnergyUnit(html));
     }
 
     [TestMethod]
@@ -293,14 +262,6 @@ public sealed class PinAuthenticationTests
         Assert.IsTrue(token.Success, "Expected an antiforgery token in the form.");
         return new(values.Append(("__RequestVerificationToken", token.Groups[1].Value))
             .Select(pair => new KeyValuePair<string, string>(pair.Item1, pair.Item2)));
-    }
-
-    private static bool HvacTextContainsEnergyUnit(string html)
-    {
-        var document = new HtmlParser().ParseDocument(html);
-        var section = document.QuerySelector("""section[aria-labelledby="hvac-history-heading"]""");
-        Assert.IsNotNull(section, "The HVAC section was not rendered.");
-        return section.TextContent.Contains("kWh", StringComparison.Ordinal);
     }
 
     private static byte[] ReadBlazorDescriptor(string html)

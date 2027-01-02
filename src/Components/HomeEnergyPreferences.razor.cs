@@ -52,8 +52,10 @@ public partial class HomeEnergyPreferences
         var token = lifetime.Token;
         try
         {
-            await Feed.CheckConnectionAsync(address, key, token);
-            notice = "Connection successful. Home Energy returned a valid dashboard response.";
+            await Feed.TestAndEnableAsync(address, key, interval, token);
+            ClearKey();
+            Load();
+            notice = "Connection successful. Settings saved and Home Energy polling enabled.";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (OperationCanceledException) { error = "The Home Energy request timed out."; }
@@ -73,7 +75,7 @@ public partial class HomeEnergyPreferences
         }
         catch (Exception ex) when (ex is SqliteException or CryptographicException)
         {
-            error = "Could not read the saved integration key. Check database storage and protection keys.";
+            error = "Could not read or save Home Energy settings. Check database storage and protection keys.";
         }
         finally { testing = false; }
     }
@@ -94,11 +96,13 @@ public partial class HomeEnergyPreferences
         {
             error = "Could not save Home Energy settings. Check database storage and protection keys.";
         }
-        finally
-        {
-            key = null;
-            keyInputVersion++;
-        }
+        finally { ClearKey(); }
+    }
+
+    private void ClearKey()
+    {
+        key = null;
+        keyInputVersion++;
     }
 
     public void Dispose()

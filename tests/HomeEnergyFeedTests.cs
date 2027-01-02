@@ -37,7 +37,7 @@ public sealed class HomeEnergyFeedTests
     public void Cleanup() => root.Delete(recursive: true);
 
     [TestMethod]
-    public async Task ShowsReadingsAndRuntimeAndDistinguishesMissingAndStaleData()
+    public async Task ShowsReadingsAndDistinguishesMissingAndStaleData()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = deadline.Token;
@@ -51,9 +51,9 @@ public sealed class HomeEnergyFeedTests
         await feed.StartAsync(token);
         try
         {
-            Assert.IsNull((await updates.ReadAsync(token)).Dashboard);
+            Assert.IsNull((await updates.ReadAsync(token)).Thermostats);
             var initial = await updates.ReadAsync(token);
-            Assert.IsNotNull(initial.Dashboard);
+            Assert.IsNotNull(initial.Thermostats);
             var readings = await Render<DashboardThermostats>(feed);
             StringAssert.Contains(readings, "68°F");
             StringAssert.Contains(readings, "Indoor humidity: 40%");
@@ -61,46 +61,38 @@ public sealed class HomeEnergyFeedTests
             StringAssert.Contains(readings, "Activity: Not heating or cooling");
             StringAssert.Contains(readings, "Indoor temperature unavailable");
             StringAssert.Contains(readings, ">Stale</span>");
-            Assert.IsFalse(feed.IsStale(initial.Dashboard.Thermostats.Devices[0].Latest!, initial));
-            var runtime = await Render<HomeEnergyRuntime>(feed);
-            StringAssert.Contains(runtime, "Heating 5.5 min");
-            StringAssert.Contains(runtime, "No covered runtime intervals");
+            Assert.IsFalse(feed.IsStale(initial.Thermostats.Devices[0].Latest!, initial));
 
             for (var i = 0; i < 2; i++)
             {
                 await clock.Tick(TimeSpan.FromMinutes(1), token);
                 var failed = await updates.ReadAsync(token);
                 Assert.IsTrue(failed.RefreshFailed);
-                Assert.AreSame(initial.Dashboard, failed.Dashboard);
-                Assert.IsTrue(feed.IsStale(initial.Dashboard.Thermostats.Devices[0].Latest!, failed));
+                Assert.AreSame(initial.Thermostats, failed.Thermostats);
+                Assert.IsTrue(feed.IsStale(initial.Thermostats.Devices[0].Latest!, failed));
             }
-            StringAssert.Contains(await Render<HomeEnergyRuntime>(feed), "Showing stale runtime totals");
+            StringAssert.Contains(await Render<DashboardThermostats>(feed), "Showing stale readings");
             await clock.Tick(TimeSpan.FromMinutes(1), token);
             Assert.IsFalse((await updates.ReadAsync(token)).RefreshFailed);
 
             store.SaveHomeEnergyPreferences(Address, "replacement-key", "1", enabled: true, removeKey: false);
-            Assert.IsNull((await updates.ReadAsync(token)).Dashboard);
+            Assert.IsNull((await updates.ReadAsync(token)).Thermostats);
             Assert.IsTrue((await updates.ReadAsync(token)).RefreshFailed);
             StringAssert.Contains(await Render<DashboardThermostats>(feed), "No thermostat readings are available.");
             store.SaveHomeEnergyPreferences(Address, null, "1", enabled: false, removeKey: false);
             var disabled = await updates.ReadAsync(token);
             Assert.IsFalse(disabled.Enabled);
-            Assert.IsNull(disabled.Dashboard);
+            Assert.IsNull(disabled.Thermostats);
         }
         finally { await feed.StopAsync(CancellationToken.None); }
     }
 
     [TestMethod]
-    public async Task FreshnessAndRuntimeDateAreEvaluatedBetweenPolls()
+    public async Task ReadingBecomesStaleBetweenPolls()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        // At 05:55 UTC, it is still January 2 in the Home Energy time zone.
-        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2027-01-03T05:55:00Z"));
-        using var handler = new EnergyHandler(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent(Payload.Replace("2027-01-02T13:59:00Z", "2027-01-03T05:54:00Z")
-                .Replace("2027-01-02T14:00:00Z", "2027-01-03T05:55:00Z"))
-        });
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2027-01-02T14:00:00Z"));
+        using var handler = new EnergyHandler(Ok());
         var store = Open();
         store.SaveHomeEnergyPreferences(Address, Key, "120", enabled: true, removeKey: false);
         using var feed = new HomeEnergyFeed(store, handler, clock, NullLogger<HomeEnergyFeed>.Instance);
@@ -110,45 +102,49 @@ public sealed class HomeEnergyFeedTests
         {
             await updates.ReadAsync(deadline.Token);
             var snapshot = await updates.ReadAsync(deadline.Token);
-            var dashboard = snapshot.Dashboard!;
-            var reading = dashboard.Thermostats.Devices[0].Latest!;
+            var reading = snapshot.Thermostats!.Devices[0].Latest!;
             clock.Advance(TimeSpan.FromMinutes(4.5));
             Assert.IsFalse(feed.IsStale(reading, snapshot));
-            Assert.IsFalse(feed.IsPastRuntimeDate(dashboard.Runtime));
             clock.Advance(TimeSpan.FromSeconds(1));
             Assert.IsTrue(feed.IsStale(reading, snapshot));
-            clock.Advance(TimeSpan.FromSeconds(29));
-            StringAssert.Contains(await Render<HomeEnergyRuntime>(feed), "Showing totals from an earlier day.");
             CollectionAssert.AreEqual(new[] { Key }, handler.Keys.ToArray());
         }
         finally { await feed.StopAsync(CancellationToken.None); }
     }
 
     [TestMethod]
-    public async Task SettingsFormTestsUnsavedKeyThenSavesWithoutEchoingIt()
+    public async Task SuccessfulConnectionTestSavesSettingsAndStartsPollingWithoutEchoingTheKey()
     {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var store = Open();
-        using var handler = new EnergyHandler(Ok(), new(HttpStatusCode.Unauthorized));
+        using var handler = new EnergyHandler(Ok(), Ok());
         await using var services = new ServiceCollection().AddLogging().AddSingleton(store)
             .AddSingleton(TimeProvider.System).AddSingleton<IHttpClientFactory>(handler).AddSingleton<HomeEnergyFeed>()
             .BuildServiceProvider();
+        var feed = services.GetRequiredService<HomeEnergyFeed>();
+        var updates = Observe(feed);
+        await feed.StartAsync(deadline.Token);
+        Assert.IsFalse((await updates.ReadAsync(deadline.Token)).Enabled);
         await using var renderer = new DashboardWeatherTests.InteractiveRenderer(services);
         var page = await renderer.StartAsync<HomeEnergyPreferences>();
         await renderer.InputAsync(page, "onchange", "type", "url", Address);
         await renderer.InputAsync(page, "oninput", "type", "password", Key);
-        await renderer.ClickAsync(page, "test-connection");
-        Assert.IsTrue(await renderer.HasTextAsync(page, "Connection successful."));
-        Assert.IsFalse(store.GetHomeEnergyPreferences().HasKey);
-
-        await renderer.InputAsync(page, "onchange", "name", "enable-polling", true);
         await renderer.InputAsync(page, "onchange", "type", "number", "3");
-        await renderer.SubmitAsync(page);
-        Assert.AreEqual((new HomeEnergySettings(new(Address), true, 3, true), Key), Open().GetHomeEnergySource());
         await renderer.ClickAsync(page, "test-connection");
-        Assert.IsTrue(await renderer.HasTextAsync(page, "Home Energy rejected the key."));
+        Assert.IsTrue(await renderer.HasTextAsync(page, "Settings saved and Home Energy polling enabled."));
+        Assert.AreEqual((new HomeEnergySettings(new(Address), true, 3, true), Key), Open().GetHomeEnergySource());
         Assert.IsFalse(await renderer.HasAttributeAsync(page, "value", Key));
         Assert.IsFalse(await renderer.HasTextAsync(page, Key));
+        Assert.IsTrue((await updates.ReadAsync(deadline.Token)).Enabled);
+        Assert.IsNotNull((await updates.ReadAsync(deadline.Token)).Thermostats);
         CollectionAssert.AreEqual(new[] { Key, Key }, handler.Keys.ToArray());
+
+        await renderer.InputAsync(page, "onchange", "role", "switch", false);
+        await renderer.SubmitAsync(page);
+        Assert.IsFalse(store.GetHomeEnergyPreferences().Enabled);
+        Assert.AreEqual(Key, store.GetHomeEnergyKeyFor(new(Address)));
+        Assert.IsFalse((await updates.ReadAsync(deadline.Token)).Enabled);
+        await feed.StopAsync(deadline.Token);
 
         Assert.ThrowsExactly<InvalidDataException>(() => store.GetHomeEnergyKeyFor(new("https://different.test/")));
         using var connection = new SqliteConnection($"Data Source={Path.Combine(root.FullName, "devices.db")};Pooling=False");
@@ -156,6 +152,21 @@ public sealed class HomeEnergyFeedTests
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT ProtectedKey FROM HomeEnergyPreferences";
         Assert.IsFalse(((string)command.ExecuteScalar()!).Contains(Key, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task RejectedConnectionTestDoesNotReplaceSavedKeyOrEnablePolling()
+    {
+        var store = Open();
+        store.SaveHomeEnergyPreferences(Address, Key, "3", enabled: false, removeKey: false);
+        using var handler = new EnergyHandler(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        using var feed = new HomeEnergyFeed(store, handler, TimeProvider.System, NullLogger<HomeEnergyFeed>.Instance);
+
+        var failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            feed.TestAndEnableAsync(Address, "rejected-key", "10", CancellationToken.None));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, failure.StatusCode);
+        Assert.AreEqual(new HomeEnergySettings(new(Address), true, 3, false), store.GetHomeEnergyPreferences());
+        Assert.AreEqual(Key, store.GetHomeEnergyKeyFor(new(Address)));
     }
 
     [TestMethod]

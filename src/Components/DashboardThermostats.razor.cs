@@ -39,7 +39,7 @@ public partial class DashboardThermostats
         freshnessTimer = timer;
         while (await timer.WaitForNextTickAsync())
         {
-            if (!disposed && snapshot.Dashboard?.Thermostats.Devices.Length > 0) StateHasChanged();
+            if (!disposed && snapshot.Thermostats?.Devices.Length > 0) StateHasChanged();
         }
     }
 

@@ -25,7 +25,7 @@
     <base href="/" />
     <link rel="icon" href="data:," />
     <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : HomeMaintenancePage ? "Home Maintenance | Integrations | HomeApp" : HomeEnergyPage ? "Home Energy | Integrations | HomeApp" : IntegrationsPage ? "Device | HomeApp" :
-        TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
+        "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
 <body class="app-layout">
@@ -132,13 +132,13 @@
     else
     {
         <main class="integrations">
-            <MainNavigation Current="Dashboard">
-                <a href="/dashboard" data-enhance-nav="false">Camera wall</a>
-            </MainNavigation>
+            <MainNavigation Current="Dashboard" />
             <div>
+                <header><div><small>HOMEAPP</small><h1>Dashboard</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <HomeEnergyRuntime @rendermode="new InteractiveServerRenderMode()" />
-                <HvacEnergyDashboard @rendermode="new InteractiveServerRenderMode()" />
+                <section class="panel">
+                    <a href="/dashboard" data-enhance-nav="false">Open camera wall</a>
+                </section>
             </div>
         </main>
     }

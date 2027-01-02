@@ -46,7 +46,6 @@ over `PORT`, and the default is `5180`.
 * [Weather and forecasts](./docs/dashboard-weather.md)
 * [Google Calendar and privacy timer](./docs/dashboard-calendar.md)
 * [Home Energy thermostat readings](./docs/dashboard-thermostats.md)
-* [HVAC runtime history](./docs/hvac-runtime-history.md)
 
 ### Configuration and maintenance
 

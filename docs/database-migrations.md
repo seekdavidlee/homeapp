@@ -7,8 +7,8 @@ description: Storage boundaries, startup migrations, verification and recovery f
 
 Dashboard startup creates `devices.db` under `HOMEAPP_DATA_ROOT` before
 starting the saved-device monitors. `/dashboard` uses saved ONVIF and RTSP
-devices; `/` shows Home Energy runtime and archived HVAC history instead of camera streams. HomeApp reads
-camera credentials from the device store, not from environment settings.
+devices. HomeApp reads camera credentials from the device store, not from
+environment settings.
 
 SQLite stores device integrations, diagnostics, action configuration and
 dashboard preferences. The recording queue lives on disk outside the database.

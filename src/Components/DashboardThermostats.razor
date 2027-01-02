@@ -14,14 +14,14 @@
         <h2 id="dashboard-thermostats-heading">Thermostats</h2>
         @if (snapshot.RefreshFailed)
         {
-            <p role="status" class="warning">Home Energy is unavailable. @(snapshot.Dashboard is null
+            <p role="status" class="warning">Home Energy is unavailable. @(snapshot.Thermostats is null
                 ? "No thermostat readings are available." : "Showing stale readings from the last successful refresh.")</p>
         }
-        else if (snapshot.Dashboard is null)
+        else if (snapshot.Thermostats is null)
         {
             <p role="status">Waiting for Home Energy thermostat readings...</p>
         }
-        @if (snapshot.Dashboard?.Thermostats is { } thermostats)
+        @if (snapshot.Thermostats is { } thermostats)
         {
             @if (!thermostats.Enabled)
             {
