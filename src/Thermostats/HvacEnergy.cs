@@ -68,13 +68,13 @@ internal sealed class HvacRuntime
     internal TimeSpan Idle { get; private set; }
     internal TimeSpan Observed => Heating + Cooling + Idle;
 
-    internal void Add(TccActivity activity, TimeSpan duration)
+    internal void Add(HvacActivity activity, TimeSpan duration)
     {
         switch (activity)
         {
-            case TccActivity.Heating: Heating += duration; break;
-            case TccActivity.Cooling: Cooling += duration; break;
-            case TccActivity.Neither: Idle += duration; break;
+            case HvacActivity.Heating: Heating += duration; break;
+            case HvacActivity.Cooling: Cooling += duration; break;
+            case HvacActivity.Neither: Idle += duration; break;
         }
     }
 }

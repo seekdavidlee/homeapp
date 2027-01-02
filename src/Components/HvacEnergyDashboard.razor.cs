@@ -14,7 +14,7 @@ public partial class HvacEnergyDashboard
     private readonly HashSet<long> excluded = [];
     private HvacReport? report;
     private string? loadError;
-    private bool hasAccount, celsius, subscribed;
+    private bool celsius, subscribed;
 
     protected override void OnInitialized()
     {
@@ -25,7 +25,7 @@ public partial class HvacEnergyDashboard
     protected override void OnAfterRender(bool firstRender)
     {
         if (!firstRender) return;
-        Feed.Changed += Refresh;
+        Store.Restored += Refresh;
         subscribed = true;
         Refresh();
     }
@@ -61,7 +61,6 @@ public partial class HvacEnergyDashboard
         try
         {
             now = Clock.GetUtcNow();
-            hasAccount = Store.HasTccAccount();
             thermostats = Store.GetHvacThermostats();
             celsius = Store.GetWeatherPreferences()?.Celsius == true;
             var window = HvacWindow.Create(date, period, Clock.LocalTimeZone);
@@ -86,6 +85,6 @@ public partial class HvacEnergyDashboard
     {
         if (!subscribed) return;
         subscribed = false;
-        Feed.Changed -= Refresh;
+        Store.Restored -= Refresh;
     }
 }

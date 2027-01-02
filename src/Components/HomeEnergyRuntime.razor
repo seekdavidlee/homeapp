@@ -1,0 +1,54 @@
+@inject HomeEnergyFeed Feed
+@implements IDisposable
+
+<section class="panel" aria-labelledby="energy-runtime-heading">
+    <h2 id="energy-runtime-heading">Home Energy HVAC runtime</h2>
+    @if (status.BaseUrl is { } url)
+    {
+        <p><a href="@url.AbsoluteUri">Open Home Energy</a></p>
+    }
+    @if (status.RefreshFailed)
+    {
+        <p role="status" class="warning">Home Energy is unavailable. @(status.Dashboard is null
+            ? "No runtime data is available." : "Showing stale runtime totals from the last successful refresh.")</p>
+    }
+    @if (!status.Enabled)
+    {
+        <p>Home Energy polling is off. <a href="/integrations/home-energy">Configure Home Energy</a>.</p>
+    }
+    else if (status.Dashboard?.Runtime is { } runtime)
+    {
+        @if (!status.RefreshFailed && pastDate)
+        {
+            <p role="status" class="warning">Today's runtime is not available yet. Showing totals from an earlier day.</p>
+        }
+        <p>Estimated runtime for @runtime.Date.ToString("yyyy-MM-dd") (@runtime.TimeZone), not metered energy.</p>
+        @if (runtime.Devices.Length == 0)
+        {
+            <p role="status">No thermostat runtime data is available.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var device in runtime.Devices)
+                {
+                    <li @key="device.Id">
+                        <strong>@device.Name:</strong>
+                        @if (device.Total is { } total)
+                        {
+                            <span>Heating @total.Heating.ToString("0.##") min · Cooling @total.Cooling.ToString("0.##") min · Idle @total.Idle.ToString("0.##") min</span>
+                        }
+                        else
+                        {
+                            <span>No covered runtime intervals</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+    else if (!status.RefreshFailed)
+    {
+        <p role="status">Waiting for Home Energy runtime data...</p>
+    }
+</section>

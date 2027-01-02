@@ -4,7 +4,7 @@
 @implements IDisposable
 
 <main class="integrations" data-enhance-nav="false">
-    <MainNavigation Current="Device" ChildPageSelected="@(DeviceId is not null || TccPage)">
+    <MainNavigation Current="Device" ChildPageSelected="@(DeviceId is not null)">
         <small>DEVICES</small>
         @foreach (var item in devices)
         {
@@ -12,19 +12,13 @@
                 @item.Name <span>@item.Protocol</span>
             </a>
         }
-        @if (hasTccAccount || TccPage)
-        {
-            <a href="/integrations/tcc" aria-current="@(TccPage ? "page" : null)">
-                Honeywell TCC <span>Thermostats</span>
-            </a>
-        }
-        @if (devices.Count == 0 && !hasTccAccount && !TccPage) { <p>No saved devices yet.</p> }
+        @if (devices.Count == 0) { <p>No saved devices yet.</p> }
     </MainNavigation>
     <div>
         <header>
             <div>
                 <small>HOMEAPP / DEVICE</small>
-                <h1>@(TccPage ? "Honeywell TCC" : device?.Name ?? "Device")</h1>
+                <h1>@(device?.Name ?? "Device")</h1>
             </div>
             @if (device != null && !editing && pendingDeletion == null)
             {
@@ -44,11 +38,7 @@
                 <button @onclick="CancelDelete">Cancel</button>
             </section>
         }
-        @if (TccPage)
-        {
-            <TccAccountPreferences />
-        }
-        else if (editing)
+        @if (editing)
         {
             <section class="panel">
                 <h2>@(device == null ? "Add a device" : "Edit device")</h2>
@@ -59,7 +49,6 @@
                             <select @bind="protocol" @bind:after="ChangeProtocol">
                                 <option>ONVIF</option>
                                 <option>RTSP</option>
-                                <option value="TCC">Honeywell TCC (US)</option>
                             </select>
                         </label>
                     }

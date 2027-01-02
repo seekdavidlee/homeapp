@@ -1,13 +1,14 @@
 @using Microsoft.AspNetCore.Components.Web
 @using System.Globalization
 @inject DeviceStore Store
-@inject DashboardThermostatFeed Feed
 @inject TimeProvider Clock
 @inject ILogger<HvacEnergyDashboard> Logger
 @implements IDisposable
 
 <section class="panel hvac-energy" aria-labelledby="hvac-history-heading">
     <h2 id="hvac-history-heading">HVAC runtime chart</h2>
+    <p>This archive contains readings HomeApp saved before the switch to Home Energy.
+        Open Home Energy for newer history.</p>
     <p>Runtime is estimated from thermostat readings. Five-minute sampling can miss short
         cycles. Missing or unknown intervals are not counted as idle.</p>
     <div class="hvac-controls">
@@ -31,15 +32,6 @@
     }
     else
     {
-        @if (!hasAccount)
-        {
-            <p>No Honeywell TCC account is configured. <a href="/integrations/tcc">Set up Honeywell TCC</a> to collect new readings.</p>
-        }
-        @if (Feed.Snapshot is { Visible: true } status && (status.HistoryError ?? status.Error) is { } pollError)
-        {
-            <p role="status" class="warning">@pollError</p>
-        }
-
         @if (thermostats.Count > 1)
         {
             <fieldset class="hvac-controls">
@@ -56,7 +48,7 @@
 
         @if (report is not { HasReadings: true })
         {
-            <p role="status">No thermostat history for this period. New readings are saved in the background when TCC is connected.</p>
+            <p role="status">No thermostat history for this period.</p>
         }
         else
         {

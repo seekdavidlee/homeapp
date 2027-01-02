@@ -28,6 +28,7 @@ public sealed class PinAuthenticationTests
         await using var host = await TestHost.StartAsync(pin);
         Assert.IsFalse((await host.Client.GetStringAsync("/")).Contains("Sign out", StringComparison.Ordinal));
         Assert.IsFalse((await host.Client.GetStringAsync("/settings")).Contains("Sign out", StringComparison.Ordinal));
+        StringAssert.Contains(await host.Client.GetStringAsync("/integrations/home-energy"), "<h1>Home Energy</h1>");
         Assert.AreEqual(HttpStatusCode.NotFound, (await host.Client.GetAsync("/sign-in")).StatusCode);
     }
 
@@ -51,21 +52,14 @@ public sealed class PinAuthenticationTests
         await using var host = await TestHost.StartAsync(null);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var empty = await host.Client.GetStringAsync("/", limit.Token);
-        StringAssert.Contains(empty, "No Honeywell TCC account is configured.");
+        StringAssert.Contains(empty, "Home Energy polling is off.");
         StringAssert.Contains(empty, "No thermostat history for this period.");
 
-        var store = host.Services.GetRequiredService<DeviceStore>();
         var local = host.Clock.GetLocalNow();
         var now = new DateTimeOffset(local.Date.AddDays(1).AddHours(12), local.Offset);
         host.Clock.SetUtcNow(now);
-        var first = now.AddMinutes(-11);
-        var reading = new TccReading(21, "C", Mode: TccMode.Auto, Activity: TccActivity.Heating);
-        TccDeviceReading[] devices = [new(1, "Downstairs", reading)];
-        store.SaveHvacPoll(devices, first, 5, new Dictionary<long, (DateTimeOffset, TccActivity?)>(),
-            DashboardThermostatFeed.MaximumHistoryInterval);
-        store.SaveHvacPoll(devices, first.AddMinutes(5), 7,
-            new Dictionary<long, (DateTimeOffset, TccActivity?)> { [1] = (first, reading.Activity) },
-            DashboardThermostatFeed.MaximumHistoryInterval);
+        HvacEnergyTests.SeedArchive(Path.Combine(host.Services.GetRequiredService<Configuration>().DataRoot, "devices.db"),
+            now.AddMinutes(-11));
         var home = await host.Client.GetStringAsync("/", limit.Token);
         StringAssert.Contains(home, "HVAC runtime chart");
         Assert.IsFalse(home.Contains("<h1>HVAC runtime</h1>", StringComparison.Ordinal));
@@ -112,6 +106,7 @@ public sealed class PinAuthenticationTests
         Assert.AreEqual(HttpStatusCode.Redirect, root.StatusCode);
         Assert.AreEqual("/sign-in?returnUrl=%2F", root.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Redirect, (await host.Client.GetAsync("/settings/weather")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Redirect, (await host.Client.GetAsync("/integrations/home-energy")).StatusCode);
         foreach (var path in new[] { "/future-feature", "/recordings/thumbnail/example",
             "/recordings/video/example/0", "/recordings.js", "/dashboard/extra", "/future-feature?wall=1" })
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.Client.GetAsync(path)).StatusCode, path);

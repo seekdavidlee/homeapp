@@ -5,14 +5,19 @@ description: Review and compare estimated heating and cooling runtime from saved
 
 ## Review HVAC runtime history
 
-The home page (`/`) charts heating and cooling runtime instead of showing live
-cameras. After you [save a Honeywell TCC account](./dashboard-thermostats.md),
-HomeApp saves thermostat readings in SQLite every five minutes even when no
-browser is open, using the same poll as the wall display. It records indoor
-temperature and units, available humidity, system mode and equipment activity.
-If dashboard weather is enabled, it also records available outdoor temperature
-from the shared forecast. History survives restarts and changing or removing the
-account does not erase it.
+The home page (`/`) shows estimated heating, cooling, and idle minutes for
+the current day in the Home Energy time zone when you
+[connect Home Energy](./dashboard-thermostats.md). If there are no covered
+intervals, the total is unavailable, not zero. A failed refresh marks the last
+successful totals stale. If the Home Energy date rolls over between polls, the
+summary identifies the previous day's totals until today's data arrives. The
+read-only feed does not provide chart buckets,
+past dates, or weekly or monthly totals. Open Home Energy for newer history and
+charts.
+
+The **HVAC runtime chart** below the summary is a read-only archive of
+measurements HomeApp collected before switching to Home Energy. The cutover
+does not remove the local data or append new readings to it.
 
 Choose **Daily**, **Weekly** (starting Monday), or **Monthly**. The history date
 starts at today and selects the day, week, or month containing that date.

@@ -1,4 +1,4 @@
-@inject DashboardThermostatFeed Feed
+@inject HomeEnergyFeed Feed
 @implements IDisposable
 
 @{
@@ -8,29 +8,42 @@
     </svg>;
 }
 
-@if (snapshot.Visible)
+@if (snapshot.Enabled)
 {
     <section class="panel dashboard-thermostats" aria-labelledby="dashboard-thermostats-heading">
         <h2 id="dashboard-thermostats-heading">Thermostats</h2>
-        @if (snapshot.Error is { } error)
+        @if (snapshot.RefreshFailed)
         {
-            <p role="status" class="warning">@error</p>
+            <p role="status" class="warning">Home Energy is unavailable. @(snapshot.Dashboard is null
+                ? "No thermostat readings are available." : "Showing stale readings from the last successful refresh.")</p>
         }
-        else if (snapshot.Devices.Count == 0)
+        else if (snapshot.Dashboard is null)
         {
-            <p role="status">Loading indoor temperatures...</p>
+            <p role="status">Waiting for Home Energy thermostat readings...</p>
         }
-        @if (snapshot.Devices.Count > 0)
+        @if (snapshot.Dashboard?.Thermostats is { } thermostats)
         {
+            @if (!thermostats.Enabled)
+            {
+                <p role="status">Thermostat collection is off in Home Energy.</p>
+            }
+            else if (thermostats.Devices.Length == 0)
+            {
+                <p role="status">No thermostat readings are available yet.</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(thermostats.Error))
+            {
+                <p role="status" class="warning">Home Energy reported a thermostat collection problem.</p>
+            }
             <ul>
-                @foreach (var device in snapshot.Devices)
+                @foreach (var device in thermostats.Devices)
                 {
                     <li @key="device.Id">
                         <strong>@device.Name</strong>
-                        @if (device.Reading is { } reading)
+                        @if (device.Latest is { } reading)
                         {
                             <span class="thermostat-reading">@($"{reading.Temperature}°{reading.Unit}")</span>
-                            @if (device.Stale)
+                            @if (Feed.IsStale(reading, snapshot))
                             {
                                 <span class="warning">Stale</span>
                             }

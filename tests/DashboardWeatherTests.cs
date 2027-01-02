@@ -35,11 +35,9 @@ public sealed class DashboardWeatherTests
         await using var services = CreateRegistrations(Settings with { Enabled = enabled }, handler, TimeProvider.System)
             .AddSingleton<IConfiguration>(configuration).AddSingleton<DeviceMonitoring>()
             .AddSingleton<RecordingActionUploads>()
-            .AddSingleton(provider => new DashboardThermostatFeed(provider.GetRequiredService<DeviceStore>(),
-                () => new TccClient(new HttpClient(new ForecastHandler(() => new(HttpStatusCode.ServiceUnavailable)))
-                {
-                    BaseAddress = new Uri("https://tcc.example.test/")
-                }), TimeProvider.System, provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()))
+            .AddHttpClient(nameof(HomeEnergyFeed))
+            .ConfigurePrimaryHttpMessageHandler(() => new ForecastHandler(() => new(HttpStatusCode.ServiceUnavailable)))
+            .Services.AddSingleton<HomeEnergyFeed>()
             .AddSingleton<IJSRuntime, DashboardCameraTests.UnusedJsRuntime>().BuildServiceProvider();
         var store = services.GetRequiredService<DeviceStore>();
         store.Save(null, "Front door", "RTSP", "rtsp://192.168.1.1/live", "", "");
@@ -52,10 +50,13 @@ public sealed class DashboardWeatherTests
         calendar.Changed += () => calendarShown.TrySetResult();
         await calendar.StartAsync(limit.Token);
         await calendarShown.Task.WaitAsync(limit.Token);
-        var thermostats = services.GetRequiredService<DashboardThermostatFeed>();
-        store.SaveTccAccount("test-user", "test-password");
+        var thermostats = services.GetRequiredService<HomeEnergyFeed>();
+        store.SaveHomeEnergyPreferences("https://energy.test", "test-key", "1", enabled: true, removeKey: false);
         var thermostatsShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        thermostats.Changed += () => thermostatsShown.TrySetResult();
+        thermostats.Changed += () =>
+        {
+            if (thermostats.Status.RefreshFailed) thermostatsShown.TrySetResult();
+        };
         await thermostats.StartAsync(limit.Token);
         await thermostatsShown.Task.WaitAsync(limit.Token);
 
@@ -63,6 +64,7 @@ public sealed class DashboardWeatherTests
         var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(Dashboard.TilesOnly)] = true });
         var html = await renderer.Dispatcher.InvokeAsync(async () =>
             WebUtility.HtmlDecode((await renderer.RenderComponentAsync<Dashboard>(parameters)).ToHtmlString()));
+        StringAssert.Contains(html, "Home Energy is unavailable.");
 
         var grid = Regex.Match(html, """<div class="camera-grid">[\s\S]*?</div>\s*(?=<div class="dashboard-bottom">)""");
         StringAssert.Contains(grid.Value, "Main camera");

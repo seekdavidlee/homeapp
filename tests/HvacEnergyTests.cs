@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace HomeApp.Tests;
@@ -13,14 +14,13 @@ public sealed class HvacEnergyTests
     {
         var window = HvacWindow.Create(new(2026, 12, 23), (HvacPeriod)period, TimeZoneInfo.Utc);
         var boundary = window.Boundaries[1];
-        var cooling = new TccReading(21, "C", Mode: TccMode.Heat, Activity: TccActivity.Cooling);
         var report = HvacReport.Create(window, [new(1, "Downstairs"), new(2, "Upstairs")],
         [
-            new(1, window.Start.AddMinutes(3), cooling, null, window.Start.AddMinutes(-2), TccActivity.Heating),
-            new(1, boundary.AddMinutes(3), cooling, 5, boundary.AddMinutes(-2), TccActivity.Heating),
-            new(2, boundary.AddMinutes(3), cooling, 5, boundary.AddMinutes(-2), TccActivity.Cooling),
-            new(2, boundary.AddMinutes(8), cooling, 9, boundary.AddMinutes(3), TccActivity.Neither),
-            new(2, window.End.AddMinutes(3), cooling, 12, window.End.AddMinutes(-2), TccActivity.Cooling),
+            new(1, window.Start.AddMinutes(3), null, window.Start.AddMinutes(-2), HvacActivity.Heating),
+            new(1, boundary.AddMinutes(3), 5, boundary.AddMinutes(-2), HvacActivity.Heating),
+            new(2, boundary.AddMinutes(3), 5, boundary.AddMinutes(-2), HvacActivity.Cooling),
+            new(2, boundary.AddMinutes(8), 9, boundary.AddMinutes(3), HvacActivity.Neither),
+            new(2, window.End.AddMinutes(3), 12, window.End.AddMinutes(-2), HvacActivity.Cooling),
         ]);
 
         Assert.HasCount(bucketCount, report.Series[0].Buckets);
@@ -48,5 +48,21 @@ public sealed class HvacEnergyTests
         Assert.AreEqual(TimeSpan.FromHours(25), daily.End - daily.Start);
         Assert.AreEqual(DayOfWeek.Monday, TimeZoneInfo.ConvertTime(
             HvacWindow.Create(date, HvacPeriod.Weekly, zone).Start, zone).DayOfWeek);
+    }
+
+    internal static void SeedArchive(string dbFile, DateTimeOffset first)
+    {
+        using var connection = new SqliteConnection($"Data Source={dbFile};Pooling=False;Foreign Keys=True");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO HvacThermostats (Id, Name) VALUES (1, 'Downstairs');
+            INSERT INTO HvacReadings (ThermostatId, Observed, IndoorTemperature, IndoorUnit, OutdoorCelsius,
+                RuntimeStart, RuntimeActivity)
+            VALUES (1, $first, 21, 'C', 5, NULL, NULL), (1, $second, 21, 'C', 7, $first, 1);
+            """;
+        command.Parameters.AddWithValue("$first", first.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$second", first.AddMinutes(5).ToUnixTimeMilliseconds());
+        command.ExecuteNonQuery();
     }
 }

@@ -74,6 +74,18 @@ internal partial class Program
             provider.GetRequiredService<IHttpClientFactory>(), provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<HomeMaintenanceFeed>>()));
         builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeMaintenanceFeed>());
+        builder.Services.AddHttpClient(nameof(HomeEnergyFeed), client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ActivityHeadersPropagator = null
+        }).RemoveAllLoggers();
+        builder.Services.AddSingleton<HomeEnergyFeed>();
+        builder.Services.AddHostedService(provider => provider.GetRequiredService<HomeEnergyFeed>());
         builder.Services.AddSingleton<DashboardCalendarPrivacy>();
         builder.Services.AddHttpClient(nameof(DashboardCalendarFeed), client =>
         {
@@ -90,11 +102,6 @@ internal partial class Program
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()));
         builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardCalendarFeed>());
-        builder.Services.AddSingleton(provider => new DashboardThermostatFeed(
-            devices, () => new TccClient(TccClient.CreateHttpClient()),
-            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DashboardThermostatFeed>>(),
-            provider.GetRequiredService<WeatherForecast>()));
-        builder.Services.AddHostedService(provider => provider.GetRequiredService<DashboardThermostatFeed>());
         builder.Services.AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
             provider.GetRequiredService<TimeProvider>(), configuration.WeatherCacheDuration));
         builder.Services.AddHttpClient(nameof(WeatherForecast), client =>
