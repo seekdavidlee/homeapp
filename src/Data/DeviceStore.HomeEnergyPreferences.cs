@@ -20,19 +20,23 @@ internal sealed partial class DeviceStore
     internal (HomeEnergySettings Preferences, string? Key) GetHomeEnergySource()
     {
         using var connection = Open();
-        var (preferences, protectedKey) = ReadHomeEnergyPreferences(connection);
+        var (preferences, protectedKey, _) = ReadHomeEnergyPreferences(connection);
         return (preferences, preferences.Enabled ? UnlockHomeEnergyKey(protectedKey) : null);
     }
 
-    internal string GetHomeEnergyKeyFor(Uri baseUrl)
+    internal string GetHomeEnergyKeyFor(Uri baseUrl) => GetHomeEnergyTestSettings(baseUrl, null).Key;
+
+    internal (string Key, string Revision) GetHomeEnergyTestSettings(Uri baseUrl, string? suppliedKey)
     {
         using var connection = Open();
-        var (preferences, protectedKey) = ReadHomeEnergyPreferences(connection);
+        var (preferences, protectedKey, revision) = ReadHomeEnergyPreferences(connection);
+        if (suppliedKey is not null) return (suppliedKey, revision);
         return SameEnergyUrl(baseUrl, preferences.BaseUrl) && UnlockHomeEnergyKey(protectedKey) is { } key
-            ? key : throw new InvalidDataException("Enter an integration key for this HTTPS base URL.");
+            ? (key, revision) : throw new InvalidDataException("Enter an integration key for this HTTPS base URL.");
     }
 
-    internal void SaveHomeEnergyPreferences(string? address, string? key, string interval, bool enabled, bool removeKey)
+    internal void SaveHomeEnergyPreferences(string? address, string? key, string interval, bool enabled, bool removeKey,
+        string? expectedRevision = null)
     {
         var baseUrl = IntegrationSettings.ParseBaseUrl(address, "HTTPS base URL");
         var pollMinutes = IntegrationSettings.ParsePollMinutes(interval, "Polling interval");
@@ -42,7 +46,9 @@ internal sealed partial class DeviceStore
 
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        var (previous, protectedKey) = ReadHomeEnergyPreferences(connection, transaction);
+        var (previous, protectedKey, revision) = ReadHomeEnergyPreferences(connection, transaction);
+        if (expectedRevision is not null && revision != expectedRevision)
+            throw new InvalidDataException("Home Energy settings changed during the test. Reload the settings and test again.");
         if (removeKey || baseUrl is null || !SameEnergyUrl(baseUrl, previous.BaseUrl))
             protectedKey = null;
         if (replacement is not null)
@@ -55,15 +61,16 @@ internal sealed partial class DeviceStore
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO HomeEnergyPreferences (Singleton, BaseUrl, ProtectedKey, PollMinutes, Enabled)
-            VALUES (1, $url, $key, $minutes, $enabled)
+            INSERT INTO HomeEnergyPreferences (Singleton, BaseUrl, ProtectedKey, PollMinutes, Enabled, Revision)
+            VALUES (1, $url, $key, $minutes, $enabled, $revision)
             ON CONFLICT (Singleton) DO UPDATE SET BaseUrl=excluded.BaseUrl, ProtectedKey=excluded.ProtectedKey,
-                PollMinutes=excluded.PollMinutes, Enabled=excluded.Enabled
+                PollMinutes=excluded.PollMinutes, Enabled=excluded.Enabled, Revision=excluded.Revision
             """;
         command.Parameters.AddWithValue("$url", (object?)baseUrl?.AbsoluteUri ?? DBNull.Value);
         command.Parameters.AddWithValue("$key", (object?)protectedKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$minutes", pollMinutes);
         command.Parameters.AddWithValue("$enabled", enabled);
+        command.Parameters.AddWithValue("$revision", Guid.NewGuid().ToString("N"));
         command.ExecuteNonQuery();
         transaction.Commit();
         HomeEnergyChanged?.Invoke();
@@ -72,18 +79,18 @@ internal sealed partial class DeviceStore
     private static bool SameEnergyUrl(Uri url, Uri? previous) =>
         string.Equals(url.AbsoluteUri, previous?.AbsoluteUri, StringComparison.Ordinal);
 
-    private static (HomeEnergySettings Preferences, string? ProtectedKey) ReadHomeEnergyPreferences(
+    private static (HomeEnergySettings Preferences, string? ProtectedKey, string Revision) ReadHomeEnergyPreferences(
         SqliteConnection connection, SqliteTransaction? transaction = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT BaseUrl, ProtectedKey, PollMinutes, Enabled FROM HomeEnergyPreferences WHERE Singleton=1";
+        command.CommandText = "SELECT BaseUrl, ProtectedKey, PollMinutes, Enabled, Revision FROM HomeEnergyPreferences WHERE Singleton=1";
         using var reader = command.ExecuteReader();
         return reader.Read()
             ? (new(IntegrationSettings.ParseBaseUrl(reader.IsDBNull(0) ? null : reader.GetString(0), "Saved Home Energy URL"),
                 !reader.IsDBNull(1), reader.GetInt32(2), reader.GetBoolean(3)),
-                reader.IsDBNull(1) ? null : reader.GetString(1))
-            : (new(), null);
+                reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(4))
+            : (new(), null, "");
     }
 
     private string? UnlockHomeEnergyKey(string? protectedKey) =>

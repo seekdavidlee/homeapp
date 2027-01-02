@@ -44,6 +44,8 @@ through **Integrations** > **Home Maint**, including the protected key.
 account. It leaves `HvacThermostats` and `HvacReadings` unchanged. Rollback
 removes the Home Energy preferences and recreates an empty TCC account table;
 it cannot recover removed credentials.
+`20270102163000` adds a revision to prevent connection tests from overwriting
+newer Home Energy preferences. Rolling it back preserves the preferences.
 
 ASP.NET Core Data Protection protects passwords, the Vision token, recording SAS URLs, the private
 calendar address, and the Home Maintenance and Home Energy keys using the `keys`

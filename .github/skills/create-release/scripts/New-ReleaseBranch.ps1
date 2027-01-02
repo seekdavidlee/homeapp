@@ -141,11 +141,17 @@ try {
         if ((Invoke-WorkflowGit @('ls-remote', '--refs', 'origin', $branchRef)) -cne "$commit`t$branchRef") {
             throw 'Remote branch verification failed.'
         }
-        $progress = "Push of $commit verified; upstream tracking not verified."
-        $null = Invoke-WorkflowGit @('branch', '--set-upstream-to', "origin/$branch", $branch)
+        $upstreamConfigured = $true
+        try {
+            $null = Invoke-WorkflowGit @('branch', '--set-upstream-to', "origin/$branch", $branch)
+        }
+        catch {
+            $upstreamConfigured = $false
+            Write-Warning "Release branch was published, but local upstream setup failed. $($_.Exception.Message)"
+        }
         [pscustomobject]@{
             Status = 'Published'; Repository = $context.Repository; Version = $Version
-            Branch = $branch; BaseSha = $baseSha; Commit = $commit
+            Branch = $branch; BaseSha = $baseSha; Commit = $commit; UpstreamConfigured = $upstreamConfigured
         }
     }
     catch {

@@ -41,10 +41,12 @@ internal sealed class HomeEnergyFeed(DeviceStore store, IHttpClientFactory clien
         var baseUrl = IntegrationSettings.ParseBaseUrl(address, "HTTPS base URL")
             ?? throw new InvalidDataException("Enter the HTTPS base URL.");
         IntegrationSettings.ParsePollMinutes(interval, "Polling interval");
-        var key = IntegrationSettings.ParseKey(integrationKey, "Integration key") ?? store.GetHomeEnergyKeyFor(baseUrl);
+        var (key, revision) = store.GetHomeEnergyTestSettings(baseUrl,
+            IntegrationSettings.ParseKey(integrationKey, "Integration key"));
         await ReadAsync(baseUrl, key, token);
         token.ThrowIfCancellationRequested();
-        store.SaveHomeEnergyPreferences(baseUrl.AbsoluteUri, key, interval, enabled: true, removeKey: false);
+        store.SaveHomeEnergyPreferences(baseUrl.AbsoluteUri, key, interval, enabled: true, removeKey: false,
+            expectedRevision: revision);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

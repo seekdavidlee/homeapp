@@ -14,8 +14,8 @@
         <h2 id="dashboard-thermostats-heading">Thermostats</h2>
         @if (snapshot.RefreshFailed)
         {
-            <p role="status" class="warning">Home Energy is unavailable. @(snapshot.Thermostats is null
-                ? "No thermostat readings are available." : "Showing stale readings from the last successful refresh.")</p>
+            <p role="status" class="warning">Home Energy is unavailable. @(snapshot.Thermostats?.Devices.Any(device => device.Latest is not null) == true
+                ? "Showing stale readings from the last successful refresh." : "No thermostat readings are available.")</p>
         }
         else if (snapshot.Thermostats is null)
         {

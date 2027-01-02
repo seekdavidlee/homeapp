@@ -170,6 +170,60 @@ public sealed class HomeEnergyFeedTests
     }
 
     [TestMethod]
+    [DataRow(null, false)]
+    [DataRow("rotated-key", false)]
+    [DataRow(null, true)]
+    public async Task SuccessfulConnectionTestDoesNotUndoConcurrentSettingsChange(string? replacement, bool remove)
+    {
+        var store = Open();
+        store.SaveHomeEnergyPreferences(Address, Key, "3", enabled: true, removeKey: false);
+        using var handler = new EnergyHandler(Ok())
+        {
+            BeforeResponse = () => Open().SaveHomeEnergyPreferences(Address, replacement, "3",
+                enabled: false, removeKey: remove)
+        };
+        using var feed = new HomeEnergyFeed(store, handler, TimeProvider.System, NullLogger<HomeEnergyFeed>.Instance);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            feed.TestAndEnableAsync(Address, null, "10", CancellationToken.None));
+        StringAssert.Contains(error.Message, "test again");
+        Assert.AreEqual(new HomeEnergySettings(new(Address), !remove, 3, false), store.GetHomeEnergyPreferences());
+        if (!remove) Assert.AreEqual(replacement ?? Key, store.GetHomeEnergyKeyFor(new(Address)));
+    }
+
+    [TestMethod]
+    [DataRow("[]")]
+    [DataRow("""[{"id":1,"name":"Downstairs","latest":null}]""")]
+    public async Task FailedRefreshWithoutCachedReadingsDoesNotClaimTheyAreStale(string devices)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        var clock = new ScheduledClock(DateTimeOffset.Parse("2027-01-02T14:00:00Z"));
+        using var handler = new EnergyHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($$$"""
+                {"generatedAt":"2027-01-02T14:00:00Z","thermostats":{"enabled":true,"devices":{{{devices}}} }}
+                """)
+        }, new(HttpStatusCode.ServiceUnavailable));
+        var store = Open();
+        store.SaveHomeEnergyPreferences(Address, Key, "1", enabled: true, removeKey: false);
+        using var feed = new HomeEnergyFeed(store, handler, clock, NullLogger<HomeEnergyFeed>.Instance);
+        var updates = Observe(feed);
+        await feed.StartAsync(token);
+        try
+        {
+            await updates.ReadAsync(token);
+            Assert.IsNotNull((await updates.ReadAsync(token)).Thermostats);
+            await clock.Tick(TimeSpan.FromMinutes(1), token);
+            Assert.IsTrue((await updates.ReadAsync(token)).RefreshFailed);
+            var html = await Render<DashboardThermostats>(feed);
+            StringAssert.Contains(html, "No thermostat readings are available.");
+            Assert.IsFalse(html.Contains("Showing stale readings", StringComparison.Ordinal));
+        }
+        finally { await feed.StopAsync(CancellationToken.None); }
+    }
+
+    [TestMethod]
     public void RestoreRequiresProtectionKeysEvenWhenPollingIsDisabled()
     {
         var store = Open();
@@ -217,6 +271,7 @@ public sealed class HomeEnergyFeedTests
     {
         private readonly Queue<HttpResponseMessage> pending = new(responses);
         internal List<string?> Keys { get; } = [];
+        internal Action? BeforeResponse { get; init; }
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -225,6 +280,7 @@ public sealed class HomeEnergyFeedTests
             Assert.AreEqual(new Uri(Address + "api/dashboard"), request.RequestUri);
             Assert.AreEqual("IntegrationKey", request.Headers.Authorization?.Scheme);
             Keys.Add(request.Headers.Authorization?.Parameter);
+            BeforeResponse?.Invoke();
             return Task.FromResult(pending.TryDequeue(out var response) ? response : new(HttpStatusCode.ServiceUnavailable));
         }
     }

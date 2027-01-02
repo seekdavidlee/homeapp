@@ -13,6 +13,7 @@ description: Connect Home Energy to show read-only thermostat readings on the ca
 3. Choose an interval from 1 to 120 minutes (default: 1), then select
    **Test Connection**. If it succeeds, HomeApp saves the settings and starts
    polling immediately. A failed test leaves saved settings unchanged.
+   If another session changes settings during the test, reload them and retest.
    The HomeApp server polls `GET /api/dashboard` using
    `Authorization: IntegrationKey` and must trust the Home Energy certificate.
 

@@ -71,6 +71,10 @@ try {
         if ($context.Branch -cne $branch) {
             throw "Expected issue branch $branch, but the current branch is $($context.Branch)."
         }
+        $record = Invoke-WorkflowGit @('config', '--local', '--default', '', '--get', "branch.$branch.homeapp-base")
+        if ($record -cne "$Base $ExpectedBaseSha") {
+            throw "The supplied base and starting SHA do not match this clone's creation record for $branch."
+        }
         $ancestor = Invoke-WorkflowGit @('merge-base', $ExpectedBaseSha, $context.Head)
         if ($ancestor -cne $ExpectedBaseSha) {
             throw "Recorded starting commit $ExpectedBaseSha is not an ancestor of $branch."
@@ -124,6 +128,7 @@ try {
     if ($current.Branch -cne $branch -or $current.Head -cne $baseSha) {
         throw 'Branch creation could not be verified. Inspect the checkout before retrying.'
     }
+    $null = Invoke-WorkflowGit @('config', '--local', "branch.$branch.homeapp-base", "$Base $baseSha")
     $result.Status = 'Created'
     $result | Add-Member -NotePropertyMembers @{ Head = $current.Head; Worktree = @(Get-WorkflowWorktreeStatus) }
     return $result

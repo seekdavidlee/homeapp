@@ -76,6 +76,7 @@ jobs:
           versioned_image="$image:$VERSION"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
+          built_image=false
           if pull_output=$(docker pull "$versioned_image" 2>&1); then
             revision=$(docker image inspect "$versioned_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
             if [[ "$revision" != "$MERGE_SHA" ]]; then
@@ -87,41 +88,45 @@ jobs:
               --build-arg "HOMEAPP_VERSION=$VERSION" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$MERGE_SHA" .
-            docker run --detach --name homeapp-release-smoke \
-              --publish 127.0.0.1::5180 \
-              "$versioned_image"
-            cleanup_smoke() {
-              local status=$?
-              if (( status != 0 )) && ! docker logs homeapp-release-smoke; then
-                echo '::warning::Could not retrieve release smoke-test container logs.'
-              fi
-              docker rm --force --volumes homeapp-release-smoke >/dev/null
-            }
-            trap cleanup_smoke EXIT
-            binding=$(docker port homeapp-release-smoke 5180/tcp)
-            for attempt in {1..11}; do
-              if curl --fail --silent --show-error --max-time 5 \
-                "http://$binding/dashboard" --output "$RUNNER_TEMP/homeapp-dashboard.html"; then
-                break
-              fi
-              if (( attempt == 11 )); then
-                echo '::error::Release smoke test could not reach /dashboard.'
-                exit 1
-              fi
-              sleep 1
-            done
-            if ! grep -Fq 'Dashboard | HomeApp' "$RUNNER_TEMP/homeapp-dashboard.html"; then
-              echo '::error::Release smoke test did not find the expected dashboard title.'
-              exit 1
-            fi
-            if ! grep -Fq ">Version $VERSION</footer>" "$RUNNER_TEMP/homeapp-dashboard.html"; then
-              echo "::error::Release smoke test did not find version $VERSION in the dashboard footer."
-              exit 1
-            fi
-            docker push "$versioned_image"
+            built_image=true
           else
             printf '%s\n' "$pull_output" >&2
             exit 1
+          fi
+
+          docker run --detach --name homeapp-release-smoke \
+            --publish 127.0.0.1::5180 \
+            "$versioned_image"
+          cleanup_smoke() {
+            local status=$?
+            if (( status != 0 )) && ! docker logs homeapp-release-smoke; then
+              echo '::warning::Could not retrieve release smoke-test container logs.'
+            fi
+            docker rm --force --volumes homeapp-release-smoke >/dev/null
+          }
+          trap cleanup_smoke EXIT
+          binding=$(docker port homeapp-release-smoke 5180/tcp)
+          for attempt in {1..11}; do
+            if curl --fail --silent --show-error --max-time 5 \
+              "http://$binding/dashboard" --output "$RUNNER_TEMP/homeapp-dashboard.html"; then
+              break
+            fi
+            if (( attempt == 11 )); then
+              echo '::error::Release smoke test could not reach /dashboard.'
+              exit 1
+            fi
+            sleep 1
+          done
+          if ! grep -Fq 'Dashboard | HomeApp' "$RUNNER_TEMP/homeapp-dashboard.html"; then
+            echo '::error::Release smoke test did not find the expected dashboard title.'
+            exit 1
+          fi
+          if ! grep -Fq ">Version $VERSION</footer>" "$RUNNER_TEMP/homeapp-dashboard.html"; then
+            echo "::error::Release smoke test did not find version $VERSION in the dashboard footer."
+            exit 1
+          fi
+          if [[ "$built_image" == true ]]; then
+            docker push "$versioned_image"
           fi
 
           digest=$(docker buildx imagetools inspect "$versioned_image" --format '{{.Manifest.Digest}}')

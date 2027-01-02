@@ -20,7 +20,8 @@ Git, and authenticated `gh`.
   the type is ambiguous. Preserve a supplied slug.
 - `Base`: optional for `Resolve`. For `Create` or `Resume`, pass `Base` and
   `BaseSha` (as `ExpectedBaseSha`) from `Resolved` or `Created`, respectively.
-  On resume, use the original type and slug.
+  On resume, use the original type and slug in the clone that created the
+  branch. Branches without a local creation record cannot be verified.
 
 A request to implement an issue authorizes creating its local branch unless
 the user restricts checkout changes. A read-only request does not.

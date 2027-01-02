@@ -22,7 +22,8 @@ Use [New-ReleaseBranch.ps1](scripts/New-ReleaseBranch.ps1) with PowerShell
 * `Preview`: show the version, base SHA, branch, destination, file change,
   and commit message. Obtain approval before publishing.
 * `FirstVersionRequired`: ask for an explicit version.
-* `Published`: report the verified branch and commit. Use
+* `Published`: report the verified branch and commit. If `UpstreamConfigured`
+  is false, report the local tracking warning separately; do not retry the push. Use
   [create-pull-request](../create-pull-request/SKILL.md) if separately requested.
 * Error: report the blocker and any verified partial state. Preview again if
   stale; do not automatically retry a write.
