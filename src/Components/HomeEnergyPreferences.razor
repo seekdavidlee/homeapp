@@ -1,0 +1,56 @@
+@using Microsoft.AspNetCore.Components.Web
+@inject DeviceStore Store
+@inject HomeEnergyFeed Feed
+@implements IDisposable
+
+<section class="panel" aria-labelledby="energy-settings-heading">
+    <h2 id="energy-settings-heading">Settings</h2>
+    <p>Show read-only thermostat readings from Home Energy on the camera wall.</p>
+    @if (savedUrl is not null)
+    {
+        <p><a href="@savedUrl.AbsoluteUri">Open Home Energy</a></p>
+    }
+    @if (loaded)
+    {
+        <form method="post" @onsubmit="Save" @onsubmit:preventDefault>
+            <label>
+                HTTPS base URL
+                <input type="url" @bind="address" @bind:after="ClearFeedback" disabled="@testing"
+                       placeholder="https://energy.example" />
+            </label>
+            <label>
+                Integration key
+                <input @key="keyInputVersion" type="password" autocomplete="new-password" spellcheck="false"
+                       aria-describedby="energy-key-help" disabled="@(removeKey || testing)" @oninput="CaptureKey" />
+            </label>
+            <p id="energy-key-help">@(hasKey
+                ? "A key is configured. Leave it blank to keep it. Enter a new key if you change the URL."
+                : "Create a key in Home Energy under Settings > Integrations.")</p>
+            @if (hasKey)
+            {
+                <label>
+                    <input type="checkbox" @bind="removeKey" @bind:after="ClearFeedback" disabled="@testing" />
+                    Remove saved key and disable polling
+                </label>
+            }
+            <label class="dashboard-switch">
+                <input type="checkbox" role="switch" @bind="enabled" @bind:after="ClearFeedback"
+                       disabled="@(removeKey || testing)" />
+                Home Energy polling
+            </label>
+            <label>
+                Polling interval (minutes)
+                <input type="number" min="1" max="120" step="1" required @bind="interval" disabled="@testing" />
+            </label>
+            <p id="energy-test-help">A successful test saves these settings and starts polling.</p>
+            <button type="button" name="test-connection" aria-describedby="energy-test-help"
+                    disabled="@(removeKey || testing)" @onclick="TestConnectionAsync">
+                Test Connection
+            </button>
+            <button type="submit" disabled="@testing">Save settings</button>
+        </form>
+    }
+    @if (error is not null) { <p role="alert" class="warning">@error</p> }
+    @if (testing) { <p role="status">Testing Home Energy connection...</p> }
+    else if (notice is not null) { <p role="status">@notice</p> }
+</section>

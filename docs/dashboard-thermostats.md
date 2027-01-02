@@ -1,36 +1,45 @@
 ---
 title: Dashboard thermostats
-description: Connect a Honeywell TCC account to show thermostat readings on the dashboard.
+description: Connect Home Energy to show read-only thermostat readings on the camera wall.
 ---
 
 ## Set up dashboard thermostats
 
-Open **Device**, choose **Honeywell TCC (US)**,
-and save your TCC username and password. One account discovers all its
-thermostats. Enter credentials on the HomeApp host using localhost
-(for example, `http://localhost:5180`). HomeApp does not support HTTPS browser
-origins. HomeApp protects both fields in its device database and never
-displays the saved values. It does not read TCC credentials from environment
-variables.
+1. Set up thermostat collection in Home Energy. In Home Energy, open
+   **Settings > Integrations** and create a named integration key for HomeApp.
+2. On the HomeApp host (for example, `http://localhost:5180`), open
+   **Integrations > Home Energy**. Enter the Home Energy **HTTPS base URL** and
+   paste the integration key.
+3. Choose an interval from 1 to 120 minutes (default: 1), then select
+   **Test Connection**. If it succeeds, HomeApp saves the settings and starts
+   polling immediately. A failed test leaves saved settings unchanged.
+   If another session changes settings during the test, reload them and retest.
+   The HomeApp server polls `GET /api/dashboard` using
+   `Authorization: IntegrationKey` and must trust the Home Energy certificate.
 
-To replace or remove the account, select **Honeywell TCC** in the saved device
-list. Changes apply immediately without restarting HomeApp. Replacing or
-removing credentials discards the previous account's cached readings.
+The saved key is protected in the device database and never displayed. Leave
+the field blank to reuse the saved key at the same URL. Changing the URL
+requires a new key or explicit removal of the old one. Turn polling off and
+select **Save settings** to pause it without deleting the key, or select
+**Remove saved key and disable polling** and save. Changes apply without a
+restart. Changing the URL or key, or
+disabling polling, clears the cached dashboard response. **Open Home Energy**
+links to the configured service.
 
 ## Read the thermostat tile
 
 On `/dashboard`, **Thermostats** appears between the weather forecast and
-Google Calendar. HomeApp polls the US TCC portal every five minutes and shares
-the results across all dashboard sessions. It shows each thermostat's measured
-indoor temperature in the unit reported by TCC, a droplet with the indoor
-humidity percentage, a square icon for the selected mode, and a round icon
-for whether the equipment was heating, cooling, or neither when polled.
-A dash for humidity or a question mark for mode or activity indicates an
-unavailable value. For temporary failures, HomeApp retries within the poll
-up to three times, waiting 1, 2, and 4 seconds between attempts. A thermostat
-read that returns HTTP 429 waits 10 seconds before retrying; HomeApp still
-checks the other thermostats before that wait.
-If a refresh still fails, the last reading is marked
-**Stale**, or **Unavailable** is shown if HomeApp has not received a reading.
-The cache is in memory only. If no account is saved, the dashboard is
-unchanged. HomeApp never sends thermostat control commands.
+Google Calendar when Home Energy polling is enabled. It shows measured
+indoor temperature in the reported unit, humidity, mode, and whether equipment
+was heating, cooling, or neither. A dash or question mark indicates a missing
+optional value. A reading is **Stale** if Home Energy marks it stale, if the
+observation is over five minutes and 30 seconds old, or if a later refresh fails.
+Missing readings and disabled collection are shown separately. A failed refresh
+shows a warning and retains the last successful response in memory until the next
+success; if none was received there is nothing to display. Other dashboard
+tiles do not depend on this feed.
+
+HomeApp no longer connects to Honeywell TCC, stores TCC credentials, or
+collects new samples. Home Energy owns provider credentials and collection.
+View HVAC runtime and historical charts in Home Energy. HomeApp no longer
+shows them, but [preserves previously stored HVAC readings](./database-migrations.md).

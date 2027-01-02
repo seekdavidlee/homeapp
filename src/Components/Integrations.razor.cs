@@ -6,7 +6,6 @@ namespace HomeApp;
 public partial class Integrations
 {
     [Parameter] public long? DeviceId { get; set; }
-    [Parameter] public bool TccPage { get; set; }
     private static readonly (string Kind, string Title)[] logGroups =
         [("Connection", "Connection history"), ("Motion", "Motion activity"), ("Event", "ONVIF event diagnostics")];
     private List<Device> devices = [];
@@ -25,7 +24,7 @@ public partial class Integrations
     private int MaxSeconds => IsSound ? RecordingActionBinding.MaxDurationSeconds : RecordingActionBinding.MaxQuietSeconds;
     private Device? device;
     private Device? pendingDeletion;
-    private bool editing, hasTccAccount;
+    private bool editing;
     private string protocol = "ONVIF", name = "", address = "", username = "admin", password = "";
     private string? error;
     private string? actionError, actionNotice;
@@ -36,13 +35,10 @@ public partial class Integrations
     {
         Store.Restored += Reload;
         Store.DevicesChanged += RefreshDevices;
-        Store.TccAccountChanged += RefreshDevices;
         Store.DashboardSettingsChanged += RefreshMainCamera;
         try
         {
             devices = Store.List();
-            hasTccAccount = Store.HasTccAccount();
-            if (TccPage) return;
             if (DeviceId is not long id)
             {
                 editing = true;
@@ -171,12 +167,6 @@ public partial class Integrations
 
     private void ChangeProtocol()
     {
-        if (protocol == "TCC")
-        {
-            password = "";
-            Navigation.NavigateTo("/integrations/tcc", forceLoad: true);
-            return;
-        }
         username = protocol == "ONVIF" ? "admin" : "";
         address = password = "";
     }
@@ -254,7 +244,6 @@ public partial class Integrations
         try
         {
             devices = Store.List();
-            hasTccAccount = Store.HasTccAccount();
             if (device != null && !devices.Any(item => item.Id == device.Id))
             {
                 device = pendingDeletion = null;
@@ -273,7 +262,6 @@ public partial class Integrations
     {
         Store.Restored -= Reload;
         Store.DevicesChanged -= RefreshDevices;
-        Store.TccAccountChanged -= RefreshDevices;
         Store.DashboardSettingsChanged -= RefreshMainCamera;
         Store.LogsChanged -= OnLogsChanged;
     }

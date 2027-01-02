@@ -28,40 +28,34 @@ public sealed class PinAuthenticationTests
         await using var host = await TestHost.StartAsync(pin);
         Assert.IsFalse((await host.Client.GetStringAsync("/")).Contains("Sign out", StringComparison.Ordinal));
         Assert.IsFalse((await host.Client.GetStringAsync("/settings")).Contains("Sign out", StringComparison.Ordinal));
+        StringAssert.Contains(await host.Client.GetStringAsync("/integrations/home-energy"), "<h1>Home Energy</h1>");
         Assert.AreEqual(HttpStatusCode.NotFound, (await host.Client.GetAsync("/sign-in")).StatusCode);
     }
 
     [TestMethod]
-    public async Task HomeShowsEstimatedRuntimeAndCameraWallStillRendersItsGrid()
+    [DataRow(null, "/")]
+    [DataRow(null, "/dashboard")]
+    [DataRow("0042", "/sign-in")]
+    public async Task DevelopmentVersionAppearsAfterMainContent(string? pin, string path)
+    {
+        await using var host = await TestHost.StartAsync(pin);
+
+        var html = await host.Client.GetStringAsync(path);
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.AreEqual("Version development", document.QuerySelector("body > main + footer")?.TextContent);
+    }
+
+    [TestMethod]
+    public async Task HomeLinksToTheCameraWallWithoutShowingHvacRuntime()
     {
         await using var host = await TestHost.StartAsync(null);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var empty = await host.Client.GetStringAsync("/", limit.Token);
-        StringAssert.Contains(empty, "No Honeywell TCC account is configured.");
-        StringAssert.Contains(empty, "No thermostat history for this period.");
-
-        var store = host.Services.GetRequiredService<DeviceStore>();
-        var local = host.Clock.GetLocalNow();
-        var now = new DateTimeOffset(local.Date.AddDays(1).AddHours(12), local.Offset);
-        host.Clock.SetUtcNow(now);
-        var first = now.AddMinutes(-11);
-        var reading = new TccReading(21, "C", Mode: TccMode.Auto, Activity: TccActivity.Heating);
-        TccDeviceReading[] devices = [new(1, "Downstairs", reading)];
-        store.SaveHvacPoll(devices, first, 5, new Dictionary<long, (DateTimeOffset, TccActivity?)>(),
-            DashboardThermostatFeed.MaximumHistoryInterval);
-        store.SaveHvacPoll(devices, first.AddMinutes(5), 7,
-            new Dictionary<long, (DateTimeOffset, TccActivity?)> { [1] = (first, reading.Activity) },
-            DashboardThermostatFeed.MaximumHistoryInterval);
         var home = await host.Client.GetStringAsync("/", limit.Token);
-        StringAssert.Contains(home, "HVAC runtime chart");
-        Assert.IsFalse(home.Contains("<h1>HVAC runtime</h1>", StringComparison.Ordinal));
-        StringAssert.Contains(home, "Estimated heating:");
-        StringAssert.Contains(home, "Partial data");
-        StringAssert.Contains(home, "Outdoor temperature");
-        foreach (var marker in new[] { "camera-grid", "<canvas", "rotation-timer", "dashboard-camera-popout", "No cameras yet",
-                     "Configure energy estimates", "Estimated cost", "components-reconnect-modal" })
-            Assert.IsFalse(home.Contains(marker, StringComparison.Ordinal), marker);
-        Assert.IsFalse(HvacTextContainsEnergyUnit(home), "The HVAC section displays kWh.");
+        var document = new HtmlParser().ParseDocument(home);
+        Assert.AreEqual("Open camera wall", document.QuerySelector("""main section a[href="/dashboard"]""")?.TextContent);
+        Assert.IsFalse(home.Contains("HVAC runtime", StringComparison.OrdinalIgnoreCase));
+        Assert.IsNull(document.QuerySelector(".camera-grid"));
 
         var wall = await host.Client.GetStringAsync("/dashboard", limit.Token);
         StringAssert.Contains(wall, "Full-width dashboard");
@@ -74,23 +68,6 @@ public sealed class PinAuthenticationTests
     }
 
     [TestMethod]
-    [DataRow("Estimated heating: 2 h", false)]
-    [DataRow("Estimated energy: 2 <span>kWh</span>", true)]
-    public void HvacEnergyUnitCheckIgnoresBlazorCommentsAndReadsSectionText(string summary, bool expected)
-    {
-        var html = $$"""
-            <p>Energy units outside the HVAC section: kWh</p>
-            <section aria-labelledby="hvac-history-heading">
-                <h2 id="hvac-history-heading">HVAC runtime chart</h2>
-                <!--Blazor:{"descriptor":"abckWhdef"}-->
-                <section title="kWh"><p>{{summary}}</p></section>
-            </section>
-            """;
-
-        Assert.AreEqual(expected, HvacTextContainsEnergyUnit(html));
-    }
-
-    [TestMethod]
     public async Task OnlyWallDisplayAndItsDependenciesArePublic()
     {
         await using var host = await TestHost.StartAsync("0042");
@@ -98,6 +75,7 @@ public sealed class PinAuthenticationTests
         Assert.AreEqual(HttpStatusCode.Redirect, root.StatusCode);
         Assert.AreEqual("/sign-in?returnUrl=%2F", root.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Redirect, (await host.Client.GetAsync("/settings/weather")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Redirect, (await host.Client.GetAsync("/integrations/home-energy")).StatusCode);
         foreach (var path in new[] { "/future-feature", "/recordings/thumbnail/example",
             "/recordings/video/example/0", "/recordings.js", "/dashboard/extra", "/future-feature?wall=1" })
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.Client.GetAsync(path)).StatusCode, path);
@@ -284,14 +262,6 @@ public sealed class PinAuthenticationTests
         Assert.IsTrue(token.Success, "Expected an antiforgery token in the form.");
         return new(values.Append(("__RequestVerificationToken", token.Groups[1].Value))
             .Select(pair => new KeyValuePair<string, string>(pair.Item1, pair.Item2)));
-    }
-
-    private static bool HvacTextContainsEnergyUnit(string html)
-    {
-        var document = new HtmlParser().ParseDocument(html);
-        var section = document.QuerySelector("""section[aria-labelledby="hvac-history-heading"]""");
-        Assert.IsNotNull(section, "The HVAC section was not rendered.");
-        return section.TextContent.Contains("kWh", StringComparison.Ordinal);
     }
 
     private static byte[] ReadBlazorDescriptor(string html)

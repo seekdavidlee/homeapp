@@ -45,8 +45,7 @@ over `PORT`, and the default is `5180`.
 * [Recurring reminders](./docs/dashboard-reminders.md)
 * [Weather and forecasts](./docs/dashboard-weather.md)
 * [Google Calendar and privacy timer](./docs/dashboard-calendar.md)
-* [Honeywell TCC thermostat readings](./docs/dashboard-thermostats.md)
-* [HVAC runtime history](./docs/hvac-runtime-history.md)
+* [Home Energy thermostat readings](./docs/dashboard-thermostats.md)
 
 ### Configuration and maintenance
 

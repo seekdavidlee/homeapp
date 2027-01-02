@@ -35,9 +35,9 @@ internal sealed partial class DeviceStore
     internal void SaveHomeMaintenancePreferences(HomeMaintenanceSettings defaults, string? address,
         string? key, string interval, bool removeKey)
     {
-        var baseUrl = HomeMaintenanceSettings.ParseBaseUrl(address, "HTTPS base URL");
-        var pollMinutes = HomeMaintenanceSettings.ParsePollMinutes(interval, "Polling interval");
-        var replacement = removeKey ? null : HomeMaintenanceSettings.ParseKey(key, "Integration key");
+        var baseUrl = IntegrationSettings.ParseBaseUrl(address, "HTTPS base URL");
+        var pollMinutes = IntegrationSettings.ParsePollMinutes(interval, "Polling interval");
+        var replacement = removeKey ? null : IntegrationSettings.ParseKey(key, "Integration key");
 
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
@@ -87,7 +87,7 @@ internal sealed partial class DeviceStore
         command.CommandText = "SELECT BaseUrl, ProtectedKey, PollMinutes FROM HomeMaintenancePreferences WHERE Singleton=1";
         using var reader = command.ExecuteReader();
         return reader.Read()
-            ? new(HomeMaintenanceSettings.ParseBaseUrl(reader.IsDBNull(0) ? null : reader.GetString(0), "Saved Home Maintenance URL"),
+            ? new(IntegrationSettings.ParseBaseUrl(reader.IsDBNull(0) ? null : reader.GetString(0), "Saved Home Maintenance URL"),
                 reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt32(2))
             : null;
     }

@@ -106,34 +106,37 @@ public sealed class DeviceStoreTests
     }
 
     [TestMethod]
-    public void TccAccountIsProtectedAndRestorableWithoutBecomingACamera()
+    public void HomeEnergyCutoverRemovesLegacyCredentialsButKeepsHvacHistory()
     {
-        var store = Open();
-        store.SaveTccAccount("  test-tcc-user  ", " test-tcc-password ");
-        var account = Open().GetTccAccount();
-        Assert.AreEqual("test-tcc-user", account?.UserName);
-        Assert.AreEqual(" test-tcc-password ", account?.Password);
-        Assert.HasCount(0, store.List());
-        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveTccAccount("test-tcc-user", ""));
+        const string migration = "20270102160000";
+        var migrations = CopyMigrationsBefore(migration);
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        SchemaInitializer.Initialize(connection, migrations);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO TccAccount VALUES (1, 'old-user', 'old-password');
+            INSERT INTO HvacThermostats VALUES (1, 'Downstairs');
+            INSERT INTO HvacReadings (ThermostatId, Observed, IndoorTemperature, IndoorUnit, RuntimeStart, RuntimeActivity)
+            VALUES (1, 1000, 68, 'F', 500, 1);
+            """;
+        command.ExecuteNonQuery();
 
-        var backup = Path.Combine(root.FullName, "backup.db");
-        store.Snapshot(backup);
-        using (var connection = new SqliteConnection($"Data Source={backup};Pooling=False"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT ProtectedUsername || ProtectedPassword FROM TccAccount";
-            var stored = (string)command.ExecuteScalar()!;
-            Assert.IsFalse(stored.Contains("test-tcc-user", StringComparison.Ordinal));
-            Assert.IsFalse(stored.Contains("test-tcc-password", StringComparison.Ordinal));
-        }
+        var scripts = CopyMigration(migrations, migration);
+        SchemaInitializer.Initialize(connection, migrations);
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'TccAccount'";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT COUNT(*) FROM HomeEnergyPreferences";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT RuntimeStart FROM HvacReadings";
+        Assert.AreEqual(500L, command.ExecuteScalar());
 
-        store.RemoveTccAccount();
-        Assert.IsFalse(store.HasTccAccount());
-        Assert.ThrowsExactly<CryptographicException>(() => Open("OtherKeys").Restore(backup));
-        Assert.IsFalse(store.HasTccAccount());
-        store.Restore(backup);
-        Assert.AreEqual("test-tcc-user", store.GetTccAccount()?.UserName);
+        command.CommandText = File.ReadAllText(Path.Combine(scripts, "rollback.sql"));
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT COUNT(*) FROM TccAccount";
+        Assert.AreEqual(0L, command.ExecuteScalar());
+        command.CommandText = "SELECT RuntimeStart FROM HvacReadings";
+        Assert.AreEqual(500L, command.ExecuteScalar());
     }
 
     [TestMethod]

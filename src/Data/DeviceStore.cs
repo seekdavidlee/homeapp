@@ -69,7 +69,7 @@ internal sealed partial class DeviceStore(string file, IDataProtector protector)
             UnprotectCalendarFeed(protectedFeed);
         if (ReadHomeMaintenancePreferences(source) is { } maintenance)
             UnlockHomeMaintenanceSettings(maintenance);
-        ReadTccAccount(source);
+        UnlockHomeEnergyKey(ReadHomeEnergyPreferences(source).ProtectedKey);
         ReadVision(source);
 
         // Keep allocations out of the gap between reading the live counter and replacing the database.

@@ -2,8 +2,8 @@
 @page "/dashboard"
 @page "/integrations"
 @page "/integrations/home-maint"
+@page "/integrations/home-energy"
 @page "/integrations/device"
-@page "/integrations/tcc"
 @page "/integrations/{DeviceId:long}"
 @page "/database"
 @page "/database/restore"
@@ -24,11 +24,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
     <link rel="icon" href="data:," />
-    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : HomeMaintenancePage ? "Home Maintenance | Integrations | HomeApp" : IntegrationsPage ? "Device | HomeApp" :
-        TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
+    <title>@(WeatherPage ? "Weather | Settings | HomeApp" : RemindersPage ? "Reminders | HomeApp" : CalendarPage ? "Calendar | HomeApp" : SettingsPage ? "Settings | HomeApp" : ActionsPage ? "Actions | HomeApp" : RecordingsPage ? "Recordings | HomeApp" : DatabasePage ? "Database | HomeApp" : HomeMaintenancePage ? "Home Maintenance | Integrations | HomeApp" : HomeEnergyPage ? "Home Energy | Integrations | HomeApp" : IntegrationsPage ? "Device | HomeApp" :
+        "Dashboard | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
-<body>
+<body class="app-layout">
     @if (SettingsPage)
     {
         <main class="integrations">
@@ -99,20 +99,27 @@
         <Database RestoreView="@(Context.Request.Path.StartsWithSegments("/database/restore"))"
                   @rendermode="new InteractiveServerRenderMode(prerender: false)" />
     }
-    else if (HomeMaintenancePage)
+    else if (HomeMaintenancePage || HomeEnergyPage)
     {
         <main class="integrations">
-            <MainNavigation Current="Home Maint" />
+            <MainNavigation Current="@(HomeEnergyPage ? "Home Energy" : "Home Maint")" />
             <div>
-                <header><div><small>HOMEAPP / INTEGRATIONS</small><h1>Home Maintenance</h1></div></header>
+                <header><div><small>HOMEAPP / INTEGRATIONS</small><h1>@(HomeEnergyPage ? "Home Energy" : "Home Maintenance")</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <HomeMaintenancePreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                @if (HomeEnergyPage)
+                {
+                    <HomeEnergyPreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                }
+                else
+                {
+                    <HomeMaintenancePreferences @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+                }
             </div>
         </main>
     }
     else if (IntegrationsPage)
     {
-        <Integrations DeviceId="DeviceId" TccPage="@TccPage" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+        <Integrations DeviceId="DeviceId" @rendermode="new InteractiveServerRenderMode(prerender: false)" />
     }
     else if (TilesOnlyPage)
     {
@@ -125,15 +132,17 @@
     else
     {
         <main class="integrations">
-            <MainNavigation Current="Dashboard">
-                <a href="/dashboard" data-enhance-nav="false">Camera wall</a>
-            </MainNavigation>
+            <MainNavigation Current="Dashboard" />
             <div>
+                <header><div><small>HOMEAPP</small><h1>Dashboard</h1></div></header>
                 <SoundControls @rendermode="new InteractiveServerRenderMode(prerender: false)" />
-                <HvacEnergyDashboard @rendermode="new InteractiveServerRenderMode()" />
+                <section class="panel">
+                    <a href="/dashboard" data-enhance-nav="false">Open camera wall</a>
+                </section>
             </div>
         </main>
     }
+    <VersionFooter />
     <script src="@Assets["sounds.js"]"></script>
     <script src="@Assets["video.js"]"></script>
     @if (RecordingsPage)

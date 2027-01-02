@@ -136,9 +136,7 @@ public sealed class DashboardCameraTests
             .AddSingleton<DashboardCalendarPrivacy>()
             .AddSingleton(provider => new DashboardCalendarFeed(store, client, clock,
                 provider.GetRequiredService<ILogger<DashboardCalendarFeed>>()))
-            .AddSingleton(provider => new DashboardThermostatFeed(store,
-                () => throw new AssertFailedException("Unexpected TCC client."), clock,
-                provider.GetRequiredService<ILogger<DashboardThermostatFeed>>()))
+            .AddSingleton<HomeEnergyFeed>()
             .AddSingleton(provider => new WeatherForecast(provider.GetRequiredService<IHttpClientFactory>(),
                 clock, configuration.WeatherCacheDuration))
             .AddSingleton<IJSRuntime, UnusedJsRuntime>();
