@@ -84,6 +84,7 @@ jobs:
             fi
           elif [[ "$pull_output" == *"manifest unknown"* || "$pull_output" == *"name unknown"* || "$pull_output" == *"$versioned_image: not found"* ]]; then
             docker build --tag "$versioned_image" \
+              --build-arg "HOMEAPP_VERSION=$VERSION" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$MERGE_SHA" .
             docker run --detach --name homeapp-release-smoke \
@@ -111,6 +112,10 @@ jobs:
             done
             if ! grep -Fq 'Dashboard | HomeApp' "$RUNNER_TEMP/homeapp-dashboard.html"; then
               echo '::error::Release smoke test did not find the expected dashboard title.'
+              exit 1
+            fi
+            if ! grep -Fq ">Version $VERSION</footer>" "$RUNNER_TEMP/homeapp-dashboard.html"; then
+              echo "::error::Release smoke test did not find version $VERSION in the dashboard footer."
               exit 1
             fi
             docker push "$versioned_image"

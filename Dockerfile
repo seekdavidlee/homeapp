@@ -3,7 +3,9 @@ WORKDIR /source
 COPY src/HomeApp.csproj src/
 RUN dotnet restore src/HomeApp.csproj
 COPY src/ src/
-RUN dotnet publish src/HomeApp.csproj --configuration Release --no-restore --output /publish
+ARG HOMEAPP_VERSION=development
+RUN dotnet publish src/HomeApp.csproj --configuration Release --no-restore --output /publish \
+    -p:InformationalVersion="$HOMEAPP_VERSION"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

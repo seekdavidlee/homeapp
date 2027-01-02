@@ -7,7 +7,7 @@
     <title>Sign in | HomeApp</title>
     <link rel="stylesheet" href="/dashboard.css" />
 </head>
-<body>
+<body class="app-layout">
     <main class="panel pin-sign-in">
         <form method="post" action="/sign-in">
             <AntiforgeryToken />
@@ -29,6 +29,7 @@
             <button type="submit">Sign in</button>
         </form>
     </main>
+    <VersionFooter />
     <script src="/pin.js" defer></script>
 </body>
 </html>

@@ -32,6 +32,20 @@ public sealed class PinAuthenticationTests
     }
 
     [TestMethod]
+    [DataRow(null, "/")]
+    [DataRow(null, "/dashboard")]
+    [DataRow("0042", "/sign-in")]
+    public async Task DevelopmentVersionAppearsAfterMainContent(string? pin, string path)
+    {
+        await using var host = await TestHost.StartAsync(pin);
+
+        var html = await host.Client.GetStringAsync(path);
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.AreEqual("Version development", document.QuerySelector("body > main + footer")?.TextContent);
+    }
+
+    [TestMethod]
     public async Task HomeShowsEstimatedRuntimeAndCameraWallStillRendersItsGrid()
     {
         await using var host = await TestHost.StartAsync(null);
