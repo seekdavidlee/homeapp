@@ -2,12 +2,13 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [ValidateSet('Inspect', 'Resolve', 'Create')][string]$Action = 'Resolve',
+    [ValidateSet('Inspect', 'Resolve', 'Create', 'Resume')][string]$Action = 'Resolve',
     [string]$Issue,
     [string]$Type,
     [string]$Slug,
     [string]$Base,
     [string]$ExpectedBaseSha,
+    [switch]$IncludeDiscussion,
     [string]$RepoRoot = (Join-Path $PSScriptRoot '..' '..' '..' '..')
 )
 
@@ -20,13 +21,27 @@ if ($Issue -cnotmatch "^(?:$issuePrefix|#)?(?<number>[1-9][0-9]*)\z" -or
     -not [int]::TryParse($Matches.number, [ref]$issueNumber)) {
     throw "Supply a positive issue number or an issue URL for $HomeAppRepository."
 }
+if ($IncludeDiscussion -and $Action -ne 'Inspect') {
+    throw 'IncludeDiscussion is only supported for Inspect.'
+}
 if ($Action -eq 'Inspect') {
     $issueDetails = Confirm-WorkflowIssue $issueNumber -PassThru
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         Status = 'Inspected'; Repository = $HomeAppRepository; IssueNumber = $issueNumber
         Title = $issueDetails.title; Body = $issueDetails.body
         Labels = @($issueDetails.labels | ForEach-Object { $_.name })
     }
+    if ($IncludeDiscussion) {
+        $issueUrl = "https://github.com/$HomeAppRepository/issues/$issueNumber"
+        if ($issueDetails.html_url -ine $issueUrl) { throw "Cannot verify issue URL: $issueUrl." }
+        $pages = Invoke-WorkflowGitHub @('--paginate', '--slurp',
+            "repos/$HomeAppRepository/issues/$issueNumber/comments?per_page=100")
+        $result | Add-Member -NotePropertyMembers @{
+            Url = $issueUrl
+            Comments = @(foreach ($page in $pages) { foreach ($comment in $page) { $comment } })
+        }
+    }
+    return $result
 }
 if ($Type -cnotin @('feature', 'fix', 'doc', 'refactor')) {
     throw 'Supply a lowercase type: feature, fix, doc, or refactor.'
@@ -44,11 +59,28 @@ if ($Base -and $Base -cnotmatch $ReleasePattern) {
 if ($Action -eq 'Create' -and (-not $Base -or -not $ExpectedBaseSha)) {
     throw 'Creation requires the Base and BaseSha from a resolved proposal.'
 }
+if ($Action -eq 'Resume' -and (-not $Base -or $ExpectedBaseSha -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})\z')) {
+    throw 'Resuming requires the release Base and full starting BaseSha recorded at branch creation.'
+}
 
 Push-Location -LiteralPath $RepoRoot
 try {
     $context = Get-WorkflowContext -AllowMain
     Confirm-WorkflowIssue $issueNumber
+    if ($Action -eq 'Resume') {
+        if ($context.Branch -cne $branch) {
+            throw "Expected issue branch $branch, but the current branch is $($context.Branch)."
+        }
+        $ancestor = Invoke-WorkflowGit @('merge-base', $ExpectedBaseSha, $context.Head)
+        if ($ancestor -cne $ExpectedBaseSha) {
+            throw "Recorded starting commit $ExpectedBaseSha is not an ancestor of $branch."
+        }
+        return [pscustomobject]@{
+            Status = 'Resumed'; Repository = $context.Repository; IssueNumber = $issueNumber
+            Branch = $branch; Base = $Base; BaseSha = $ExpectedBaseSha
+            Head = $context.Head; Worktree = @(Get-WorkflowWorktreeStatus)
+        }
+    }
     $remote = Get-WorkflowRemoteBranches
     if (-not $Base) {
         $candidates = @(Get-WorkflowActiveReleases $remote)
@@ -79,7 +111,7 @@ try {
     if ($baseSha -cne $ExpectedBaseSha) {
         throw "origin/$Base moved since resolution. Resolve again before creating a branch."
     }
-    if (Invoke-WorkflowGit @('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')) {
+    if (Get-WorkflowWorktreeStatus) {
         throw 'Creating an issue branch requires a clean working tree.'
     }
     if (-not $PSCmdlet.ShouldProcess($branch, "Create and switch to branch at origin/$Base ($baseSha)")) {
@@ -93,6 +125,7 @@ try {
         throw 'Branch creation could not be verified. Inspect the checkout before retrying.'
     }
     $result.Status = 'Created'
+    $result | Add-Member -NotePropertyMembers @{ Head = $current.Head; Worktree = @(Get-WorkflowWorktreeStatus) }
     return $result
 }
 finally {

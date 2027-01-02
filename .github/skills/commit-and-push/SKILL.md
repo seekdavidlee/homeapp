@@ -21,18 +21,15 @@ GitHub CLI access.
 * `ApprovedFingerprint`, `CommitAuthorized`, `PushAuthorized`: pass only
   after approval; omit `CommitAuthorized` for push-only work
 
-Confirm the intended files and outgoing commits, review the content for
-secrets and unrelated work, and run relevant checks. Show the user the
-previewed files, full message, check results, and destination. Obtain approval
-for the commit (when applicable) and the push to that named branch.
-
 ## Outputs
 
-`Preview` contains the exact message, changed files, approved-tree candidate,
-outgoing commits, destination, and fingerprint. `NothingToPublish` means
-there is no work to publish. `Published` returns the verified commit, branch,
-and remaining local changes. If publication fails, report the error and any
-local or remote state the script could verify.
+* `Preview`: review the selected files and outgoing commits for secrets and
+  unrelated work, and run relevant checks. Show the files, full message, check
+  results, and named destination; obtain approval for the commit, if any,
+  and the push.
+* `NothingToPublish` or `Published`: report the result, including any returned
+  remaining local changes.
+* Error: report the blocker and any verified partial state.
 
 ## Example
 

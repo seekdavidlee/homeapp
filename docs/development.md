@@ -54,10 +54,10 @@ GitHub Actions runs the unit tests on every branch push. Release Promotion
 runs the same tests against the merged commit and requires them to pass
 before tagging the release or building its container image.
 
-## Create an issue branch, commit changes, and open a pull request
+## Implement an issue, commit changes, and open a pull request
 
-These skills run PowerShell 7.4+ scripts. Issue branches and pull requests
-also require authenticated GitHub CLI (`gh`).
+These skills use PowerShell 7.4+ scripts. Working with issues or pull requests
+also requires authenticated GitHub CLI (`gh`).
 
 Run `/create-issue-branch 17 feature dashboard-camera-rotation` to create a
 local branch from the selected release tip. Issue branches use
@@ -66,9 +66,16 @@ local branch from the selected release tip. Issue branches use
 `doc`, and `refactor`. The skill asks you to choose a release base when there
 isn't exactly one active release.
 
+Run [`/implement-issue 17`](../.github/skills/implement-issue/SKILL.md) to
+implement the issue, update affected docs, and run focused checks before local
+review. It uses the issue branch workflow for new work. To resume, keep the
+original branch name, release base, and starting commit from branch creation.
+Implementation stops before commits, pushes, or PR creation.
+
 In Copilot, run `/commit-and-push` to review selected task files, preview the
 commit and destination, and commit and push after approval. Unrelated changes
-stay local.
+stay local. For issue work, pass the verified issue number so the commit
+includes a `Refs #<number>` line.
 
 Run `/create-pull-request` to preview and open a PR from the published branch,
 or reuse its existing PR. Feature work targets the active release branch;
@@ -81,10 +88,11 @@ requirements are met. Draft and reused PRs do not enter this workflow.
 
 ## Publish a release
 
-In Copilot, run `/create-release 1.2.3` to preview and prepare a release
-branch, or `/create-release patch` to bump the latest stable tag. After
-confirmation, the skill commits the version to [VERSION.txt](../VERSION.txt)
-and pushes the branch without opening a pull request.
+In Copilot, run [`/create-release 1.2.3`](../.github/skills/create-release/SKILL.md)
+to preview and prepare a release branch, or `/create-release patch` to bump
+the latest stable tag. After confirmation, the skill commits the version to
+[VERSION.txt](../VERSION.txt) and pushes the branch without opening a pull
+request.
 
 Run `/create-pull-request` to open a pull request from a branch in this
 repository named `release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `main`. Merging

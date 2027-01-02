@@ -258,7 +258,7 @@ try {
         Reason = $reason; Head = $context.Head; BaseHead = $remote[$Base]; PromotesRelease = [bool]$releaseVersion
     }
     if ($Action -eq 'Resolve') { return $snapshot }
-    if (Invoke-WorkflowGit @('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')) {
+    if (Get-WorkflowWorktreeStatus) {
         throw 'PR preview requires a clean working tree. Publish task changes separately.'
     }
     if ($context.Head -cne $remote[$source]) {
@@ -268,11 +268,7 @@ try {
     $files = @(Invoke-WorkflowGit @('diff', '--name-status', $range, '--'))
     if (-not $files.Count) { throw 'No changes remain against the selected base.' }
     if ($releaseVersion) {
-        $blob = "$($context.Head):VERSION.txt"
-        $versionLines = @(Invoke-WorkflowGit @('show', $blob))
-        $size = Invoke-WorkflowGit @('cat-file', '-s', $blob)
-        if ($versionLines.Count -ne 1 -or $versionLines[0] -cne $releaseVersion -or
-            [int]$size -notin @((1 + $releaseVersion.Length), (2 + $releaseVersion.Length))) {
+        if (-not (Test-WorkflowVersionFile "$($context.Head):VERSION.txt" $releaseVersion)) {
             throw "Published VERSION.txt must match $releaseVersion and end with a newline."
         }
     }
