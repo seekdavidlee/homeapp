@@ -7,8 +7,8 @@ description: Storage boundaries, startup migrations, verification and recovery f
 
 Dashboard startup creates `devices.db` under `HOMEAPP_DATA_ROOT` before
 starting the saved-device monitors. `/dashboard` uses saved ONVIF and RTSP
-devices; `/` shows saved HVAC history instead of camera streams. HomeApp reads
-camera credentials from the device store, not from environment settings.
+devices. HomeApp reads camera credentials from the device store, not from
+environment settings.
 
 SQLite stores device integrations, diagnostics, action configuration and
 dashboard preferences. The recording queue lives on disk outside the database.
@@ -40,8 +40,13 @@ they share an action with an RTSP camera.
 Rolling back `20261230165000` removes the Home Maintenance preferences saved
 through **Integrations** > **Home Maint**, including the protected key.
 
+`20270102160000` adds Home Energy preferences and removes the legacy TCC
+account. It leaves `HvacThermostats` and `HvacReadings` unchanged. Rollback
+removes the Home Energy preferences and recreates an empty TCC account table;
+it cannot recover removed credentials.
+
 ASP.NET Core Data Protection protects passwords, the Vision token, recording SAS URLs, the private
-calendar address, and both TCC credentials using the `keys`
+calendar address, and the Home Maintenance and Home Energy keys using the `keys`
 directory beside the database. The database itself isn't encrypted. Names,
 camera usernames, endpoints and diagnostics are readable. Never put secrets in
 stream URLs. Restrict the directory and its backups to the service account:

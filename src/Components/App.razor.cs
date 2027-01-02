@@ -9,7 +9,7 @@ public partial class App
     private bool HomeMaintenancePage =>
         string.Equals(Context.Request.Path.Value?.TrimEnd('/'), "/integrations", StringComparison.OrdinalIgnoreCase) ||
         Context.Request.Path.StartsWithSegments("/integrations/home-maint");
-    private bool TccPage => Context.Request.Path.StartsWithSegments("/integrations/tcc");
+    private bool HomeEnergyPage => Context.Request.Path.StartsWithSegments("/integrations/home-energy");
     private bool DatabasePage => Context.Request.Path.StartsWithSegments("/database");
     private bool ActionsPage => Context.Request.Path.StartsWithSegments("/actions");
     private bool RecordingsPage => Context.Request.Path.StartsWithSegments("/recordings");

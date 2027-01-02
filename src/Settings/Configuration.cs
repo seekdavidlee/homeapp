@@ -87,10 +87,10 @@ internal sealed class Configuration : IConfiguration
             ? ParseWeatherCacheDuration(weatherCacheMinutes)
             : DefaultWeatherCacheDuration;
         Maintenance = new(
-            HomeMaintenanceSettings.ParseBaseUrl(ReadSetting("HOMEAPP_MAINTENANCE_BASE_URL"), "HOMEAPP_MAINTENANCE_BASE_URL"),
-            HomeMaintenanceSettings.ParseKey(ReadSetting("HOMEAPP_MAINTENANCE_INTEGRATION_KEY"), "HOMEAPP_MAINTENANCE_INTEGRATION_KEY"),
+            IntegrationSettings.ParseBaseUrl(ReadSetting("HOMEAPP_MAINTENANCE_BASE_URL"), "HOMEAPP_MAINTENANCE_BASE_URL"),
+            IntegrationSettings.ParseKey(ReadSetting("HOMEAPP_MAINTENANCE_INTEGRATION_KEY"), "HOMEAPP_MAINTENANCE_INTEGRATION_KEY"),
             ReadSetting("HOMEAPP_MAINTENANCE_POLL_MINUTES") is { } pollMinutes
-                ? HomeMaintenanceSettings.ParsePollMinutes(pollMinutes, "HOMEAPP_MAINTENANCE_POLL_MINUTES")
+                ? IntegrationSettings.ParsePollMinutes(pollMinutes, "HOMEAPP_MAINTENANCE_POLL_MINUTES")
                 : HomeMaintenanceSettings.DefaultPollMinutes);
 
         DataRoot = ReadSetting("HOMEAPP_DATA_ROOT") ??

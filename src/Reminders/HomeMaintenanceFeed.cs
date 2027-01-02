@@ -27,9 +27,9 @@ internal sealed class HomeMaintenanceFeed(DeviceStore store, HomeMaintenanceSett
     internal async Task<(int Checked, long Total)> CheckConnectionAsync(string? address, string? integrationKey,
         CancellationToken cancellationToken)
     {
-        var baseUrl = HomeMaintenanceSettings.ParseBaseUrl(address, "HTTPS base URL")
+        var baseUrl = IntegrationSettings.ParseBaseUrl(address, "HTTPS base URL")
             ?? throw new InvalidDataException("Enter the HTTPS base URL.");
-        var key = HomeMaintenanceSettings.ParseKey(integrationKey, "Integration key")
+        var key = IntegrationSettings.ParseKey(integrationKey, "Integration key")
             ?? store.GetHomeMaintenanceKeyFor(defaults, baseUrl);
         using var client = clients.CreateClient(nameof(HomeMaintenanceFeed));
         var page = await ReadActivitiesPageAsync(client, new Uri(baseUrl, "api/activities"), key, 1, cancellationToken);
