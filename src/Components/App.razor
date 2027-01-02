@@ -28,7 +28,7 @@
         TilesOnlyPage ? "Dashboard | HomeApp" : "HVAC runtime | HomeApp")</title>
     <link rel="stylesheet" href="@Assets["dashboard.css"]" />
 </head>
-<body>
+<body class="app-layout">
     @if (SettingsPage)
     {
         <main class="integrations">
@@ -134,6 +134,7 @@
             </div>
         </main>
     }
+    <VersionFooter />
     <script src="@Assets["sounds.js"]"></script>
     <script src="@Assets["video.js"]"></script>
     @if (RecordingsPage)

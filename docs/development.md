@@ -8,6 +8,9 @@ description: Navigate the source, run tests, contribute changes, and publish rel
 Follow the [local .NET quick start](../README.md#run-locally-with-net) to run
 HomeApp from the project root, or [run it with Docker](../README.md#run-with-docker).
 
+Local builds show `Version development` in the footer unless you explicitly
+set a build version. The same footer appears on the PIN sign-in page.
+
 The build automatically disables SourceLink in SHA-256 Git checkouts because
 the SDK's GitHub SourceLink provider rejects 64-character commit IDs.
 
@@ -99,7 +102,8 @@ repository named `release/MAJOR.MINOR.PATCH`, such as `release/1.2.3`, into `mai
 it runs Release Promotion. The workflow builds the Docker image from the merged
 commit and smoke-tests its `/dashboard` page before publishing the image to
 GitHub Container Registry as `ghcr.io/<owner>/<repository>:1.2.3` and creating the
-GitHub Release `1.2.3`.
+GitHub Release `1.2.3`. The image embeds the release tag as its build version,
+and the smoke test verifies that the dashboard footer shows it.
 The release includes a `deployment-manifest.json` with the exact image digest.
 
 The workflow uses the built-in `GITHUB_TOKEN` to publish the release and
